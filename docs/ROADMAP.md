@@ -26,7 +26,9 @@ AWS account hygiene.
 - [x] GitHub repo `spool` (Python package `payguard`); add these docs; `.gitignore` (data/, .env, mlruns/, *.parquet, .terraform/, *.tfstate*)
 - [x] Move `claude-settings.json` to `.claude/settings.json` (permission guard for terraform/aws/push)
 - [x] `uv` project, ruff, mypy, pytest, pre-commit, Makefile skeleton
-- [ ] **CI from day one:** GitHub Actions runs lint, types, tests on every PR; branch protection on `main`
+- [x] **CI from day one:** GitHub Actions runs lint, types, tests on every PR
+- [ ] Branch protection on `main` requiring CI. **Deferred:** needs a public repo or GitHub Pro;
+  done in Phase 12 when the repo goes public. Until then: never merge on red.
 - [ ] Compose with profiles; `core` profile: Postgres, SeaweedFS, Iceberg REST catalog, MLflow
 - [ ] Spark container (local mode, memory cap) that can write and read a test Iceberg table
 - [ ] ADR-0001: stack and pinned versions (Python, Spark, Iceberg, Airflow 3.x, MLflow 3.x, object store)
@@ -355,6 +357,7 @@ plane, the nodes, and any NAT gateway). Destroy at the end of every session.
 - [ ] Second model on the same platform: the song recommender
 
 ## Phase 12 — Portfolio polish (finish at M2, refresh at M3)
+- [ ] Make the repo public (trim CLAUDE.md "About me" first), then turn on branch protection on `main` requiring the `check` job
 - [ ] README: problem, diagram, demo GIF, how to run, results, limitations
 - [ ] Three-to-five-minute demo video of the drift → retrain → promote loop
 - [ ] Write-up: three things that surprised me, with evidence from the drill log
