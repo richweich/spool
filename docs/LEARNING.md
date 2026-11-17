@@ -160,7 +160,11 @@ Questions worth keeping, with my own short answers. Add the system-design ones t
 
 | Question | My answer in two or three lines | Where it lives in the repo |
 |---|---|---|
-| | | |
+| I pinned my direct dependencies exactly. Why do I still need a lockfile? | Exact pins cover only direct deps (4 here); their own deps (19 more) still float on ranges and change over time. The lockfile pins the whole tree with hashes, so every machine and every rerun of an old commit gets the same environment. | `pyproject.toml`, `uv.lock` |
+| Why is Spark pinned to an older version than the newest release? | Iceberg ships one connector jar per Spark minor version and only for versions it supports; Iceberg 1.12 stops at Spark 4.1. The slowest-moving piece sets the version. Before bumping: Iceberg runtime exists, PySpark bumped in the same PR, EMR supports it. | `docs/adr/0001-stack-and-pinned-versions.md` |
+| How do you stop a stale lockfile reaching `main`? | Two layers: a pre-commit hook (`uv lock --check`) blocks the commit locally, and CI's `uv sync --locked` fails the PR. The hook is fast but skippable; CI is the one nobody can skip. | `.pre-commit-config.yaml`, `.github/workflows/ci.yml` |
+| Why can ruff and mypy cache by file, but pytest can't skip tests? | Lint and type results depend only on source, so unchanged input means unchanged output. A test's result depends on the code it calls, data, env and time, so pytest only remembers last failures (`--lf`). | `.ruff_cache`, `.mypy_cache`, `.pytest_cache` |
+| CI that reports vs CI that is enforced? | A workflow only sets a status on the PR. Branch protection with a required check is what blocks the merge. On a free private repo you get the first, not the second. | `.github/workflows/ci.yml`; protection deferred to Phase 12 |
 
 ---
 
