@@ -29,8 +29,7 @@ AWS account hygiene.
 - [x] **CI from day one:** GitHub Actions runs lint, types, tests on every PR
 - [ ] Branch protection on `main` requiring CI. **Deferred:** needs a public repo or GitHub Pro;
   done in Phase 12 when the repo goes public. Until then: never merge on red.
-- [ ] Compose with profiles; `core` profile: Postgres, SeaweedFS, Iceberg REST catalog, MLflow
-- [ ] Spark container (local mode, memory cap) that can write and read a test Iceberg table
+- [x] Compose with profiles; `core` profile: Postgres, SeaweedFS, Lakekeeper (Iceberg REST catalog), MLflow
 - [x] ADR-0001: stack and pinned versions (Python, Spark, Iceberg, Airflow 3.x, MLflow 3.x, object store)
 - [ ] AWS: MFA on root and IAM user, stop using root, **budget alarm** (about $10/month)
 - [ ] README v0: one paragraph and the architecture diagram
@@ -153,6 +152,8 @@ controlled drift, rate limits, simulated time.
 evaluation, jobs/stages/tasks, partitions, shuffles), window functions, class imbalance,
 time-based splits and leakage, point-in-time correctness, PR-AUC vs ROC-AUC, precision and recall
 at a review budget, cost-based thresholds, calibration, experiment tracking, data validation.
+- [ ] Spark container (local mode, memory cap) that can write and read a test Iceberg table via
+      Lakekeeper; re-check ADR-0001 versions first (moved from Phase 0: not needed until here)
 - [ ] Spark job `ingest`: backfilled `store.events` → `raw.store_events` (Iceberg)
 - [ ] Spark job `staging`: one row per payment attempt with order, user, device, card context;
       dedup on `event_id` → `staging.payment_attempts`
