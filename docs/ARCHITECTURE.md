@@ -43,7 +43,7 @@ writes them.
 | | Local | AWS |
 |---|---|---|
 | Storage | SeaweedFS (S3 API) | S3 |
-| Catalog | Iceberg REST catalog container | AWS Glue Data Catalog |
+| Catalog | Lakekeeper (Iceberg REST catalog) | AWS Glue Data Catalog |
 | Batch engine | PySpark, local mode in Docker | EMR Serverless (pay per run) |
 | Ad-hoc SQL | DuckDB | Athena |
 
@@ -145,7 +145,7 @@ The last column matters: drift detected does not always mean retrain.
 | postgres | Postgres | Prediction log, labels, decisions, ML metrics by sim time, sim clock; MLflow and Airflow metadata. |
 | redis | Redis | Online feature store. |
 | objectstore | SeaweedFS locally → S3 on AWS | Iceberg tables, MLflow artifacts, Evidently reports. Code only ever talks to the S3 API. |
-| iceberg-catalog | Iceberg REST catalog → AWS Glue | Which tables exist, their schemas and snapshots. |
+| iceberg-catalog | Lakekeeper (Iceberg REST) → AWS Glue | Which tables exist, their schemas and snapshots. |
 | spark | PySpark (local mode) → EMR Serverless | Ingest, staging, offline features, training sets, backfills, analytics tables. Launched by Airflow. |
 | duckdb | DuckDB (library, no server) | Quick queries on Iceberg tables in notebooks; fast CI tests on samples. |
 | mlflow | MLflow 3.x | Experiment tracking and model registry with aliases. |

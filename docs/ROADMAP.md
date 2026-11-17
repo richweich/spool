@@ -31,7 +31,7 @@ AWS account hygiene.
   done in Phase 12 when the repo goes public. Until then: never merge on red.
 - [ ] Compose with profiles; `core` profile: Postgres, SeaweedFS, Iceberg REST catalog, MLflow
 - [ ] Spark container (local mode, memory cap) that can write and read a test Iceberg table
-- [ ] ADR-0001: stack and pinned versions (Python, Spark, Iceberg, Airflow 3.x, MLflow 3.x, object store)
+- [x] ADR-0001: stack and pinned versions (Python, Spark, Iceberg, Airflow 3.x, MLflow 3.x, object store)
 - [ ] AWS: MFA on root and IAM user, stop using root, **budget alarm** (about $10/month)
 - [ ] README v0: one paragraph and the architecture diagram
 **Done when:** `make up` opens the MLflow UI, and a trivial PR goes green in CI.
