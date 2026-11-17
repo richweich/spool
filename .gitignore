@@ -1,0 +1,14 @@
+.env
+.env.*
+!.env.example
+data/
+mlruns/
+*.parquet
+.terraform/
+*.tfstate*
+node_modules/
+.next/
+.venv/
+__pycache__/
+.DS_Store
+.claude/settings.local.json

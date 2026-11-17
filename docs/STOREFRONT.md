@@ -1,0 +1,454 @@
+# Storefront ("Spool") — design
+
+**Spool** is a gift
+shop for **long-distance relationships**: keepsakes, voice-message plushies, flowers, distance
+lamps, and e-gift cards, sent to someone far away. It's a fictional demo store running on Stripe's
+sandbox, and the site says so in a banner.
+
+**The name:** a spool of thread lets out more line the farther apart two people are, but the
+thread never breaks. Visual idea: a single thread unwinding from a spool and looping to a second
+point. Tagline idea: *"However far apart, still on the same thread."*
+
+It is the **product** that PayGuard protects and the **source of all PayGuard's data**: real
+checkouts, logins, payments, gifts, declines, and chargebacks, driven by a traffic simulator.
+
+Keep it small. Every feature earns its place by creating a fraud signal, a decision point, or a
+label. Features marked *(optional)* are the first to cut if time runs short.
+
+## 1. Product
+
+### Catalog (about 25 products)
+| Category | Examples | Price | Fulfillment | Fraud profile |
+|---|---|---|---|---|
+| Keepsakes | Matching couple keychains, engraved bracelets, "open when" letter sets | $15–$90 | Shipped | Low: personalized, hard to resell |
+| Voice plushies | Animals with a built-in recorder (bear, otter, capybara, cat) | $30–$55 | Shipped | Low: personalized |
+| Distance lamps | Pair of touch lamps that light up each other's lamp over Wi-Fi | $120–$220 | Shipped | **High:** expensive, resellable |
+| Flowers | Bouquets and potted plants with a chosen delivery date | $45–$140 | Local partner delivery (simulated) | Medium: perishable, low resale |
+| Care packages | Snack and comfort boxes | $35–$80 | Shipped | Medium |
+| **E-gift cards** | Spool gift cards, $10–$200, emailed to the recipient | $10–$200 | Digital, instant | **Very high:** the top target for stolen cards |
+
+### Features
+- **Cart:** add, change quantity, remove. Guest carts merge at login. Checkout requires an account.
+  "Buy now" checks out a one-item cart.
+- **Send as a gift:** at checkout, ship to yourself or to someone else anywhere in the supported
+  countries: recipient name, address, a gift message, "hide prices" on the packing slip, and a
+  delivery date for flowers.
+- **One for me, one for you** *(optional)*: paired items (keychains, distance lamps) can split:
+  one half ships to you, the other to your partner. An order has up to **two shipments**.
+- **Personalization:** engraving text on keepsakes; a **recorded voice message** (up to 30
+  seconds, recorded in the browser) for plushies.
+- **E-gift cards:** buy one for someone's email, with a message and send date. Redeem a code at
+  checkout to pay all or part of an order. Check a code's balance.
+- **Order tracking:** shipped/delivered status per shipment (simulated by the worker).
+- **Monthly care package subscription** *(optional, last)*.
+- **Admin console:** fraud review queue, orders, shipments, gift cards, user timelines, and a
+  PayGuard model-health page.
+
+**Users:**
+| Role | Can do |
+|---|---|
+| Visitor | Browse, build a guest cart, check a gift card balance |
+| Customer | Sign up, buy, send gifts, redeem gift cards, save addresses, track orders |
+| Admin (analyst) | Review held orders, approve/reject, void gift cards, view users/orders/shipments, view model health |
+
+### Why this theme is good for fraud detection
+In most stores, "billing country ≠ shipping country" and "shipping to someone else" are strong
+fraud signals. **Here they're normal**: that's what long-distance couples do. A naive rule blocks
+your best customers. The model has to learn subtler signals: is this the same recipient address
+the user always sends to? Is this address used by many unrelated accounts? Is the account new
+and buying the most resellable things? That makes for a much better interview story than an
+easy dataset.
+
+It also comes with a natural, recurring **seasonal drift**: Valentine's Day, anniversaries, and
+holidays change legit behavior sharply every year.
+
+## 2. Stack
+| Layer | Choice | Why |
+|---|---|---|
+| Frontend | **Next.js 16** (App Router, TypeScript strict) | Industry standard React framework; server rendering for catalog pages |
+| UI | Tailwind CSS + shadcn/ui | Clean, accessible components without designing from scratch |
+| API client | Types generated from FastAPI's OpenAPI schema (`openapi-typescript` + `openapi-fetch`) | One source of truth; frontend breaks at compile time when the API changes |
+| Backend | **FastAPI** + Pydantic v2 | Same language as the ML platform; automatic OpenAPI docs |
+| Database access | SQLAlchemy 2.0 (async) + Alembic | Standard ORM; migrations in git |
+| Database | **Postgres**, database `store` | System of record. Separate from PayGuard's database |
+| Payments | **Stripe sandbox**, Payment Element + ConfirmationTokens | Real payment flow; card data never touches our servers |
+| Background work | `store-worker` (same codebase) | Outbox relay, webhooks, fulfillment simulation, gift card delivery, emails |
+| Cache / rate limits | Redis | Login, pay, and gift-card balance rate limits |
+| Events | Kafka `store.events` via a transactional outbox | Feeds PayGuard and the lakehouse |
+| Files | Object store (SeaweedFS → S3), presigned upload/download URLs | Voice messages, product images |
+| Email | **Mailpit** locally (catches all mail in a web UI) | Order confirmations, gift card emails, shipping updates; nothing is really sent |
+| Audio | Browser `MediaRecorder` to record; `ffprobe` in the worker to check length and format | Voice messages |
+| Tests | pytest, Vitest, **Playwright** (end-to-end with Stripe test cards) | |
+| Local dev | Compose profile `store`; Stripe CLI forwards webhooks | |
+
+**Rule: Next.js is the frontend only.** No database access, business logic, or payment calls in
+Next.js route handlers or server actions. The browser reaches FastAPI through a Next.js rewrite
+(`/api/*` → FastAPI), so everything is same-origin and cookies just work. One backend, not two.
+
+**Out of scope, say so in an ADR:** real tax calculation (production would use Stripe Tax),
+address verification (production would use an address API), real carriers, content moderation of
+voice messages.
+
+## 3. System design
+
+```
+ Browser ──► Next.js (web) ──/api/* rewrite──► store-api (FastAPI) ──► Postgres (store)
+    │                                              │   │   │
+    │ Stripe.js / Payment Element                  │   │   ├──► Redis (rate limits)
+    │ MediaRecorder ──presigned upload──► object store  │   └──► object store (voice messages)
+    ▼                                              │   │
+  Stripe ◄──── create/confirm/capture/cancel ──────┘   │ POST /decide (sync, ~150 ms timeout)
+    │                                                  ▼
+    │ webhooks                                   PayGuard decision service
+    ▼                                            (rules + model; features from Redis)
+ store-api /webhooks/stripe ──► Postgres                 ▲
+                                    │ outbox table        │ features
+                                    ▼                     │
+   Mailpit ◄── emails ── store-worker ──► Kafka store.events ──► feature-processor ──► Redis
+                          │ (fulfillment sim,       │
+                          │  gift card delivery)    └──► lakehouse raw.store_events (Spark)
+
+ Simulator (bots) ──► same public API as the browser
+ Simulator ──► Kafka labels.chargebacks (delayed, plays the card network)
+```
+
+**Service boundaries:**
+- The **store** owns users, carts, orders, payments, shipments, gift cards. It asks PayGuard for a
+  decision and enforces it.
+- **PayGuard** owns rules, models, features, and decisions. It never writes to the store database.
+- They talk through **one synchronous call** (`POST /decide`) and **events** (Kafka).
+
+**Why the outbox pattern:** saving an order and publishing an event are two systems. Write to
+Postgres and then Kafka is down → event lost. Publish first and the DB write fails → PayGuard sees
+an order that doesn't exist. So the API writes the event to `outbox_events` **in the same database
+transaction** as the order; the worker publishes and marks rows sent. At-least-once; consumers
+dedupe on `event_id`.
+
+## 4. Checkout and the risk decision
+
+1. **Cart checkout** `POST /cart/checkout` with the shipping plan:
+   - ship to me, or **send as a gift** (recipient name, address, gift message, hide prices);
+   - for split pairs, which items go to which of the two addresses;
+   - flower delivery date; gift card recipient email and send date.
+   The server validates countries, dates, and personalization, computes **shipping, discounts,
+   and totals itself** (never from the client), and snapshots everything into an order with line
+   items and shipments, in `pending_payment`. The cart is marked `checked_out`.
+2. **Gift card redemption** (optional, before paying): `POST /orders/{id}/gift-card` applies a code.
+   The balance is **reserved**, not spent, until payment succeeds. If it covers the total, no
+   card payment is needed (still goes through `/decide`).
+3. The browser shows the Payment Element for the remaining amount (deferred mode).
+4. On submit, Stripe.js creates a **ConfirmationToken**. Card details go to Stripe, not to us.
+5. `POST /orders/{id}/pay {confirmation_token}` — the store API:
+   1. Rate-limits by user, device, and IP.
+   2. Reads the token's `payment_method_preview` (brand, country, funding, fingerprint; no card
+      number) and builds the **risk request** (§7).
+   3. Calls PayGuard `POST /decide` with a ~150 ms timeout.
+   4. Acts on the decision:
+
+| Decision | Store action | Customer sees |
+|---|---|---|
+| `allow` | Confirm the PaymentIntent (automatic capture). Spend the reserved gift card balance. Release shipments; issue e-gift cards | "Order placed" + confirmation email |
+| `review` | Confirm with `capture_method=manual` (authorized, not captured). Shipments `on_hold`; **e-gift cards not issued** | "We're confirming your order" |
+| `block` | No PaymentIntent. Release the gift card reservation | Generic decline message |
+| PayGuard timeout / error | **Fallback policy** (ADR), e.g. allow under $40 with no gift cards, otherwise review | Same as the chosen path |
+
+6. 3D Secure → `requires_action`; the browser completes it; the API finalizes on the webhook.
+7. **Review:** approve → capture, release shipments, issue gift cards. Reject → cancel the
+   authorization, cancel shipments. Authorizations expire after several days, so the queue has an
+   SLA and an "oldest open review" panel. Flowers with a near delivery date are sorted first.
+8. Webhooks (`payment_intent.*`, `charge.dispute.created`, `charge.refunded`) are verified, stored
+   by Stripe event ID (idempotent), and processed by the worker. A dispute on an order that bought
+   gift cards **voids the unspent balance**.
+
+**Order states:**
+```
+pending_payment ─► requires_action ─► paid
+       │                 │
+       ├────► in_review ─┼─► paid (approved, captured)
+       │                 └─► canceled (rejected)
+       ├────► declined (blocked, or card declined)
+paid ─► partially_refunded | refunded | disputed
+```
+**Shipment states:** `pending` → `on_hold` (in review) → `processing` → `shipped` → `delivered`,
+or `canceled`. The worker moves shipments forward on the sim clock with per-country transit times.
+**Gift card states:** `pending` (order in review) → `scheduled` → `issued` → `partially_redeemed`
+→ `redeemed`, or `voided`.
+
+## 5. Simulator and simulated time
+There are no real customers, so a simulator drives the store through its **public API**, the same
+way a browser does.
+
+### Personas
+| Persona | Behavior | Why it's there |
+|---|---|---|
+| **Long-distance partner** (core legit) | Sends gifts to the same partner address abroad every few weeks; card country ≠ ship country; spikes before anniversaries and Valentine's | The normal case looks "risky" → model must learn **recipient history** |
+| Occasional gifter | Domestic birthday gifts, mostly flowers and keepsakes | Bulk legit traffic |
+| Self-buyer with split pair | Buys a keychain or lamp pair, splits shipping between two addresses | Legit two-destination orders |
+| Last-minute rusher | New account days before Valentine's, express flowers + lamp abroad | Legit but looks like fraud → **false positives** |
+| Gift card shopper | Buys a $25–$50 e-gift card for a friend, maybe twice a year | Legit gift card use |
+| **Card tester** | One device, many cards, $10 e-gift cards, mostly declined | Classic card testing |
+| **Gift card cash-out** | New account, stolen card, max-value e-gift cards to throwaway emails, minutes after signup | The top real-world threat for this store |
+| **Reshipper** | High-value distance lamps shipped to forwarding addresses **reused across many accounts** | Address-reuse signal |
+| **Account takeover** | Old account: new device and country, password change, new address, buys lamps or gift cards | ATO |
+| **Code guesser** | Hammers the gift card balance endpoint with guessed codes | Enumeration attack (caught by rate limits, not the model) |
+| **"Item not received"** | Legit-looking order, disputes it after delivery | Friendly fraud → noisy labels |
+
+Legit shoppers browse, add and remove items, and sometimes abandon carts. Fraudsters fill carts
+with resellable items fast. Cart behavior is itself a signal.
+
+### Drift scenarios (`scenarios/*.yaml`)
+| Scenario | What changes | Type | Right response |
+|---|---|---|---|
+| `valentines_season` | Legit volume ×4, more international, express, new accounts | Covariate drift | **Don't panic.** Watch performance; review capacity matters |
+| `gift_card_ring` | A new cash-out ring using a pattern the model hasn't seen | Concept drift | Retrain |
+| `reship_hub_shift` | Reshippers move to new forwarding addresses and countries | Concept drift | Retrain; rules on address reuse |
+| `schema_break` | The web client stops sending `seconds_on_checkout` | Data quality bug | Fix the client; **never retrain** |
+
+### Signals the simulator controls
+In `SIMULATION_MODE` only, the API trusts `X-Sim-Device-Id` and `X-Sim-Client-IP` so bots can
+have many devices and IPs. Browsers get a device-ID cookie and their real IP. Persona labels are
+**never** sent to the store or PayGuard.
+
+### Ground truth and labels
+- The simulator records which orders were fraud (`sim_truth`, in the lakehouse), for evaluation
+  and label generation only. The model never sees it.
+- For fraudulent paid orders, the simulator publishes chargebacks to `labels.chargebacks` after a
+  random delay in simulated days (playing the card network). Gift card fraud is often discovered
+  only after the codes are spent.
+- Friendly-fraud disputes on legit orders make labels noisy, as in real life.
+
+### Payment providers and volume
+Stripe's sandbox allows about 25 requests per second, so live traffic is capped at a few orders
+per second. Payment code sits behind a `PaymentProvider` interface:
+- **`StripeProvider`**: real sandbox; live demos at about 1 order per second. Bots pay with
+  server-side **test ConfirmationTokens** from Stripe's test helper.
+- **`FakeProvider`**: in-process, same interface; simulates approvals, declines, and 3DS. Used for
+  **backfill**: generating months of history quickly.
+
+### Time
+The store reads time from an injected `Clock`: the wall clock normally, the **sim clock** in
+simulation (ARCHITECTURE.md → Simulated time).
+- **Backfill mode:** FakeProvider, as fast as possible; about **400 simulated days** so the history
+  contains one full Valentine's season to learn from and another for the drift drill.
+- **Live demo mode:** StripeProvider, accelerated clock (e.g. 1 simulated day = 10 minutes).
+Every event carries `event_time` from the Clock. Delivery dates, transit times, and gift card send
+dates all use it too.
+
+## 6. Data model (store database)
+| Table | Key columns | Notes |
+|---|---|---|
+| `users` | id, email, password_hash (argon2), created_at, role, status | |
+| `sessions` | id (hashed), user_id, device_id, ip, created_at, expires_at | httpOnly cookie |
+| `devices` | id, first_seen, last_seen, user_agent | Device-ID cookie or sim header |
+| `login_events` | user_id, device_id, ip, success, event_time | ATO signals |
+| `products` | id, slug, title, category, price_cents, is_pair, personalization (`none`/`engraving`/`voice`), fulfillment (`ship`/`flowers`/`digital`), active | |
+| `addresses` | id, user_id, name, line1, line2, city, region, postal_code, country, normalized_hash, created_at | Saved addresses; `normalized_hash` powers address-reuse features |
+| `carts` | id, user_id (nullable), guest_token_hash, status, created_at, updated_at | One open cart per user or guest |
+| `cart_items` | cart_id, product_id, quantity, personalization (JSON), voice_message_id, added_at | |
+| `voice_messages` | id, user_id, object_key, duration_s, content_type, status (`uploaded`/`valid`/`rejected`) | Checked by the worker |
+| `orders` | id, user_id, cart_id, subtotal_cents, shipping_cents, discount_cents, gift_card_cents, total_cents, card_amount_cents, currency, status, is_gift, promo_code, device_id, ip, created_at | |
+| `order_items` | id, order_id, product_id, quantity, unit_price_cents, personalization, voice_message_id, shipment_id | Price snapshot |
+| `shipments` | id, order_id, recipient_name, address (snapshot), address_hash, country, is_gift, gift_message, hide_prices, delivery_date, method, status, shipped_at, delivered_at | Up to two per order |
+| `gift_cards` | id, code_hash, code_last4, initial_cents, balance_cents, purchaser_order_id, recipient_email_hash, send_at, status | Codes stored hashed, shown once |
+| `gift_card_ledger` | gift_card_id, order_id, amount_cents, type (`reserve`/`spend`/`release`/`void`), at | Balance = sum of ledger; never update balances in place |
+| `payments` | id, order_id, provider, provider_payment_id, status, card_brand, card_country, card_fingerprint_hash, decline_code, captured_at | No card numbers, ever |
+| `risk_decisions` | order_id, decision, score, rules_fired, reasons, model_version, latency_ms, fallback_used | What PayGuard returned |
+| `reviews` | order_id, status, assigned_to, decided_by, decision, note, decided_at | Review queue |
+| `promo_codes` | code, percent_off, max_uses, used, valid_from, valid_to | |
+| `subscriptions` *(optional)* | id, user_id, provider_subscription_id, address_id, status, current_period_end | Monthly care package |
+| `webhook_events` | provider_event_id (unique), type, payload, processed_at | Idempotency |
+| `outbox_events` | event_id, topic, key, payload, created_at, published_at | Transactional outbox |
+| `audit_log` | actor, action, target, at | Admin actions |
+
+## 7. Risk request contract (store → PayGuard)
+```json
+POST /decide
+{
+  "schema_version": 1,
+  "request_id": "uuid",
+  "event_time": "2027-02-11T18:22:05Z",
+  "order": {"id": "ord_123", "total_cents": 26400, "card_amount_cents": 26400, "currency": "usd",
+            "item_count": 3, "max_item_price_cents": 18900,
+            "categories": ["distance_lamps", "flowers"],
+            "gift_card_cents_bought": 0, "gift_card_cents_redeemed": 0,
+            "has_personalization": false, "promo_code_used": false},
+  "cart": {"age_seconds": 41, "items_added": 3, "items_removed": 0, "was_guest_cart": false},
+  "shipping": {"is_gift": true, "shipment_count": 1, "ship_countries": ["PH"],
+               "address_hash": "…", "recipient_seen_before_by_user": false,
+               "address_saved_days_ago": 0, "express": true, "delivery_date_days_out": 3},
+  "user": {"id_hash": "…", "account_age_days": 0.02, "email_domain_type": "disposable",
+           "prior_paid_orders": 0, "prior_disputes": 0},
+  "device": {"id_hash": "…", "ip_hash": "…", "ip_country": "US", "user_agent_family": "Chrome"},
+  "card": {"fingerprint_hash": "…", "brand": "visa", "country": "US", "funding": "prepaid"},
+  "billing": {"country": "US"},
+  "session": {"seconds_on_checkout": 3.1, "logins_last_hour": 1, "password_changed_last_day": false,
+              "address_added_last_day": true}
+}
+
+200 OK
+{
+  "decision": "review",
+  "score": 0.83,
+  "rules_fired": ["new_account_high_value_gift"],
+  "reasons": [{"feature": "account_age_days", "direction": "up"}, …],
+  "model_version": "payguard-fraud/7",
+  "latency_ms": 41
+}
+```
+- IDs, addresses, and emails are **hashed** before they leave the store. Names, messages, and
+  voice recordings never leave.
+- PayGuard adds history features from Redis: velocity per card, device, IP, user, **and address**
+  (e.g. distinct accounts shipping to this address in 30 days), plus gift card purchase velocity.
+  The current request is included even though its event hasn't been processed yet.
+- Decision service = hard rules first (blocklists, velocity caps, gift card limits for new
+  accounts), then model thresholds. Before a model exists, rules alone decide (realistic cold start).
+
+## 8. API
+All under `/api`. JSON. Cookie session auth. State-changing requests need a CSRF token.
+Errors: `{"error": {"code": "...", "message": "..."}}`.
+
+**Auth and account**
+| Method | Path | Notes |
+|---|---|---|
+| POST | `/auth/signup`, `/auth/login`, `/auth/logout` | Login rate-limited; writes `login_events` |
+| GET | `/auth/me` | Current user, role |
+| POST | `/auth/password` | Change password (ATO signal) |
+| GET / POST | `/addresses` | List / add saved addresses |
+| PATCH / DELETE | `/addresses/{id}` | |
+
+**Catalog and cart**
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/products?category=` | Public |
+| GET | `/products/{slug}` | Public; includes personalization options and supported countries |
+| GET | `/cart` | Lines, subtotal, estimated shipping |
+| POST | `/cart/items` | `{product_id, quantity, personalization?, voice_message_id?}` |
+| PATCH | `/cart/items/{item_id}` | Quantity or personalization; quantity 0 removes |
+| DELETE | `/cart/items/{item_id}` | |
+| POST | `/cart/promo` | Validate a promo code |
+| POST | `/uploads/voice-message` | Returns a presigned upload URL and a `voice_message_id`; max 30 s, 2 MB, audio types only |
+| POST | `/cart/quote` | `{shipments, gift options}` → shipping and total, without creating an order |
+| POST | `/cart/checkout` | Requires login. `{shipments: [{recipient, address_id or address, is_gift, gift_message, hide_prices, delivery_date, item_ids}], gift_card_deliveries: [...]}` → order in `pending_payment` |
+| POST | `/buy-now` | `{product_id, ...}` → one-item checkout |
+
+**Payment, orders, gift cards**
+| Method | Path | Notes |
+|---|---|---|
+| POST | `/orders/{id}/gift-card` | `{code}` → reserves balance against the order |
+| DELETE | `/orders/{id}/gift-card` | Release the reservation |
+| POST | `/orders/{id}/pay` | `{confirmation_token?}` + `Idempotency-Key` → `paid` / `in_review` / `declined` / `requires_action` |
+| GET | `/orders`, `/orders/{id}` | With shipments and tracking status |
+| POST | `/gift-cards/balance` | `{code}` → balance. **Strict rate limit** per IP and device; failed lookups are an event |
+| GET | `/gift-cards/sent` | Cards I bought and their status |
+
+**Admin** (role `admin`)
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/admin/reviews?status=open` | Oldest first; near flower delivery dates first |
+| GET | `/admin/reviews/{order_id}` | Order, shipments, risk reasons, user timeline, address reuse |
+| POST | `/admin/reviews/{order_id}/decision` | `{approve|reject, note}` → capture or cancel |
+| GET | `/admin/orders`, `/admin/shipments` | Filters by status, decision, country, date |
+| GET | `/admin/gift-cards` | Search by last 4, status |
+| POST | `/admin/gift-cards/{id}/void` | Voids the remaining balance; audited |
+| GET | `/admin/users/{id}` | Logins, devices, addresses, orders, disputes |
+| GET | `/admin/metrics` | Order volume, allow/review/block rates, review SLA, gift card share |
+
+**Integrations and ops**
+| Method | Path | Notes |
+|---|---|---|
+| POST | `/webhooks/stripe` | Signature verified; stored by event ID; processed async |
+| GET | `/health`, `/ready`, `/metrics` | Liveness, readiness (DB, Redis), Prometheus |
+
+## 9. Events (`store.events`, keyed by user ID hash)
+Every event: `event_id`, `event_type`, `schema_version`, `event_time`, plus a payload.
+- **User:** `user.signed_up` · `user.logged_in` (success/fail) · `user.password_changed` ·
+  `address.added`
+- **Cart:** `cart.item_added` · `cart.item_removed` · `cart.merged`
+- **Order and payment:** `order.created` (items, shipments, gift flags) · `risk.decided` ·
+  `payment.authorized` · `payment.captured` · `payment.declined` · `payment.canceled` ·
+  `payment.refunded` · `review.decided` · `dispute.created`
+- **Fulfillment:** `shipment.released` · `shipment.shipped` · `shipment.delivered` ·
+  `shipment.canceled`
+- **Gift cards:** `gift_card.issued` · `gift_card.balance_checked` (success/fail) ·
+  `gift_card.redeemed` · `gift_card.voided`
+
+Pydantic schemas live in `src/payguard/common/schemas.py`, shared by the store and PayGuard.
+
+## 10. Frontend pages and feel
+**Store:** `/` home (hero, categories, "send something far away") · `/c/[category]` ·
+`/p/[slug]` product (engraving field, **voice recorder** with play-back and re-record, Add to
+cart, Buy now) · `/cart` · `/checkout/[orderId]` (step 1: **"Who is this for?"** me / someone
+else / split pair; step 2: address and gift options; step 3: gift card and payment) ·
+`/orders/[id]` (status per shipment, tracking) · `/gift-cards` (buy, check balance) · `/account`
+(addresses, orders, password, devices) · `/login` · `/signup`
+
+**Admin:** `/admin` overview · `/admin/reviews` · `/admin/reviews/[orderId]` (risk reasons, map of
+billing/IP/shipping countries, address reuse, timeline, approve/reject) · `/admin/orders` ·
+`/admin/shipments` · `/admin/gift-cards` · `/admin/users/[id]` · `/admin/model`
+
+**Feel:** warm and personal, not techy. Soft palette, rounded cards, real product photos you
+generate or license, one accent color. A small "demo store, test payments only" banner on every
+page. Every async action has loading, success, and error states. Declines never explain why.
+
+## 11. Security basics (each is an interview talking point)
+- Card data never reaches our servers (Payment Element + ConfirmationTokens): minimal PCI scope.
+- argon2 passwords; random session IDs stored hashed; httpOnly, Secure, SameSite=Lax cookies;
+  CSRF token on state-changing requests.
+- Rate limits on login, signup, pay, and **gift card balance checks** (per IP, device, user).
+- Gift card codes: long random codes, stored hashed, shown once; balances from an append-only
+  ledger; reservations released on failure; void on dispute.
+- Stripe webhook signatures verified; idempotent processing. `Idempotency-Key` on `/pay` and every
+  Stripe call.
+- Prices, shipping, discounts, and totals always computed on the server.
+- Uploads: presigned URLs scoped to one key, size and content-type limits, length checked by the
+  worker before an order can reference the file; never served from a public bucket.
+- Personal data minimization: names, addresses, gift messages, and recordings stay in the store
+  database; PayGuard only sees hashes and derived features. Gift messages never appear in logs.
+- Admin role required for `/admin/*`; every admin action in `audit_log`.
+- Simulator headers work only with `SIMULATION_MODE=true`, which can't be on in the AWS deployment.
+- Pin and patch Next.js; it publishes regular security releases.
+
+## 12. Repo layout additions
+```
+apps/
+├── web/                  # Next.js (store + admin)
+├── store_api/            # FastAPI app, models, migrations, worker
+└── simulator/            # personas, scenarios, backfill and live modes
+src/payguard/             # ML platform
+```
+uv workspace for the Python apps; pnpm for `apps/web`. Compose profile `store`: web, store-api,
+store-worker, postgres, redis, mailpit (+ kafka once events are on).
+
+## 13. Build phases (before PayGuard Phase 1)
+Claude writes most of the frontend; payment, gifting, gift card, risk, and event code is where I drive.
+
+| Phase | Build | Done when |
+|---|---|---|
+| **S1 — Skeleton** (2–3 wks) | Next.js + FastAPI + Postgres + Mailpit in Compose, Alembic, auth, catalog with categories, generated API types, CI for both apps, brand and layout | Sign up, log in, browse the catalog |
+| **S2 — Cart and checkout** (3–4 wks) | Cart (guest + merge), addresses, ship-to-me checkout, flat shipping by country, promo codes, Payment Element + ConfirmationToken, server-side confirm, webhooks, order states, emails, Playwright | Fill a cart, pay with a test card, get a confirmation email |
+| **S3 — Gifting** (3 wks) | Send as a gift, gift options, flower delivery dates, shipments and the fulfillment simulator, tracking page, engraving; *(optional)* split pairs and voice messages | Send flowers to another country for a chosen date and watch them get "delivered" |
+| **S4 — Gift cards** (2 wks) | Buy, schedule, email, redeem with reservations, balance check with rate limits, ledger, void | Buy a gift card, redeem it on another account, check its balance |
+| **S5 — Events** (2 wks) | Device IDs, login events, outbox, worker → Kafka, event schemas | Every action appears in Kafka as designed |
+| **S6 — Risk hook + review** (2–3 wks) | `/decide` with timeout and fallback; decision service v0 (**rules only**); manual-capture holds; shipments on hold; gift cards not issued until approved; admin pages | A rule holds an order; approving it captures, ships, and issues |
+| **S7 — Simulator** (3–4 wks) | Personas, scenarios, FakeProvider, sim clock, backfill (~400 days), live mode on Stripe, ground truth, delayed chargebacks | History in the lakehouse; a live run fills the review queue |
+| **S8 — Care package subscription** (optional) | Stripe Billing, monthly shipments | Subscribe, renew, cancel |
+
+**Cut line if time is short:** split pairs, voice messages, and S8. The fraud story survives
+without them.
+
+**Drills:** retry `/pay` with the same key (one charge) · send a webhook twice (processed once) ·
+redeem the same gift card on two orders at once (balance never goes negative) · stop Kafka during
+checkout (events arrive later) · stop PayGuard during checkout (fallback applies, metric shows it) ·
+run the code guesser (rate limits stop it; events record it).
+
+## 14. ADRs to write
+- Next.js frontend-only, FastAPI as the single backend.
+- Server-side sessions vs JWTs.
+- Score before charge (ConfirmationToken + manual capture) vs score after.
+- Fallback policy when PayGuard is down.
+- Transactional outbox vs publishing to Kafka directly.
+- Rules in PayGuard vs rules in the store.
+- Gift card balances as a ledger vs a balance column; reservations vs spending at checkout.
+- What to do with gift cards on a disputed order.
+- FakeProvider for backfill vs Stripe only.
+- Out of scope: tax, address verification, carriers, voice moderation, and what production would use.

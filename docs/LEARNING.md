@@ -1,0 +1,172 @@
+# Learning log
+
+This is the file that turns the project into interview answers. Claude updates it at the end of
+each session; I can edit it any time.
+
+How to use it:
+- **Exit questions** gate each phase. I answer them out loud or in writing, without looking.
+  Claude marks `[x]` only when the answer would hold up in an interview.
+- **Drill log** records every time we broke something on purpose.
+- **Interview bank** collects good questions that came up, with short model answers in my words.
+
+---
+
+## Exit questions by phase
+
+### Phase 0 — Setup
+- [ ] Why commit a lockfile? What can go wrong without one?
+- [ ] What does CI catch that running tests on my laptop doesn't?
+- [ ] Why is using the AWS root user a bad habit even on a personal account?
+
+### Phase S1 — Store skeleton
+- [ ] Why route the browser to FastAPI through a Next.js rewrite instead of calling it directly?
+- [ ] Server-side sessions vs JWTs: what did I pick, and how do I log a user out everywhere?
+- [ ] What attack does a CSRF token stop, and why does SameSite=Lax not fully cover it?
+- [ ] Why argon2 instead of SHA-256 for passwords?
+
+### Phase S2 — Cart and checkout
+- [ ] Authorization vs capture: what happens to the customer's card at each step?
+- [ ] Why confirm the payment on the server instead of in the browser?
+- [ ] What does an idempotency key protect against? Walk through a retry after a timeout.
+- [ ] Why can webhooks arrive twice or out of order, and how does my code handle it?
+- [ ] Why does using the Payment Element keep card numbers off my servers, and why does that matter?
+- [ ] Why snapshot prices into `order_items` instead of reading the product price later?
+- [ ] A client sends a modified price in the add-to-cart request. What happens, and why?
+
+### Phase S3 — Gifting
+- [ ] Why snapshot the recipient address into the shipment instead of pointing to the saved address?
+- [ ] In this store, shipping abroad is normal. Which signals separate a loving partner from a reshipper?
+- [ ] What can go wrong with a user-uploaded audio file, and what do I check before accepting it?
+
+### Phase S4 — Gift cards
+- [ ] Why do fraudsters target gift cards more than physical products?
+- [ ] Why a ledger instead of a balance column? What does it make easy that a column makes hard?
+- [ ] Two orders redeem the same card at the same moment. Walk through why the balance can't go negative.
+- [ ] How would someone enumerate gift card codes, and what stops them here?
+
+### Phase S5 — Events
+- [ ] What is the dual-write problem? Show how it would lose or invent an order.
+- [ ] How does the transactional outbox fix it, and what guarantee does it give consumers?
+- [ ] How do I evolve an event schema without breaking the feature processor?
+
+### Phase S6 — Risk hook and review
+- [ ] Fail open vs fail closed when the decision service is down: what did I choose and why?
+- [ ] Why put the store's call to `/decide` under a strict timeout?
+- [ ] Why start with rules before any model? What do rules do better than models, forever?
+- [ ] An order is in review for too long. What happens to the authorization?
+
+### Phase S7 — Simulator
+- [ ] What's the difference between `sim_truth` and chargeback labels, and why can't the model use `sim_truth`?
+- [ ] Why add friendly fraud and legit-but-risky personas?
+- [ ] Why have a FakeProvider at all when Stripe's sandbox exists?
+
+### Phase 1 — Data and baseline model
+- [ ] Why is a random train/test split wrong for this data? What exactly leaks?
+- [ ] Give an example of a feature that looks fine but isn't point-in-time correct.
+- [ ] Fraud is about 0.5% of transactions. Why PR-AUC and not accuracy or ROC-AUC?
+- [ ] How did I pick the decision threshold? What changes if analyst capacity is cut in half?
+- [ ] What does "well calibrated" mean, and when does it matter for a fraud score?
+- [ ] Why keep a logistic-regression baseline next to LightGBM?
+- [ ] Spark: what is lazy evaluation, and what actually triggers a job?
+- [ ] Spark: in the `features` job, which operation caused a shuffle, and why can't Spark avoid it?
+- [ ] Spark: jobs vs stages vs tasks. How many tasks ran, and what decided that number?
+- [ ] Spark: why are Python UDFs slow compared with built-in functions? What did my timing show?
+- [ ] Spark: how does `rangeBetween` on event time keep a rolling feature point-in-time correct?
+- [ ] Iceberg: what is a snapshot, and how does my MLflow run use one?
+- [ ] Why use Spark here when DuckDB would be faster on this data? Where is the crossover?
+
+### Phase 2 — Serving
+- [ ] Liveness vs readiness: what should each one check for a model server?
+- [ ] Model baked into the image, loaded at startup, or polled from the registry: trade-offs?
+- [ ] Why multi-stage builds and a non-root user?
+- [ ] My p99 latency is much worse than p50. Name three likely causes and how I'd check each.
+- [ ] Kubernetes taster: what did the Deployment do when I deleted the pod, and what did the Service do?
+
+### Phase 3 — Streaming
+- [ ] Why is the partition key the card ID? What breaks with a random key?
+- [ ] Where can duplicates come from in this pipeline, and what makes it safe anyway?
+- [ ] Define training/serving skew. How does this repo prevent it, and how does it detect it?
+- [ ] A card's features aren't in Redis when a transaction arrives. What does the scorer do, and why that choice?
+- [ ] Event time vs processing time: where would wall-clock time give a wrong answer here?
+- [ ] What is a dead-letter queue for, and what would happen without one?
+
+### Phase 4 — Feedback loop
+- [ ] Analysts only label what the model flags. What bias does that create in the labels?
+- [ ] Blocked orders never get a true label. How does the random holdout help, and what does it cost?
+- [ ] What's the risk of showing SHAP reasons to an operator as if they were causes?
+
+### Phase 5 — Training pipeline
+- [ ] What is the label maturity window? What happens if I train on yesterday's transactions?
+- [ ] What makes a task idempotent, and why do retries and backfills depend on it?
+- [ ] For each gate check: what failure would slip into production without it?
+- [ ] Why score champion and challenger on the same holdout instead of comparing stored metrics?
+- [ ] From a model version in MLflow, how do I trace back to the data and code that produced it?
+- [ ] Spark: what is data skew, how did I spot it in the Spark UI, and what fixed it?
+- [ ] Spark: broadcast join vs sort-merge join. When does each win, and what does AQE change?
+- [ ] Spark/Iceberg: how is `label_join` idempotent? `MERGE INTO` vs overwriting partitions?
+- [ ] My offline features are in Spark and online features in Python. How do I know they agree?
+- [ ] When would I partition an Iceberg table by day, and when would that hurt?
+
+### Phase 6 — CI/CD
+- [ ] CI vs CD vs CT, one sentence each.
+- [ ] Why tag images with the git SHA instead of `latest`?
+- [ ] Which ML problems can CI catch, and which can only show up in production?
+- [ ] Terraform taster: what is in the plan output, and what did `destroy` actually do?
+
+### Phase 7 — Monitoring and drift
+- [ ] Data drift, prediction drift, concept drift: define each with an example from my scenarios.
+- [ ] A drift alert fires but precision and recall are fine. What do I do?
+- [ ] Why watch prediction drift when I already measure real performance?
+- [ ] What does PSI measure, and what are two ways it can mislead?
+- [ ] What are my two SLOs, and why those numbers?
+- [ ] How do I choose the reference window for drift, and when should it change?
+
+### Phase 8 — Continuous training
+- [ ] When is retraining the wrong response to drift?
+- [ ] Shadow vs canary vs A/B test: what does each one tell me, and what does each risk?
+- [ ] Walk through a rollback: what changes, where, and how long until traffic is on the old model?
+- [ ] Which steps in my loop are still manual, and why did I keep them manual?
+- [ ] What could make automatic retraining make things worse?
+
+### Phase 9 — Kubernetes
+- [ ] Deployment vs StatefulSet: which of my components is which, and why?
+- [ ] Requests vs limits: what happens when a pod exceeds its CPU limit? Its memory limit?
+- [ ] Why scale the consumer on Kafka lag instead of CPU?
+- [ ] What does Argo CD do when someone edits a Deployment by hand?
+- [ ] What does a Helm chart give me over plain manifests, and what does it cost?
+- [ ] Trace a request from outside the cluster to a scorer container.
+
+### Phase 10 — AWS and Terraform
+- [ ] What is in Terraform state, and why must it be remote and locked?
+- [ ] How does a pod read from S3 without any access keys?
+- [ ] How does GitHub Actions push to ECR without stored AWS credentials?
+- [ ] Which parts of this stack cost money while idle? (Lakehouse vs EKS.)
+- [ ] EMR Serverless vs local Spark: what changed in runtime, cost, and how jobs get submitted?
+- [ ] What controls Athena's cost, and what did I do to keep scans small?
+- [ ] What would I change first to make this production-grade, and what would it cost?
+
+---
+
+## Drill log
+| Date | Phase | What we broke | What I predicted | What happened | What caught it | Lesson |
+|---|---|---|---|---|---|---|
+| | | | | | | |
+
+---
+
+## Interview bank
+Questions worth keeping, with my own short answers. Add the system-design ones too
+("design a fraud detection system", "how would you detect model drift").
+
+| Question | My answer in two or three lines | Where it lives in the repo |
+|---|---|---|
+| | | |
+
+---
+
+## Stories
+Short notes for "tell me about a time" questions. Each one: situation, what I did, result, what
+I'd do differently. Good sources: a drill that surprised me, a bug that took a whole session, an
+ADR I changed my mind on.
+
+- (none yet)

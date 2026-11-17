@@ -1,0 +1,14 @@
+{
+  "permissions": {
+    "ask": [
+      "Bash(terraform *)",
+      "Bash(eksctl *)",
+      "Bash(aws *)",
+      "Bash(git push *)",
+      "Bash(git push)"
+    ],
+    "deny": [
+      "Read(./.env)"
+    ]
+  }
+}
