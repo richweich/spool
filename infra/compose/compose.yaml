@@ -1,0 +1,159 @@
+# Local platform. Start a group of services with a profile, e.g. `make up` (core).
+# Versions are pinned in docs/adr/0001-stack-and-pinned-versions.md; change them there first.
+# Host ports bind to 127.0.0.1 only, so nothing is reachable from the network.
+name: spool
+
+x-objectstore-credentials: &objectstore-credentials
+  AWS_ACCESS_KEY_ID: ${OBJECTSTORE_ACCESS_KEY:?set in .env}
+  AWS_SECRET_ACCESS_KEY: ${OBJECTSTORE_SECRET_KEY:?set in .env}
+  AWS_DEFAULT_REGION: ${OBJECTSTORE_REGION:?set in .env}
+
+x-lakekeeper-env: &lakekeeper-env
+  LAKEKEEPER__PG_DATABASE_URL_READ: postgresql://lakekeeper:${LAKEKEEPER_DB_PASSWORD:?set in .env}@postgres:5432/lakekeeper
+  LAKEKEEPER__PG_DATABASE_URL_WRITE: postgresql://lakekeeper:${LAKEKEEPER_DB_PASSWORD:?set in .env}@postgres:5432/lakekeeper
+  LAKEKEEPER__PG_ENCRYPTION_KEY: ${LAKEKEEPER_ENCRYPTION_KEY:?set in .env}
+  RUST_LOG: info
+
+services:
+  postgres:
+    profiles: [core]
+    image: postgres:18.7-bookworm
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?set in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
+      LAKEKEEPER_DB_PASSWORD: ${LAKEKEEPER_DB_PASSWORD:?set in .env}
+      MLFLOW_DB_PASSWORD: ${MLFLOW_DB_PASSWORD:?set in .env}
+    volumes:
+      - postgres-data:/var/lib/postgresql
+      - ./postgres/init-databases.sh:/docker-entrypoint-initdb.d/init-databases.sh:ro
+    ports:
+      - 127.0.0.1:${POSTGRES_PORT:-5432}:5432
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U "$${POSTGRES_USER}" -d postgres']
+      interval: 2s
+      timeout: 5s
+      retries: 15
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+
+  objectstore:
+    profiles: [core]
+    image: chrislusf/seaweedfs:4.54
+    # `mini` runs master, volume, filer and the S3 gateway in one process and creates the buckets.
+    # SeaweedFS's own Iceberg catalog, WebDAV and admin UI are off: Lakekeeper is our catalog.
+    command: >-
+      mini -dir=/data -ip=objectstore -bucket=lakehouse,mlflow
+      -s3.port.iceberg=0 -webdav=false -admin.ui=false
+    environment:
+      <<: *objectstore-credentials
+    volumes:
+      - objectstore-data:/data
+    ports:
+      - 127.0.0.1:${OBJECTSTORE_PORT:-8333}:8333
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, http://localhost:8333/healthz]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+
+  lakekeeper-migrate:
+    profiles: [core]
+    image: quay.io/lakekeeper/catalog:v0.15.1
+    command: [migrate]
+    environment:
+      <<: *lakekeeper-env
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+    deploy:
+      resources:
+        limits:
+          memory: 128m
+
+  lakekeeper:
+    profiles: [core]
+    image: quay.io/lakekeeper/catalog:v0.15.1
+    command: [serve]
+    environment:
+      <<: *lakekeeper-env
+    depends_on:
+      lakekeeper-migrate:
+        condition: service_completed_successfully
+    ports:
+      - 127.0.0.1:${LAKEKEEPER_PORT:-8181}:8181
+    healthcheck:
+      test: [CMD, /home/nonroot/lakekeeper, healthcheck]
+      interval: 2s
+      timeout: 5s
+      retries: 15
+    deploy:
+      resources:
+        limits:
+          memory: 256m
+
+  # One-shot setup. Not in `core`: `up --wait` only accepts an exited container if another service
+  # depends on it, and nothing does yet. `make up` runs it explicitly once core is healthy.
+  lakekeeper-init:
+    profiles: [setup]
+    image: curlimages/curl:8.23.0
+    entrypoint: [/bin/sh, /init-warehouse.sh]
+    environment:
+      OBJECTSTORE_ACCESS_KEY: ${OBJECTSTORE_ACCESS_KEY:?set in .env}
+      OBJECTSTORE_SECRET_KEY: ${OBJECTSTORE_SECRET_KEY:?set in .env}
+      OBJECTSTORE_REGION: ${OBJECTSTORE_REGION:?set in .env}
+    volumes:
+      - ./lakekeeper/init-warehouse.sh:/init-warehouse.sh:ro
+    depends_on:
+      lakekeeper:
+        condition: service_healthy
+      objectstore:
+        condition: service_healthy
+    restart: "no"
+    deploy:
+      resources:
+        limits:
+          memory: 64m
+
+  mlflow:
+    profiles: [core]
+    image: ghcr.io/mlflow/mlflow:v3.18.0-full
+    command: >-
+      mlflow server --host 0.0.0.0 --port 5000 --workers 1
+      --artifacts-destination s3://mlflow/
+    environment:
+      <<: *objectstore-credentials
+      MLFLOW_BACKEND_STORE_URI: postgresql+psycopg2://mlflow:${MLFLOW_DB_PASSWORD:?set in .env}@postgres:5432/mlflow
+      MLFLOW_S3_ENDPOINT_URL: http://objectstore:8333
+      # Background job runners for GenAI features we don't use; they push memory past 1 GB.
+      MLFLOW_SERVER_ENABLE_JOB_EXECUTION: "false"
+      # Host headers MLflow accepts: the browser on this machine and other containers.
+      MLFLOW_SERVER_ALLOWED_HOSTS: localhost,localhost:*,127.0.0.1,127.0.0.1:*,mlflow,mlflow:*
+    depends_on:
+      postgres:
+        condition: service_healthy
+      objectstore:
+        condition: service_healthy
+    ports:
+      - 127.0.0.1:${MLFLOW_PORT:-5000}:5000
+    healthcheck:
+      test:
+        [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:5000/health')"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+    deploy:
+      resources:
+        limits:
+          memory: 1g
+
+volumes:
+  postgres-data:
+  objectstore-data:

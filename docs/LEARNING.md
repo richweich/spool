@@ -150,7 +150,8 @@ How to use it:
 ## Drill log
 | Date | Phase | What we broke | What I predicted | What happened | What caught it | Lesson |
 |---|---|---|---|---|---|---|
-| | | | | | | |
+| 2026-11-17 | 0 | (unplanned) Postgres init script committed without the executable bit | `make up` comes up clean first try | Postgres exited 126 ("bad interpreter: Permission denied") after initdb had already run, so a plain retry would have skipped the init script and left no service databases | `depends_on: service_healthy` stopped every other service; `docker logs` showed the cause | Init scripts run only on an empty volume: fix, then `make clean`. Check `git ls-files -s` shows `100755` for scripts |
+| 2026-11-17 | 0 | (unplanned) MLflow 3.18 under a 1 GB memory cap | (not predicted) | Healthy for ~10 s, then exit 137, `OOMKilled=true`: GenAI background job runners started after startup | `docker inspect` State.OOMKilled | Exit 137 = SIGKILL, usually OOM. Turn off what you don't use (`MLFLOW_SERVER_ENABLE_JOB_EXECUTION=false`) before raising the cap |
 
 ---
 
