@@ -45,7 +45,7 @@ payment, gifting, gift card, risk, and event code is where I drive.
 ## Phase S1 — Skeleton (2–3 weeks)
 **Concepts:** frontend/backend separation, same-origin API via rewrites, sessions vs JWTs, CSRF,
 password hashing, migrations, generated API types.
-- [ ] Brand check for "Spool" (search "Spool gifts", USPTO trademark search, GitHub name);
+- [x] Brand check for "Spool" (search "Spool gifts", USPTO trademark search, GitHub name);
       logo (thread unwinding from a spool) and a simple visual style
 - [ ] `apps/web` (Next.js 16, TypeScript strict, Tailwind, shadcn/ui), `apps/store_api` (FastAPI,
       SQLAlchemy async, Alembic); Compose profile `store` with Mailpit
@@ -54,7 +54,7 @@ password hashing, migrations, generated API types.
 - [ ] Catalog seed (~25 products across the six categories), home, category, and product pages;
       "demo store" banner
 - [ ] CI jobs for both apps (lint, types, tests, build)
-- [ ] ADRs: Next.js frontend-only; sessions vs JWTs
+- [x] ADRs: Next.js frontend-only; sessions vs JWTs
 - [ ] (you, by hand) Write the `orders` table migration and its SQLAlchemy model yourself
 **Done when:** I can sign up, log in, and browse the catalog.
 
