@@ -1,0 +1,7 @@
+# Allowlist: only what the store-api image needs. Keeps .env, .git and .venv out of the context.
+*
+!pyproject.toml
+!uv.lock
+!apps/store_api/pyproject.toml
+!apps/store_api/src/**
+**/__pycache__

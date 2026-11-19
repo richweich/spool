@@ -14,18 +14,24 @@ x-lakekeeper-env: &lakekeeper-env
   LAKEKEEPER__PG_ENCRYPTION_KEY: ${LAKEKEEPER_ENCRYPTION_KEY:?set in .env}
   RUST_LOG: info
 
+x-store-api: &store-api
+  image: spool/store-api:dev
+  build:
+    context: ../..
+    dockerfile: apps/store_api/Dockerfile
+  environment:
+    STORE_API_DB_HOST: postgres
+    STORE_API_DB_PASSWORD: ${STORE_DB_PASSWORD:?set in .env}
+
 services:
   postgres:
-    profiles: [core]
+    profiles: [core, store]
     image: postgres:18.7-bookworm
     environment:
       POSTGRES_USER: ${POSTGRES_USER:?set in .env}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
-      LAKEKEEPER_DB_PASSWORD: ${LAKEKEEPER_DB_PASSWORD:?set in .env}
-      MLFLOW_DB_PASSWORD: ${MLFLOW_DB_PASSWORD:?set in .env}
     volumes:
       - postgres-data:/var/lib/postgresql
-      - ./postgres/init-databases.sh:/docker-entrypoint-initdb.d/init-databases.sh:ro
     ports:
       - 127.0.0.1:${POSTGRES_PORT:-5432}:5432
     healthcheck:
@@ -37,6 +43,30 @@ services:
       resources:
         limits:
           memory: 512m
+
+  # One-shot: creates each service's role and database. Runs on every `up` (idempotent), unlike
+  # the image's initdb hook, which only runs on an empty volume.
+  postgres-init:
+    profiles: [core, store]
+    image: postgres:18.7-bookworm
+    entrypoint: [/bin/sh, /init-databases.sh]
+    environment:
+      PGHOST: postgres
+      PGUSER: ${POSTGRES_USER:?set in .env}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?set in .env}
+      LAKEKEEPER_DB_PASSWORD: ${LAKEKEEPER_DB_PASSWORD:?set in .env}
+      MLFLOW_DB_PASSWORD: ${MLFLOW_DB_PASSWORD:?set in .env}
+      STORE_DB_PASSWORD: ${STORE_DB_PASSWORD:?set in .env}
+    volumes:
+      - ./postgres/init-databases.sh:/init-databases.sh:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+    deploy:
+      resources:
+        limits:
+          memory: 64m
 
   objectstore:
     profiles: [core]
@@ -69,8 +99,8 @@ services:
     environment:
       <<: *lakekeeper-env
     depends_on:
-      postgres:
-        condition: service_healthy
+      postgres-init:
+        condition: service_completed_successfully
     restart: "no"
     deploy:
       resources:
@@ -136,8 +166,8 @@ services:
       # Host headers MLflow accepts: the browser on this machine and other containers.
       MLFLOW_SERVER_ALLOWED_HOSTS: localhost,localhost:*,127.0.0.1,127.0.0.1:*,mlflow,mlflow:*
     depends_on:
-      postgres:
-        condition: service_healthy
+      postgres-init:
+        condition: service_completed_successfully
       objectstore:
         condition: service_healthy
     ports:
@@ -153,6 +183,40 @@ services:
       resources:
         limits:
           memory: 1g
+
+  # One-shot: upgrades the store schema to the newest Alembic revision before the API starts.
+  store-api-migrate:
+    <<: *store-api
+    profiles: [store]
+    command: [store-api-migrate]
+    depends_on:
+      postgres-init:
+        condition: service_completed_successfully
+    restart: "no"
+    deploy:
+      resources:
+        limits:
+          memory: 128m
+
+  store-api:
+    <<: *store-api
+    profiles: [store]
+    depends_on:
+      store-api-migrate:
+        condition: service_completed_successfully
+    ports:
+      - 127.0.0.1:${STORE_API_PORT:-8000}:8000
+    healthcheck:
+      test:
+        [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:8000/readyz')"]
+      interval: 2s
+      timeout: 5s
+      retries: 15
+      start_period: 5s
+    deploy:
+      resources:
+        limits:
+          memory: 256m
 
 volumes:
   postgres-data:

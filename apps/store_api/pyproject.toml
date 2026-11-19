@@ -1,0 +1,26 @@
+[project]
+name = "store-api"
+version = "0.1.0"
+description = "Spool store backend (FastAPI)"
+authors = [
+    { name = "richweich", email = "richweichea951@gmail.com" }
+]
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "alembic==1.20.1",
+    "asyncpg==0.32.0",
+    "fastapi==0.165.0",
+    "prometheus-client==0.26.0",
+    "pydantic-settings==2.16.3",
+    "sqlalchemy[asyncio]==2.1.9",
+    "structlog==26.1.0",
+    "uvicorn==0.54.0",
+]
+
+[project.scripts]
+store-api = "store_api.app:main"
+store-api-migrate = "store_api.migrate:main"
+
+[build-system]
+requires = ["uv_build>=0.13.8,<0.14.0"]
+build-backend = "uv_build"
