@@ -58,8 +58,9 @@ Needs [uv](https://docs.astral.sh/uv/), Docker, and GNU Make.
 
 ```sh
 make install   # Python deps from uv.lock + git hooks
-make check     # lint, types, tests (what CI runs)
+make check     # lint, types, tests (what CI runs; integration tests need Docker)
 make up        # start the core profile and wait until healthy
+make up PROFILE=store   # the Spool store backend (store-api + Postgres)
 ```
 
 | Service | URL |
@@ -67,6 +68,7 @@ make up        # start the core profile and wait until healthy
 | MLflow UI | http://localhost:5000 |
 | Lakekeeper (Iceberg REST) | http://localhost:8181 |
 | Object store (S3 API) | http://localhost:8333 |
+| Store API (docs at `/docs`) | http://localhost:8000 |
 | Postgres | localhost:5432 |
 
 `make down` stops everything and keeps the data; `make clean` deletes the data too. `make help`

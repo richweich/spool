@@ -1,0 +1,50 @@
+"""Fast tests: no database. Postgres is pointed at a closed port."""
+
+from collections.abc import Iterator
+
+import pytest
+from fastapi.testclient import TestClient
+from pydantic import SecretStr
+from store_api.app import create_app
+from store_api.settings import Settings
+
+
+@pytest.fixture
+def client() -> Iterator[TestClient]:
+    settings = Settings(
+        db_host="127.0.0.1", db_port=1, db_password=SecretStr("pw"), readiness_timeout_seconds=1
+    )
+    with TestClient(create_app(settings)) as client:
+        yield client
+
+
+def test_healthz_does_not_need_the_database(client: TestClient) -> None:
+    response = client.get("/healthz")
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
+
+
+def test_readyz_is_503_when_the_database_is_down(client: TestClient) -> None:
+    response = client.get("/readyz")
+    assert response.status_code == 503
+    assert response.json() == {"status": "unavailable", "reason": "database"}
+
+
+def test_request_id_is_echoed_or_generated(client: TestClient) -> None:
+    assert client.get("/healthz", headers={"x-request-id": "abc"}).headers["x-request-id"] == "abc"
+    assert len(client.get("/healthz").headers["x-request-id"]) == 32
+
+
+def test_metrics_label_by_route_template_not_raw_path(client: TestClient) -> None:
+    client.get("/healthz")
+    client.get("/no/such/page")
+    body = client.get("/metrics").text
+    assert 'http_requests_total{method="GET",route="/healthz",status="200"}' in body
+    assert 'route="unmatched",status="404"' in body
+    assert "/no/such/page" not in body
+
+
+def test_password_never_appears_in_settings_or_url_repr() -> None:
+    settings = Settings(db_host="db", db_password=SecretStr("hunter2"))
+    assert "hunter2" not in repr(settings)
+    assert "hunter2" not in repr(settings.database_url())

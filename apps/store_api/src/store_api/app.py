@@ -1,0 +1,39 @@
+import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+import uvicorn
+from fastapi import FastAPI
+
+from store_api import __version__, health, observability
+from store_api.db import create_engine
+from store_api.log import configure_logging
+from store_api.migrate import head_revision
+from store_api.settings import Settings
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    settings = settings or Settings()  # type: ignore[call-arg]  # required fields come from env
+    configure_logging(settings.log_level)
+    # /readyz reads the schema revision through Alembic, which logs at INFO on every probe.
+    # The API never migrates (store-api-migrate does), so only Alembic warnings matter here.
+    logging.getLogger("alembic").setLevel(logging.WARNING)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        app.state.settings = settings
+        app.state.head_revision = head_revision(settings)
+        app.state.engine = create_engine(settings)
+        yield
+        await app.state.engine.dispose()
+
+    app = FastAPI(title="Spool store API", version=__version__, lifespan=lifespan)
+    observability.install(app)
+    app.include_router(health.router)
+    return app
+
+
+def main() -> None:
+    settings = Settings()  # type: ignore[call-arg]
+    # log_config=None keeps uvicorn from replacing our JSON logging setup.
+    uvicorn.run(create_app(settings), host=settings.host, port=settings.port, log_config=None)

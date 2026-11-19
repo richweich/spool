@@ -2,36 +2,44 @@
 .PHONY: help install lint format typecheck test check up down ps logs clean compose-check
 
 PROFILE ?= core
-COMPOSE := docker compose --env-file .env -f infra/compose/compose.yaml --profile $(PROFILE)
+COMPOSE_ALL := docker compose --env-file .env -f infra/compose/compose.yaml
+COMPOSE := $(COMPOSE_ALL) --profile $(PROFILE)
 
 help: ## List targets
 	@grep -E '^[a-z.-]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
 
 install: ## Install locked deps and git hooks
-	uv sync --locked
+	uv sync --locked --all-packages
 	uv run pre-commit install
 
 lint: ## Ruff lint and format check (no changes)
-	uv run --locked ruff check .
-	uv run --locked ruff format --check .
+	uv run --locked --all-packages ruff check .
+	uv run --locked --all-packages ruff format --check .
 
 format: ## Apply ruff fixes and formatting
-	uv run --locked ruff check --fix .
-	uv run --locked ruff format .
+	uv run --locked --all-packages ruff check --fix .
+	uv run --locked --all-packages ruff format .
 
 typecheck: ## mypy strict
-	uv run --locked mypy
+	uv run --locked --all-packages mypy
 
 test: ## pytest
-	uv run --locked pytest
+	uv run --locked --all-packages pytest
 
 check: lint typecheck test ## Everything CI runs
 
 .env: .env.example
 	@test -f .env || { cp .env.example .env && echo "Created .env from .env.example"; }
+	@# Append settings added to .env.example since .env was created; existing values stay as they are.
+	@missing=$$(awk -F= 'NR == FNR { have[$$1]; next } /^[A-Z_]+=/ && !($$1 in have)' .env .env.example); \
+	if [ -n "$$missing" ]; then \
+		printf '\n%s\n' "$$missing" >> .env; \
+		echo "Added to .env from .env.example:"; echo "$$missing" | cut -d= -f1 | sed 's/^/  /'; \
+	fi
+	@touch .env
 
-up: .env ## Start a compose profile (PROFILE=core by default) and wait until healthy
-	$(COMPOSE) up -d --wait --wait-timeout 180
+up: .env ## Start a compose profile (PROFILE=core|store) and wait until healthy
+	$(COMPOSE) up -d --build --wait --wait-timeout 180
 ifeq ($(PROFILE),core)
 	$(COMPOSE) run --rm --no-deps lakekeeper-init
 endif
@@ -48,5 +56,5 @@ logs: .env ## Follow logs (SERVICE=name for one service)
 clean: .env ## Stop the profile and DELETE its data volumes
 	$(COMPOSE) down -v
 
-compose-check: .env ## Validate compose.yaml
-	$(COMPOSE) config --quiet
+compose-check: .env ## Validate compose.yaml (all profiles)
+	$(COMPOSE_ALL) --profile '*' config --quiet

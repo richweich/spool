@@ -11,10 +11,12 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
+    "httpx2==2.16.2",
     "mypy==2.4.1",
     "pre-commit==4.7.0",
     "pytest==9.2.0",
     "ruff==0.17.5",
+    "testcontainers[postgres]==4.15.0",
 ]
 
 [tool.ruff]
@@ -35,16 +37,25 @@ select = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101"] # assert is how pytest works
+"**/tests/**" = [
+    "S101",       # assert is how pytest works
+    "S105", "S106", # throwaway credentials for test containers
+]
 
 [tool.mypy]
 strict = true
 python_version = "3.12"
-files = ["src", "tests"]
+files = ["src", "tests", "apps/store_api/src", "apps/store_api/tests"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests", "apps/store_api/tests"]
 addopts = ["--strict-markers", "--strict-config", "-ra"]
+markers = ["integration: needs Docker (starts real dependencies with testcontainers)"]
 
 [tool.uv]
 required-version = "==0.13.8"
+
+[tool.uv.workspace]
+members = [
+    "apps/store_api",
+]
