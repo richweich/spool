@@ -218,6 +218,30 @@ services:
         limits:
           memory: 256m
 
+  web:
+    profiles: [store]
+    image: spool/web:dev
+    build:
+      context: ../../apps/web
+    environment:
+      # Read per request by src/proxy.ts, so the same image works in every environment.
+      STORE_API_URL: http://store-api:8000
+    depends_on:
+      store-api:
+        condition: service_healthy
+    ports:
+      - 127.0.0.1:${WEB_PORT:-3000}:3000
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://localhost:3000/healthz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 2s
+      timeout: 5s
+      retries: 15
+      start_period: 5s
+    deploy:
+      resources:
+        limits:
+          memory: 256m
+
 volumes:
   postgres-data:
   objectstore-data:

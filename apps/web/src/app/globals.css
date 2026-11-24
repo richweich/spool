@@ -1,0 +1,135 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+/* Follows the OS setting. Add a class-based toggle here if the store ever gets a theme switch. */
+@custom-variant dark (@media (prefers-color-scheme: dark));
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: var(--font-inter);
+  --font-display: var(--font-fraunces);
+  --color-coral: var(--coral);
+  --color-walnut: var(--walnut);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar: var(--sidebar);
+  --color-chart-5: var(--chart-5);
+  --color-chart-4: var(--chart-4);
+  --color-chart-3: var(--chart-3);
+  --color-chart-2: var(--chart-2);
+  --color-chart-1: var(--chart-1);
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+}
+
+/* Brand tokens: docs/brand/README.md. Every text/background pair here passes WCAG AA.
+   Coral and walnut are for the logo and illustrations only, never for text. */
+:root {
+  --radius: 0.75rem;
+  --coral: #e2553f;
+  --walnut: #a0704a;
+  --background: #fbf6ef;
+  --foreground: #2b2523;
+  --card: #fffdf9;
+  --card-foreground: #2b2523;
+  --popover: #fffdf9;
+  --popover-foreground: #2b2523;
+  --primary: #b53d2b;
+  --primary-foreground: #ffffff;
+  --secondary: #f1e8dc;
+  --secondary-foreground: #2b2523;
+  --muted: #f1e8dc;
+  --muted-foreground: #6b5f59;
+  --accent: #f1e8dc;
+  --accent-foreground: #2b2523;
+  --destructive: #b42318;
+  --border: #e6dacb;
+  --input: #e6dacb;
+  --ring: #b53d2b;
+  --chart-1: #b53d2b;
+  --chart-2: #a0704a;
+  --chart-3: #6b5f59;
+  --chart-4: #e2553f;
+  --chart-5: #2b2523;
+  --sidebar: #f6efe5;
+  --sidebar-foreground: #2b2523;
+  --sidebar-primary: #b53d2b;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #f1e8dc;
+  --sidebar-accent-foreground: #2b2523;
+  --sidebar-border: #e6dacb;
+  --sidebar-ring: #b53d2b;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #1e1a19;
+    --foreground: #f3ede6;
+    --card: #272220;
+    --card-foreground: #f3ede6;
+    --popover: #272220;
+    --popover-foreground: #f3ede6;
+    --primary: #ee7a65;
+    --primary-foreground: #1e1a19;
+    --secondary: #332c29;
+    --secondary-foreground: #f3ede6;
+    --muted: #332c29;
+    --muted-foreground: #a89c94;
+    --accent: #332c29;
+    --accent-foreground: #f3ede6;
+    --destructive: #f97066;
+    --border: #3d3532;
+    --input: #3d3532;
+    --ring: #ee7a65;
+    --chart-1: #ee7a65;
+    --chart-2: #c99a72;
+    --chart-3: #a89c94;
+    --chart-4: #e2553f;
+    --chart-5: #f3ede6;
+    --sidebar: #272220;
+    --sidebar-foreground: #f3ede6;
+    --sidebar-primary: #ee7a65;
+    --sidebar-primary-foreground: #1e1a19;
+    --sidebar-accent: #332c29;
+    --sidebar-accent-foreground: #f3ede6;
+    --sidebar-border: #3d3532;
+    --sidebar-ring: #ee7a65;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground font-sans;
+  }
+}

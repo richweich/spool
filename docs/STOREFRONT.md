@@ -82,7 +82,7 @@ holidays change legit behavior sharply every year.
 | Local dev | Compose profile `store`; Stripe CLI forwards webhooks | |
 
 **Rule: Next.js is the frontend only.** No database access, business logic, or payment calls in
-Next.js route handlers or server actions. The browser reaches FastAPI through a Next.js rewrite
+Next.js route handlers or server actions. The browser reaches FastAPI through a Next.js proxy (`src/proxy.ts`)
 (`/api/*` → FastAPI), so everything is same-origin and cookies just work. One backend, not two.
 
 **Out of scope, say so in an ADR:** real tax calculation (production would use Stripe Tax),
@@ -92,7 +92,7 @@ voice messages.
 ## 3. System design
 
 ```
- Browser ──► Next.js (web) ──/api/* rewrite──► store-api (FastAPI) ──► Postgres (store)
+ Browser ──► Next.js (web) ──/api/* proxy────► store-api (FastAPI) ──► Postgres (store)
     │                                              │   │   │
     │ Stripe.js / Payment Element                  │   │   ├──► Redis (rate limits)
     │ MediaRecorder ──presigned upload──► object store  │   └──► object store (voice messages)

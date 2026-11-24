@@ -49,7 +49,10 @@ password hashing, migrations, generated API types.
       logo (thread unwinding from a spool) and a simple visual style
 - [ ] `apps/web` (Next.js 16, TypeScript strict, Tailwind, shadcn/ui), `apps/store_api` (FastAPI,
       SQLAlchemy async, Alembic); Compose profile `store` with Mailpit
-- [ ] Next.js rewrite `/api/*` → FastAPI; typed client generated from OpenAPI
+- [x] Next.js proxy `/api/*` → FastAPI (`src/proxy.ts`, not a rewrite: ADR-0003)
+- [ ] Typed client generated from OpenAPI
+- [ ] `web` observability: JSON logs and Prometheus metrics, like every service (Next.js needs an
+      instrumentation hook or a small custom logger)
 - [ ] Auth: signup, login, logout, `/auth/me`; argon2; server-side sessions; CSRF; login rate limit
 - [ ] Catalog seed (~25 products across the six categories), home, category, and product pages;
       "demo store" banner

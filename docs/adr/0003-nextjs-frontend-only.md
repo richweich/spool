@@ -26,8 +26,13 @@ Next.js (`apps/web`) renders UI only.
 
 - No database access, business rules, payment calls or secrets in Next.js: no route handlers or
   server actions that do work. Server components may *read* from `store-api` to render pages.
-- The browser calls `/api/*` on the Next.js origin; a rewrite in `next.config` forwards it to
-  `store-api`. `store-api` is not exposed to the browser directly.
+- The browser calls `/api/*` on the Next.js origin; `apps/web/src/proxy.ts` forwards it to
+  `store-api`'s `/api/*` routes. `store-api` is not exposed to the browser directly, and its
+  probes and `/metrics` live outside `/api`, so the proxy can't reach them.
+  - *Amended 2026-11-23:* first written as a `next.config` rewrite. Rewrite destinations are
+    frozen at `next build` (verified: a server started with a different `STORE_API_URL` still
+    proxied to the build-time host), which would bake one API address into the image. The
+    proxy reads `STORE_API_URL` per request, so one image works in Compose, kind and EKS.
 - The frontend talks to the API only through a client generated from FastAPI's OpenAPI schema
   (`openapi-typescript` + `openapi-fetch`), so API changes break the frontend build, not
   production.

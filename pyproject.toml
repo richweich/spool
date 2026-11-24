@@ -22,6 +22,7 @@ dev = [
 [tool.ruff]
 line-length = 100
 target-version = "py312"
+src = ["src", "apps/store_api/src"] # first-party packages, for import sorting
 
 [tool.ruff.lint]
 select = [
