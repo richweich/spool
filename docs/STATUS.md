@@ -14,7 +14,9 @@ and a simulator (end of Phase S7)
   `STORE_API_URL` at runtime (rewrites are frozen at build; ADR-0003 amended). store-api public
   routes now under `/api` (`GET /api/version`). `web` in the `store` profile on :3000.
   CI: `web` job + multi-arch image matrix. `make check` = `py-check` + `web-check`.
-- pnpm 12.23.0 installed globally on the Mac (`npm i -g`); Node 26.13.1.
+- PR #13: uv bumped to 0.13.9 after `brew upgrade` broke the exact pin; `brew pin uv` on the Mac.
+  To upgrade uv: unpin, upgrade, bump pyproject + store-api Dockerfile + ADR-0001 in a PR, re-pin.
+- Mac toolchain: Node 26.13.1, pnpm 12.23.0 (global via `npm i -g`), uv 0.13.9 (pinned in brew).
 
 ## Next up
 - Mailpit in the `store` profile (ticks the apps item).
