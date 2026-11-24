@@ -14,12 +14,12 @@ How to use it:
 ## Exit questions by phase
 
 ### Phase 0 — Setup
-- [ ] Why commit a lockfile? What can go wrong without one?
+- [x] Why commit a lockfile? What can go wrong without one?
 - [ ] What does CI catch that running tests on my laptop doesn't?
 - [ ] Why is using the AWS root user a bad habit even on a personal account?
 
 ### Phase S1 — Store skeleton
-- [ ] Why route the browser to FastAPI through a Next.js rewrite instead of calling it directly?
+- [x] Why route the browser to FastAPI through a Next.js rewrite instead of calling it directly?
 - [ ] Server-side sessions vs JWTs: what did I pick, and how do I log a user out everywhere?
 - [ ] What attack does a CSRF token stop, and why does SameSite=Lax not fully cover it?
 - [ ] Why argon2 instead of SHA-256 for passwords?
@@ -151,6 +151,7 @@ How to use it:
 | Date | Phase | What we broke | What I predicted | What happened | What caught it | Lesson |
 |---|---|---|---|---|---|---|
 | 2026-11-17 | 0 | (unplanned) Postgres init script committed without the executable bit | `make up` comes up clean first try | Postgres exited 126 ("bad interpreter: Permission denied") after initdb had already run, so a plain retry would have skipped the init script and left no service databases | `depends_on: service_healthy` stopped every other service; `docker logs` showed the cause | Init scripts run only on an empty volume: fix, then `make clean`. Check `git ls-files -s` shows `100755` for scripts |
+| 2026-11-19 | S1 | Stopped Postgres under a running `store-api` (`docker stop spool-postgres-1`) | Didn't know what the probes return; expected Docker to restart the container | `/healthz` 200, `/readyz` 503 `reason=database`; after 15 failed checks (~30 s) Docker marked it `unhealthy` but restarted nothing (0 restarts, no restart policy). Postgres back: `/readyz` 200 and `healthy` again with no restart | `readiness_check_failed` warnings in the JSON logs; `docker inspect` Health.Status | Docker/Compose only *report* health; restart policies react to exits. In k8s, failing liveness = restart, failing readiness = no traffic. Never put a dependency check in liveness |
 | 2026-11-17 | 0 | (unplanned) MLflow 3.18 under a 1 GB memory cap | (not predicted) | Healthy for ~10 s, then exit 137, `OOMKilled=true`: GenAI background job runners started after startup | `docker inspect` State.OOMKilled | Exit 137 = SIGKILL, usually OOM. Turn off what you don't use (`MLFLOW_SERVER_ENABLE_JOB_EXECUTION=false`) before raising the cap |
 
 ---
@@ -165,6 +166,12 @@ Questions worth keeping, with my own short answers. Add the system-design ones t
 | Why is Spark pinned to an older version than the newest release? | Iceberg ships one connector jar per Spark minor version and only for versions it supports; Iceberg 1.12 stops at Spark 4.1. The slowest-moving piece sets the version. Before bumping: Iceberg runtime exists, PySpark bumped in the same PR, EMR supports it. | `docs/adr/0001-stack-and-pinned-versions.md` |
 | How do you stop a stale lockfile reaching `main`? | Two layers: a pre-commit hook (`uv lock --check`) blocks the commit locally, and CI's `uv sync --locked` fails the PR. The hook is fast but skippable; CI is the one nobody can skip. | `.pre-commit-config.yaml`, `.github/workflows/ci.yml` |
 | Why can ruff and mypy cache by file, but pytest can't skip tests? | Lint and type results depend only on source, so unchanged input means unchanged output. A test's result depends on the code it calls, data, env and time, so pytest only remembers last failures (`--lf`). | `.ruff_cache`, `.mypy_cache`, `.pytest_cache` |
+| Liveness vs readiness probe? | Liveness asks "should you be killed?" (failing it restarts the container); readiness asks "should you get traffic?" (failing it removes the pod from the Service). Dependency checks go in readiness only, or one database blip restarts the whole fleet. | `apps/store_api/src/store_api/health.py` |
+| New code starts before its migration ran. What happens? | `/readyz` compares the database's Alembic revision with the head this build expects and returns 503 `reason=migrations`; the pod gets no traffic but isn't restarted. When the migrate job finishes, the next probe passes. Without it: 500s on the first query against the new table. | `health.py`, `store-api-migrate` in `compose.yaml` |
+| Why run migrations as a separate job, not at app startup? | With several replicas, each would try to migrate at once and race. One one-shot job (Compose service now, k8s Job later) migrates, then the API starts. | `apps/store_api/src/store_api/migrate.py` |
+| Sessions or JWTs for the store? | Server-side sessions: during account takeover we must kill the attacker's login on the next request; with sessions that's one row delete. A JWT stays valid until `exp`, and a denylist rebuilds sessions with extra steps. One backend, so JWT's main benefit (verify without a shared store) buys nothing. | `docs/adr/0002-server-side-sessions-not-jwts.md` |
+| Why label metrics by route template and not raw path? | Each unique label set is a new time series. Raw paths with IDs are unbounded: Prometheus memory and query time blow up, and the app's own `prometheus_client` registry grows forever too. | `apps/store_api/src/store_api/observability.py` |
+| Why no business logic in Next.js? | One write path: every order passes the risk check and writes its outbox event in one transaction, and the simulator hits exactly the code real users hit. Server actions aren't a stable public API, and the event contracts are Python. | `docs/adr/0003-nextjs-frontend-only.md` |
 | CI that reports vs CI that is enforced? | A workflow only sets a status on the PR. Branch protection with a required check is what blocks the merge. On a free private repo you get the first, not the second. | `.github/workflows/ci.yml`; protection deferred to Phase 12 |
 
 ---

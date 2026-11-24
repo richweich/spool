@@ -57,6 +57,7 @@ password hashing, migrations, generated API types.
 - [ ] Catalog seed (~25 products across the six categories), home, category, and product pages;
       "demo store" banner
 - [ ] CI jobs for both apps (lint, types, tests, build)
+- [ ] ESLint rule in `apps/web` banning database and Stripe server SDK imports (enforces ADR-0003)
 - [x] ADRs: Next.js frontend-only; sessions vs JWTs
 - [ ] (you, by hand) Write the `orders` table migration and its SQLAlchemy model yourself
 **Done when:** I can sign up, log in, and browse the catalog.
