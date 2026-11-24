@@ -3,7 +3,7 @@
 #   docker build -f apps/store_api/Dockerfile .
 # Python matches ADR-0001 (3.12); uv matches [tool.uv] required-version.
 
-FROM ghcr.io/astral-sh/uv:0.13.8 AS uv
+FROM ghcr.io/astral-sh/uv:0.13.9 AS uv
 
 FROM python:3.12.16-slim-trixie AS build
 COPY --from=uv /uv /bin/uv

@@ -20,7 +20,7 @@ run, because:
 | Component | Choice | Pinned version | Image / artifact |
 |---|---|---|---|
 | Python | CPython | 3.12 | `.python-version`, `requires-python = ">=3.12,<3.13"` |
-| Package manager | uv | 0.13.8 | `[tool.uv] required-version` |
+| Package manager | uv | 0.13.9 | `[tool.uv] required-version` |
 | Batch engine | Apache Spark (local mode) | 4.1.4, Java 21 | `apache/spark:4.1.4-java21-python3` |
 | Spark client | PySpark | 4.1.4 | must equal the Spark version |
 | Table format | Apache Iceberg | 1.12.0 | `org.apache.iceberg:iceberg-spark-runtime-4.1_2.13:1.12.0` |

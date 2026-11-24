@@ -54,7 +54,7 @@ addopts = ["--strict-markers", "--strict-config", "-ra"]
 markers = ["integration: needs Docker (starts real dependencies with testcontainers)"]
 
 [tool.uv]
-required-version = "==0.13.8"
+required-version = "==0.13.9"
 
 [tool.uv.workspace]
 members = [
