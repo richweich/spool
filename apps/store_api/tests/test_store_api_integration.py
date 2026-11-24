@@ -2,6 +2,7 @@
 
 import pytest
 from fastapi.testclient import TestClient
+
 from store_api.app import create_app
 from store_api.migrate import upgrade
 from store_api.settings import Settings

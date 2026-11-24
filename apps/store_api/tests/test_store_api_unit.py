@@ -5,6 +5,7 @@ from collections.abc import Iterator
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
+
 from store_api.app import create_app
 from store_api.settings import Settings
 
@@ -48,3 +49,7 @@ def test_password_never_appears_in_settings_or_url_repr() -> None:
     settings = Settings(db_host="db", db_password=SecretStr("hunter2"))
     assert "hunter2" not in repr(settings)
     assert "hunter2" not in repr(settings.database_url())
+
+
+def test_version_is_served_under_api(client: TestClient) -> None:
+    assert client.get("/api/version").json() == {"name": "store-api", "version": "0.1.0"}

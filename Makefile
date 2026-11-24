@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help install lint format typecheck test check up down ps logs clean compose-check
+.PHONY: help install lint format typecheck test check py-check web-install web-check up down ps logs clean compose-check
 
 PROFILE ?= core
 COMPOSE_ALL := docker compose --env-file .env -f infra/compose/compose.yaml
@@ -8,9 +8,12 @@ COMPOSE := $(COMPOSE_ALL) --profile $(PROFILE)
 help: ## List targets
 	@grep -E '^[a-z.-]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
 
-install: ## Install locked deps and git hooks
+install: web-install ## Install locked deps (Python and web) and git hooks
 	uv sync --locked --all-packages
 	uv run pre-commit install
+
+web-install: ## Install apps/web deps from pnpm-lock.yaml
+	pnpm --dir apps/web install --frozen-lockfile
 
 lint: ## Ruff lint and format check (no changes)
 	uv run --locked --all-packages ruff check .
@@ -26,7 +29,14 @@ typecheck: ## mypy strict
 test: ## pytest
 	uv run --locked --all-packages pytest
 
-check: lint typecheck test ## Everything CI runs
+web-check: ## apps/web: ESLint, TypeScript, production build
+	pnpm --dir apps/web lint
+	pnpm --dir apps/web typecheck
+	pnpm --dir apps/web build
+
+py-check: lint typecheck test ## Python: lint, types, tests
+
+check: py-check web-check ## Everything CI runs
 
 .env: .env.example
 	@test -f .env || { cp .env.example .env && echo "Created .env from .env.example"; }
