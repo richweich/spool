@@ -43,6 +43,10 @@ class LoginRequest(BaseModel):
     password: str = Field(max_length=128)  # no minimum here: don't reveal the policy at login
 
 
+class CsrfToken(BaseModel):
+    csrf_token: str
+
+
 class Me(BaseModel):
     id: uuid.UUID
     email: str
@@ -55,7 +59,7 @@ def normalize_email(email: str) -> str:
     return email.strip().lower()
 
 
-def _token_hash(token: str) -> str:
+def token_hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
@@ -71,7 +75,12 @@ async def _start_session(
     lifetime = timedelta(minutes=settings.session_absolute_lifetime_minutes)
     token = secrets.token_urlsafe(32)
     db.add(
-        Session(token_hash=_token_hash(token), user_id=user.id, expires_at=func.now() + lifetime)
+        Session(
+            token_hash=token_hash(token),
+            user_id=user.id,
+            expires_at=func.now() + lifetime,
+            csrf_token=secrets.token_urlsafe(32),
+        )
     )
     await db.commit()
     response.set_cookie(
@@ -87,7 +96,7 @@ async def _start_session(
 
 async def _end_session(db: AsyncSession, token: str | None) -> None:
     if token:
-        await db.execute(delete(Session).where(Session.token_hash == _token_hash(token)))
+        await db.execute(delete(Session).where(Session.token_hash == token_hash(token)))
         await db.commit()
 
 
@@ -97,12 +106,12 @@ async def current_user(request: Request, db: Db, token: SessionToken = None) -> 
         raise ApiError(401, "not_authenticated", "Log in to continue.")
     settings = _settings(request)
     idle = timedelta(minutes=settings.session_idle_timeout_minutes)
-    token_hash = _token_hash(token)
+    session_hash = token_hash(token)
     user = await db.scalar(
         select(User)
         .join(Session, Session.user_id == User.id)
         .where(
-            Session.token_hash == token_hash,
+            Session.token_hash == session_hash,
             Session.expires_at > func.now(),
             Session.last_seen_at > func.now() - idle,
             User.status == "active",
@@ -113,7 +122,7 @@ async def current_user(request: Request, db: Db, token: SessionToken = None) -> 
     await db.execute(
         update(Session)
         .where(
-            Session.token_hash == token_hash,
+            Session.token_hash == session_hash,
             Session.last_seen_at < func.now() - _LAST_SEEN_RESOLUTION,
         )
         .values(last_seen_at=func.now())
@@ -180,3 +189,14 @@ async def logout(request: Request, response: Response, db: Db, token: SessionTok
 @router.get("/me", responses=_UNAUTHORIZED)
 async def me(user: CurrentUser) -> Me:
     return _me(user)
+
+
+@router.get("/csrf", responses=_UNAUTHORIZED)
+async def csrf(user: CurrentUser, db: Db, token: SessionToken = None) -> CsrfToken:
+    """The CSRF token for this session; send it as X-CSRF-Token on unsafe requests (ADR-0004)."""
+    value = await db.scalar(
+        select(Session.csrf_token).where(Session.token_hash == token_hash(token or ""))
+    )
+    if value is None:  # unreachable after current_user, but never hand out an empty token
+        raise ApiError(401, "not_authenticated", "Log in to continue.")
+    return CsrfToken(csrf_token=value)

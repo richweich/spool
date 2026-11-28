@@ -55,7 +55,8 @@ password hashing, migrations, generated API types.
       instrumentation hook or a small custom logger)
 - [ ] Auth: signup, login, logout, `/auth/me`; argon2; server-side sessions; CSRF; login rate limit
   - [x] PR 1: users + sessions tables, argon2id, signup/login/logout/me, session cookie
-  - [ ] PR 2: CSRF token; PR 3: Redis, rate limits, `devices` + `login_events`; PR 4: web pages
+  - [x] PR 2: CSRF synchronizer token + Fetch-Metadata check (ADR-0004); web client sends the token
+  - [ ] PR 3: Redis, rate limits, `devices` + `login_events`; PR 4: web pages
   - [ ] Validation errors (422) in the store's `{"error": ...}` format, schema included
 - [ ] Catalog seed (~25 products across the six categories), home, category, and product pages;
       "demo store" banner

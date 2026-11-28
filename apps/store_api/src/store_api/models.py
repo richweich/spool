@@ -41,3 +41,5 @@ class Session(Base):
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     last_seen_at: Mapped[datetime] = mapped_column(server_default=func.now())
     expires_at: Mapped[datetime]
+    # Synchronizer token (ADR-0004). Stored as-is: useless without the session cookie itself.
+    csrf_token: Mapped[str] = mapped_column(String(43))
