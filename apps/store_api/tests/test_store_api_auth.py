@@ -17,6 +17,12 @@ def use_only_token(client: TestClient, token: str) -> None:
     client.cookies.set(SESSION_COOKIE, token)
 
 
+def csrf_headers(client: TestClient) -> dict[str, str]:
+    response = client.get("/api/auth/csrf")
+    assert response.status_code == 200, response.text
+    return {"X-CSRF-Token": response.json()["csrf_token"]}
+
+
 def signup(client: TestClient, email: str = "Alex@Example.com", password: str = PASSWORD) -> None:
     response = client.post("/api/auth/signup", json={"email": email, "password": password})
     assert response.status_code == 201, response.text
@@ -107,7 +113,7 @@ def test_login_issues_a_new_session_and_kills_the_old_one(client: TestClient, sq
 def test_logout_invalidates_the_session_server_side(client: TestClient) -> None:
     signup(client)
     token = client.cookies[SESSION_COOKIE]
-    assert client.post("/api/auth/logout").status_code == 204
+    assert client.post("/api/auth/logout", headers=csrf_headers(client)).status_code == 204
 
     # Replaying the old cookie must fail: logout deleted the session, not just the cookie.
     use_only_token(client, token)

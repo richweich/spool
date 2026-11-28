@@ -3,9 +3,9 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 import uvicorn
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 
-from store_api import __version__, api, auth, errors, health, observability
+from store_api import __version__, api, auth, csrf, errors, health, observability
 from store_api.db import create_engine, create_sessionmaker
 from store_api.log import configure_logging
 from store_api.migrate import head_revision
@@ -28,7 +28,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         yield
         await app.state.engine.dispose()
 
-    app = FastAPI(title="Spool store API", version=__version__, lifespan=lifespan)
+    app = FastAPI(
+        title="Spool store API",
+        version=__version__,
+        lifespan=lifespan,
+        # CSRF check on every route (ADR-0004): secure by default, no endpoint can forget it.
+        dependencies=[Depends(csrf.csrf_protect)],
+    )
     observability.install(app)
     errors.install(app)
     app.include_router(health.router)
