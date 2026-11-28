@@ -60,7 +60,7 @@ Needs [uv](https://docs.astral.sh/uv/), Node 26 with pnpm 12, Docker, and GNU Ma
 make install   # Python deps from uv.lock + git hooks
 make check     # lint, types, tests (what CI runs; integration tests need Docker)
 make up        # start the core profile and wait until healthy
-make up PROFILE=store   # the Spool store: web + store-api + Postgres + Mailpit
+make up PROFILE=store   # the Spool store: web + store-api + Postgres + Redis + Mailpit
 ```
 
 | Service | URL |

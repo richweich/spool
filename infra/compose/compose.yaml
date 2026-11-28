@@ -24,6 +24,7 @@ x-store-api: &store-api
     STORE_API_DB_PASSWORD: ${STORE_DB_PASSWORD:?set in .env}
     # Local Compose is plain HTTP; Secure cookies would be dropped by Safari on http://localhost.
     STORE_API_COOKIE_SECURE: "false"
+    STORE_API_REDIS_URL: redis://redis:6379/0
 
 services:
   postgres:
@@ -219,6 +220,26 @@ services:
       resources:
         limits:
           memory: 256m
+
+  # Rate-limit counters now; online features later. No persistence: every key has a TTL, and
+  # losing counters on restart is harmless (store-api fails open while Redis is down).
+  redis:
+    profiles: [store]
+    image: redis:8.12.0-trixie
+    command: >-
+      redis-server --save "" --appendonly no
+      --maxmemory 64mb --maxmemory-policy volatile-ttl
+    ports:
+      - 127.0.0.1:${REDIS_PORT:-6379}:6379
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 2s
+      timeout: 5s
+      retries: 15
+    deploy:
+      resources:
+        limits:
+          memory: 128m
 
   # Catches every email the store sends; nothing leaves the machine. Inbox UI on :8025.
   # Messages live in a temp database inside the container and vanish on restart (by design).

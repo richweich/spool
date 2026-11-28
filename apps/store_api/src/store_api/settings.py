@@ -25,6 +25,20 @@ class Settings(BaseSettings):
     session_absolute_lifetime_minutes: int = 30 * 24 * 60
     cookie_secure: bool = True
 
+    # Rate limits (fixed windows in Redis). If Redis is unreachable, requests are allowed
+    # (fail open) and counted in ratelimit_unavailable_total.
+    redis_url: str = "redis://localhost:6379/0"
+    login_failures_per_email: int = 5
+    login_failures_per_email_window_seconds: int = 15 * 60
+    login_attempts_per_ip: int = 30
+    login_attempts_per_ip_window_seconds: int = 15 * 60
+    signups_per_ip: int = 10
+    signups_per_ip_window_seconds: int = 60 * 60
+    # X-Forwarded-For entries appended by proxies we control, counted from the right. With one
+    # load balancer in front of the web app, the rightmost entry is the client it saw. Entries
+    # further left were sent by the client and can be anything.
+    trusted_proxy_hops: int = 1
+
     def database_url(self) -> URL:
         # URL.create escapes special characters and masks the password when printed.
         return URL.create(
