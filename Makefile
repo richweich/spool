@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help install lint format typecheck test check py-check web-install web-check up down ps logs clean compose-check
+.PHONY: help install lint format typecheck test check py-check web-install web-check api-client up down ps logs clean compose-check
 
 PROFILE ?= core
 COMPOSE_ALL := docker compose --env-file .env -f infra/compose/compose.yaml
@@ -29,10 +29,15 @@ typecheck: ## mypy strict
 test: ## pytest
 	uv run --locked --all-packages pytest
 
-web-check: ## apps/web: ESLint, TypeScript, production build
+web-check: ## apps/web: generated API types current, ESLint, TypeScript, production build
+	pnpm --dir apps/web api:check
 	pnpm --dir apps/web lint
 	pnpm --dir apps/web typecheck
 	pnpm --dir apps/web build
+
+api-client: ## Regenerate store-api's OpenAPI schema and the web app's TypeScript types from it
+	uv run --locked --all-packages store-api-openapi
+	pnpm --dir apps/web api:types
 
 py-check: lint typecheck test ## Python: lint, types, tests
 

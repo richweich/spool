@@ -15,7 +15,8 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import Connection
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-router = APIRouter(tags=["health"])
+# Kept out of the OpenAPI schema: probes are for the orchestrator, not API clients.
+router = APIRouter(tags=["health"], include_in_schema=False)
 log = structlog.get_logger(__name__)
 
 

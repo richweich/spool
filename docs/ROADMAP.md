@@ -50,7 +50,7 @@ password hashing, migrations, generated API types.
 - [x] `apps/web` (Next.js 16, TypeScript strict, Tailwind, shadcn/ui), `apps/store_api` (FastAPI,
       SQLAlchemy async, Alembic); Compose profile `store` with Mailpit
 - [x] Next.js proxy `/api/*` → FastAPI (`src/proxy.ts`, not a rewrite: ADR-0003)
-- [ ] Typed client generated from OpenAPI
+- [x] Typed client generated from OpenAPI (`make api-client`; tests fail when it is stale)
 - [ ] `web` observability: JSON logs and Prometheus metrics, like every service (Next.js needs an
       instrumentation hook or a small custom logger)
 - [ ] Auth: signup, login, logout, `/auth/me`; argon2; server-side sessions; CSRF; login rate limit
