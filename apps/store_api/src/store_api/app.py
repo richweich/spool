@@ -5,8 +5,8 @@ from contextlib import asynccontextmanager
 import uvicorn
 from fastapi import FastAPI
 
-from store_api import __version__, api, health, observability
-from store_api.db import create_engine
+from store_api import __version__, api, auth, errors, health, observability
+from store_api.db import create_engine, create_sessionmaker
 from store_api.log import configure_logging
 from store_api.migrate import head_revision
 from store_api.settings import Settings
@@ -24,13 +24,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.settings = settings
         app.state.head_revision = head_revision(settings)
         app.state.engine = create_engine(settings)
+        app.state.sessionmaker = create_sessionmaker(app.state.engine)
         yield
         await app.state.engine.dispose()
 
     app = FastAPI(title="Spool store API", version=__version__, lifespan=lifespan)
     observability.install(app)
+    errors.install(app)
     app.include_router(health.router)
     app.include_router(api.router)
+    app.include_router(auth.router)
     return app
 
 
