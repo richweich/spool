@@ -6,6 +6,7 @@ from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from store_api.log import configure_logging
+from store_api.models import Base
 from store_api.settings import Settings
 
 config = context.config
@@ -16,9 +17,8 @@ settings: Settings = config.attributes.get("settings") or Settings()  # type: ig
 if "settings" not in config.attributes:
     configure_logging(settings.log_level)
 
-# No models yet. Set this to Base.metadata once they exist, so `alembic revision --autogenerate`
-# can diff them against the database.
-target_metadata = None
+# `alembic revision --autogenerate` diffs these models against the database.
+target_metadata = Base.metadata
 
 
 def run_migrations_offline() -> None:

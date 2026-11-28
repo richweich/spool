@@ -22,6 +22,8 @@ x-store-api: &store-api
   environment:
     STORE_API_DB_HOST: postgres
     STORE_API_DB_PASSWORD: ${STORE_DB_PASSWORD:?set in .env}
+    # Local Compose is plain HTTP; Secure cookies would be dropped by Safari on http://localhost.
+    STORE_API_COOKIE_SECURE: "false"
 
 services:
   postgres:

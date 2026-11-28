@@ -19,6 +19,12 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     readiness_timeout_seconds: float = 2.0
 
+    # Sessions (ADR-0002): logged out after this long without a request, and after the absolute
+    # lifetime no matter what. Secure cookies need HTTPS; local Compose runs plain HTTP.
+    session_idle_timeout_minutes: int = 7 * 24 * 60
+    session_absolute_lifetime_minutes: int = 30 * 24 * 60
+    cookie_secure: bool = True
+
     def database_url(self) -> URL:
         # URL.create escapes special characters and masks the password when printed.
         return URL.create(

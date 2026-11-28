@@ -27,6 +27,11 @@ def upgrade(settings: Settings) -> None:
     command.upgrade(alembic_config(settings), "head")
 
 
+def downgrade_to_base(settings: Settings) -> None:
+    """Undo every migration. For tests and local resets only; never run against real data."""
+    command.downgrade(alembic_config(settings), "base")
+
+
 def main() -> None:
     settings = Settings()  # type: ignore[call-arg]  # required fields come from the environment
     configure_logging(settings.log_level)
