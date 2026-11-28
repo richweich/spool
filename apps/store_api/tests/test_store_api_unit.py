@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
 from store_api.app import create_app
+from store_api.openapi import SCHEMA_PATH, render_schema
 from store_api.settings import Settings
 
 
@@ -53,3 +54,8 @@ def test_password_never_appears_in_settings_or_url_repr() -> None:
 
 def test_version_is_served_under_api(client: TestClient) -> None:
     assert client.get("/api/version").json() == {"name": "store-api", "version": "0.1.0"}
+
+
+def test_committed_openapi_schema_matches_the_code() -> None:
+    # The web app's API types are generated from this file, so a stale copy hides API changes.
+    assert SCHEMA_PATH.read_text() == render_schema(), "Schema is stale: run `make api-client`"

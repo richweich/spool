@@ -20,6 +20,7 @@ dependencies = [
 [project.scripts]
 store-api = "store_api.app:main"
 store-api-migrate = "store_api.migrate:main"
+store-api-openapi = "store_api.openapi:main"
 
 [build-system]
 requires = ["uv_build>=0.13.8,<0.14.0"]
