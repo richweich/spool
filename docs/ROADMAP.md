@@ -47,7 +47,7 @@ payment, gifting, gift card, risk, and event code is where I drive.
 password hashing, migrations, generated API types.
 - [x] Brand check for "Spool" (search "Spool gifts", USPTO trademark search, GitHub name);
       logo (thread unwinding from a spool) and a simple visual style
-- [ ] `apps/web` (Next.js 16, TypeScript strict, Tailwind, shadcn/ui), `apps/store_api` (FastAPI,
+- [x] `apps/web` (Next.js 16, TypeScript strict, Tailwind, shadcn/ui), `apps/store_api` (FastAPI,
       SQLAlchemy async, Alembic); Compose profile `store` with Mailpit
 - [x] Next.js proxy `/api/*` → FastAPI (`src/proxy.ts`, not a rewrite: ADR-0003)
 - [ ] Typed client generated from OpenAPI
