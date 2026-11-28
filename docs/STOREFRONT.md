@@ -357,7 +357,7 @@ Errors: `{"error": {"code": "...", "message": "..."}}`.
 | Method | Path | Notes |
 |---|---|---|
 | POST | `/webhooks/stripe` | Signature verified; stored by event ID; processed async |
-| GET | `/healthz`, `/readyz`, `/metrics` (outside `/api`, not in the schema) | Liveness, readiness (DB, Redis), Prometheus |
+| GET | `/healthz`, `/readyz`, `/metrics` (outside `/api`, not in the schema) | Liveness, readiness (DB and schema at head; not Redis, see ADR-0005), Prometheus |
 
 ## 9. Events (`store.events`, keyed by user ID hash)
 Every event: `event_id`, `event_type`, `schema_version`, `event_time`, plus a payload.

@@ -7,6 +7,7 @@ when a session expired, whatever its own clock says.
 import hashlib
 import secrets
 import uuid
+from dataclasses import dataclass
 from datetime import timedelta
 from typing import Annotated, Any
 
@@ -19,7 +20,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from store_api.db import get_db
 from store_api.errors import ApiError, ErrorResponse
 from store_api.models import Session, User
+from store_api.net import client_ip
 from store_api.passwords import hash_password, needs_rehash, verify_password
+from store_api.ratelimit import Limit, RateLimiter
 from store_api.settings import Settings
 
 SESSION_COOKIE = "spool_session"
@@ -66,6 +69,37 @@ def token_hash(token: str) -> str:
 def _settings(request: Request) -> Settings:
     settings: Settings = request.app.state.settings
     return settings
+
+
+@dataclass(frozen=True)
+class _AuthLimits:
+    login_failures_per_email: Limit
+    login_attempts_per_ip: Limit
+    signups_per_ip: Limit
+
+
+def _limits(request: Request) -> _AuthLimits:
+    s = _settings(request)
+    return _AuthLimits(
+        login_failures_per_email=Limit(
+            "login_failures_email",
+            s.login_failures_per_email,
+            s.login_failures_per_email_window_seconds,
+        ),
+        login_attempts_per_ip=Limit(
+            "login_attempts_ip", s.login_attempts_per_ip, s.login_attempts_per_ip_window_seconds
+        ),
+        signups_per_ip=Limit("signups_ip", s.signups_per_ip, s.signups_per_ip_window_seconds),
+    )
+
+
+def _ratelimiter(request: Request) -> RateLimiter:
+    ratelimiter: RateLimiter = request.app.state.ratelimiter
+    return ratelimiter
+
+
+def _client_ip(request: Request) -> str:
+    return client_ip(request, _settings(request).trusted_proxy_hops)
 
 
 async def _start_session(
@@ -142,9 +176,11 @@ def _me(user: User) -> Me:
 @router.post(
     "/signup",
     status_code=status.HTTP_201_CREATED,
-    responses={409: {"model": ErrorResponse}},
+    responses={409: {"model": ErrorResponse}, 429: {"model": ErrorResponse}},
 )
 async def signup(body: SignupRequest, request: Request, response: Response, db: Db) -> Me:
+    limits = _limits(request)
+    await _ratelimiter(request).hit(limits.signups_per_ip, _client_ip(request))
     user = User(email=normalize_email(body.email), password_hash=await hash_password(body.password))
     db.add(user)
     try:
@@ -157,15 +193,25 @@ async def signup(body: SignupRequest, request: Request, response: Response, db: 
     return _me(user)
 
 
-@router.post("/login", responses=_UNAUTHORIZED)
+@router.post("/login", responses={**_UNAUTHORIZED, 429: {"model": ErrorResponse}})
 async def login(
     body: LoginRequest, request: Request, response: Response, db: Db, token: SessionToken = None
 ) -> Me:
-    user = await db.scalar(select(User).where(User.email == normalize_email(body.email)))
+    email = normalize_email(body.email)
+    limits, ratelimiter = _limits(request), _ratelimiter(request)
+    # Both checks run before argon2, so a blocked attacker costs a Redis round trip, not CPU.
+    await ratelimiter.hit(limits.login_attempts_per_ip, _client_ip(request))
+    # Failures are counted per email whether or not the account exists, so a 429 reveals
+    # nothing about which emails are registered.
+    await ratelimiter.check(limits.login_failures_per_email, email)
+
+    user = await db.scalar(select(User).where(User.email == email))
     password_ok = await verify_password(user.password_hash if user else None, body.password)
     if user is None or not password_ok or user.status != "active":
+        await ratelimiter.hit(limits.login_failures_per_email, email)
         # One answer for unknown email, wrong password and disabled account (no enumeration).
         raise ApiError(401, "invalid_credentials", "Wrong email or password.")
+    await ratelimiter.reset(limits.login_failures_per_email, email)
     if needs_rehash(user.password_hash):
         user.password_hash = await hash_password(body.password)
     # A fresh session ID on every login: a token planted before login (fixation) stays useless.

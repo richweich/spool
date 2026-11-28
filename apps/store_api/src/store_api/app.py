@@ -4,11 +4,13 @@ from contextlib import asynccontextmanager
 
 import uvicorn
 from fastapi import Depends, FastAPI
+from redis.asyncio import Redis
 
 from store_api import __version__, api, auth, csrf, errors, health, observability
 from store_api.db import create_engine, create_sessionmaker
 from store_api.log import configure_logging
 from store_api.migrate import head_revision
+from store_api.ratelimit import RateLimiter
 from store_api.settings import Settings
 
 
@@ -25,7 +27,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.head_revision = head_revision(settings)
         app.state.engine = create_engine(settings)
         app.state.sessionmaker = create_sessionmaker(app.state.engine)
+        # Short timeouts: when Redis is down, rate limiting fails open fast instead of making
+        # every login wait for a connection that won't come.
+        redis = Redis.from_url(settings.redis_url, socket_timeout=0.25, socket_connect_timeout=0.25)
+        app.state.ratelimiter = RateLimiter(redis)
         yield
+        await redis.aclose()
         await app.state.engine.dispose()
 
     app = FastAPI(

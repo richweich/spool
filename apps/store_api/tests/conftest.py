@@ -3,19 +3,22 @@ from collections.abc import Callable, Iterator
 from typing import Any
 
 import pytest
+import redis
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 from testcontainers.community.postgres import PostgresContainer
+from testcontainers.community.redis import RedisContainer
 from testcontainers.core.docker_client import DockerClient
 
 from store_api.app import create_app
 from store_api.migrate import upgrade
 from store_api.settings import Settings
 
-# Same image as infra/compose/compose.yaml (pinned in ADR-0001).
+# Same images as infra/compose/compose.yaml (pinned in ADR-0001 and compose).
 POSTGRES_IMAGE = "postgres:18.7-bookworm"
+REDIS_IMAGE = "redis:8.12.0-trixie"
 
 
 @pytest.fixture(scope="session")
@@ -38,9 +41,20 @@ def postgres() -> Iterator[PostgresContainer]:
         yield container
 
 
+@pytest.fixture(scope="session")
+def redis_container(postgres: PostgresContainer) -> Iterator[RedisContainer]:
+    # Depends on `postgres` only so its Docker check runs first and fails with a clear message.
+    with RedisContainer(REDIS_IMAGE) as container:
+        yield container
+
+
 @pytest.fixture
-def db_settings(postgres: PostgresContainer) -> Settings:
+def db_settings(postgres: PostgresContainer, redis_container: RedisContainer) -> Settings:
+    redis_host = redis_container.get_container_host_ip()
+    redis_port = redis_container.get_exposed_port(6379)
     return Settings(
+        # Never the Compose Redis on localhost:6379: tests must not depend on dev state.
+        redis_url=f"redis://{redis_host}:{redis_port}/0",
         db_host=postgres.get_container_host_ip(),
         db_port=int(postgres.get_exposed_port(5432)),
         db_password=SecretStr(postgres.password),
@@ -73,9 +87,18 @@ def sql(db_settings: Settings) -> Sql:
 
 
 @pytest.fixture
-def client(db_settings: Settings) -> Iterator[TestClient]:
-    """An app on a migrated, empty database."""
+def clean_state(db_settings: Settings) -> Settings:
+    """A migrated, empty database and an empty Redis. Returns the settings that point at them."""
     upgrade(db_settings)
     run_sql(db_settings, "TRUNCATE users, sessions CASCADE")
-    with TestClient(create_app(db_settings)) as client:
+    redis_client = redis.Redis.from_url(db_settings.redis_url)
+    redis_client.flushdb()
+    redis_client.close()
+    return db_settings
+
+
+@pytest.fixture
+def client(clean_state: Settings) -> Iterator[TestClient]:
+    """An app on clean state (see clean_state)."""
+    with TestClient(create_app(clean_state)) as client:
         yield client
