@@ -1,10 +1,13 @@
 """Accounts and server-side sessions (ADR-0002): signup, login, logout, current user.
 
 All session time checks use the database clock (now() in SQL), so every API replica agrees on
-when a session expired, whatever its own clock says.
+when a session expired, whatever its own clock says. Login events are data, so their time comes
+from the injected Clock instead (ADR-0006).
+
+Every signup and login attempt is recorded in login_events, with the device and IP it came from.
 """
 
-import hashlib
+import ipaddress
 import secrets
 import uuid
 from dataclasses import dataclass
@@ -17,9 +20,12 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from store_api.clock import Clock, get_clock
 from store_api.db import get_db
+from store_api.devices import touch_device
 from store_api.errors import ApiError, ErrorResponse
-from store_api.models import Session, User
+from store_api.hashing import keyed_hash, sha256_hex
+from store_api.models import LoginEvent, Session, User
 from store_api.net import client_ip
 from store_api.passwords import hash_password, needs_rehash, verify_password
 from store_api.ratelimit import Limit, RateLimiter
@@ -32,6 +38,7 @@ _LAST_SEEN_RESOLUTION = timedelta(minutes=5)
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 Db = Annotated[AsyncSession, Depends(get_db)]
+ClockDep = Annotated[Clock, Depends(get_clock)]
 SessionToken = Annotated[str | None, Cookie(alias=SESSION_COOKIE)]
 
 
@@ -63,7 +70,7 @@ def normalize_email(email: str) -> str:
 
 
 def token_hash(token: str) -> str:
-    return hashlib.sha256(token.encode()).hexdigest()
+    return sha256_hex(token)
 
 
 def _settings(request: Request) -> Settings:
@@ -102,8 +109,53 @@ def _client_ip(request: Request) -> str:
     return client_ip(request, _settings(request).trusted_proxy_hops)
 
 
+def _stored_ip(request: Request) -> str | None:
+    """The client IP for an INET column, or None when it isn't one (e.g. the test client)."""
+    try:
+        return str(ipaddress.ip_address(_client_ip(request)))
+    except ValueError:
+        return None
+
+
+def _record_attempt(
+    db: AsyncSession,
+    request: Request,
+    clock: Clock,
+    *,
+    kind: str,
+    email: str,
+    device_id: str,
+    user: User | None,
+    failure_reason: str | None = None,
+) -> None:
+    """Add a login_events row to the transaction. The caller commits, also before raising."""
+    db.add(
+        LoginEvent(
+            event_time=clock.now(),
+            kind=kind,
+            success=failure_reason is None,
+            failure_reason=failure_reason,
+            user_id=user.id if user else None,
+            email_hmac=keyed_hash(_settings(request).identifier_hmac_key.get_secret_value(), email),
+            device_id=device_id,
+            ip=_stored_ip(request),
+        )
+    )
+
+
+def _login_failure(user: User | None, password_ok: bool) -> str | None:
+    """Why a login failed, for login_events only; the client always gets the same 401."""
+    if user is None:
+        return "unknown_email"
+    if not password_ok:
+        return "wrong_password"
+    if user.status != "active":
+        return "account_disabled"
+    return None
+
+
 async def _start_session(
-    db: AsyncSession, request: Request, response: Response, user: User
+    db: AsyncSession, request: Request, response: Response, user: User, device_id: str
 ) -> None:
     settings = _settings(request)
     lifetime = timedelta(minutes=settings.session_absolute_lifetime_minutes)
@@ -113,6 +165,8 @@ async def _start_session(
             token_hash=token_hash(token),
             user_id=user.id,
             expires_at=func.now() + lifetime,
+            device_id=device_id,
+            ip=_stored_ip(request),
             csrf_token=secrets.token_urlsafe(32),
         )
     )
@@ -178,24 +232,47 @@ def _me(user: User) -> Me:
     status_code=status.HTTP_201_CREATED,
     responses={409: {"model": ErrorResponse}, 429: {"model": ErrorResponse}},
 )
-async def signup(body: SignupRequest, request: Request, response: Response, db: Db) -> Me:
+async def signup(
+    body: SignupRequest, request: Request, response: Response, db: Db, clock: ClockDep
+) -> Me:
     limits = _limits(request)
     await _ratelimiter(request).hit(limits.signups_per_ip, _client_ip(request))
-    user = User(email=normalize_email(body.email), password_hash=await hash_password(body.password))
+    email = normalize_email(body.email)
+    user = User(email=email, password_hash=await hash_password(body.password))
     db.add(user)
     try:
         await db.flush()
     except IntegrityError:
-        # Telling a signup that the email exists does reveal it; the login rate limit (next PR)
-        # also covers signup to keep this from becoming an enumeration oracle.
+        await db.rollback()
+        device_id = await touch_device(db, request, clock)
+        _record_attempt(
+            db,
+            request,
+            clock,
+            kind="signup",
+            email=email,
+            device_id=device_id,
+            user=None,
+            failure_reason="email_taken",
+        )
+        await db.commit()
+        # Telling a signup that the email exists does reveal it; the per-IP signup limit keeps
+        # this from becoming a fast enumeration oracle.
         raise ApiError(409, "email_taken", "An account with this email already exists.") from None
-    await _start_session(db, request, response, user)
+    device_id = await touch_device(db, request, clock)
+    _record_attempt(db, request, clock, kind="signup", email=email, device_id=device_id, user=user)
+    await _start_session(db, request, response, user, device_id)
     return _me(user)
 
 
 @router.post("/login", responses={**_UNAUTHORIZED, 429: {"model": ErrorResponse}})
 async def login(
-    body: LoginRequest, request: Request, response: Response, db: Db, token: SessionToken = None
+    body: LoginRequest,
+    request: Request,
+    response: Response,
+    db: Db,
+    clock: ClockDep,
+    token: SessionToken = None,
 ) -> Me:
     email = normalize_email(body.email)
     limits, ratelimiter = _limits(request), _ratelimiter(request)
@@ -207,16 +284,29 @@ async def login(
 
     user = await db.scalar(select(User).where(User.email == email))
     password_ok = await verify_password(user.password_hash if user else None, body.password)
-    if user is None or not password_ok or user.status != "active":
+    device_id = await touch_device(db, request, clock)
+    failure_reason = _login_failure(user, password_ok)
+    _record_attempt(
+        db,
+        request,
+        clock,
+        kind="login",
+        email=email,
+        device_id=device_id,
+        user=user,
+        failure_reason=failure_reason,
+    )
+    if user is None or failure_reason is not None:
+        await db.commit()  # the attempt is recorded even though the request fails
         await ratelimiter.hit(limits.login_failures_per_email, email)
-        # One answer for unknown email, wrong password and disabled account (no enumeration).
+        # One answer for all three reasons (no enumeration); only login_events tells them apart.
         raise ApiError(401, "invalid_credentials", "Wrong email or password.")
     await ratelimiter.reset(limits.login_failures_per_email, email)
     if needs_rehash(user.password_hash):
         user.password_hash = await hash_password(body.password)
     # A fresh session ID on every login: a token planted before login (fixation) stays useless.
     await _end_session(db, token)
-    await _start_session(db, request, response, user)
+    await _start_session(db, request, response, user, device_id)
     return _me(user)
 
 

@@ -57,7 +57,8 @@ password hashing, migrations, generated API types.
   - [x] PR 1: users + sessions tables, argon2id, signup/login/logout/me, session cookie
   - [x] PR 2: CSRF synchronizer token + Fetch-Metadata check (ADR-0004); web client sends the token
   - [x] PR 3a: Redis, login and signup rate limits, fail open (ADR-0005)
-  - [ ] PR 3b: `devices` + `login_events`; PR 4: web pages
+  - [x] PR 3b: `devices` + `login_events`; device and IP on sessions; injected Clock (ADR-0006)
+  - [ ] PR 4: web pages
   - [ ] Validation errors (422) in the store's `{"error": ...}` format, schema included
 - [ ] Catalog seed (~25 products across the six categories), home, category, and product pages;
       "demo store" banner
