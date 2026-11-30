@@ -21,7 +21,7 @@ How to use it:
 ### Phase S1 — Store skeleton
 - [x] Why route the browser to FastAPI through a Next.js rewrite instead of calling it directly?
 - [ ] Server-side sessions vs JWTs: what did I pick, and how do I log a user out everywhere?
-- [ ] What attack does a CSRF token stop, and why does SameSite=Lax not fully cover it?
+- [x] What attack does a CSRF token stop, and why does SameSite=Lax not fully cover it?
 - [ ] Why argon2 instead of SHA-256 for passwords?
 
 ### Phase S2 — Cart and checkout
@@ -151,6 +151,10 @@ How to use it:
 | Date | Phase | What we broke | What I predicted | What happened | What caught it | Lesson |
 |---|---|---|---|---|---|---|
 | 2026-11-17 | 0 | (unplanned) Postgres init script committed without the executable bit | `make up` comes up clean first try | Postgres exited 126 ("bad interpreter: Permission denied") after initdb had already run, so a plain retry would have skipped the init script and left no service databases | `depends_on: service_healthy` stopped every other service; `docker logs` showed the cause | Init scripts run only on an empty volume: fix, then `make clean`. Check `git ls-files -s` shows `100755` for scripts |
+| 2026-11-28 | S1 | Renamed `VersionInfo.version` to `app_version` in store-api | Web typecheck fails | First the Python schema-staleness test failed; after `make api-client`, tsc pointed at `api-status.tsx(18,73)` | `test_committed_openapi_schema_matches_the_code`, then `pnpm typecheck` | Generated types turn a silent runtime bug (`vundefined`) into a compile error with file and line |
+| 2026-11-28 | S1 | CSRF attack: auto-submitting form on `localhost:8099` posting to our logout | (asked about the token-only case) | Browser sent the victim's cookie (ports don't make a site); store-api refused it, 403 `Cross-site request refused.`; victim stayed logged in | Fetch-Metadata layer (`Sec-Fetch-Site: same-site`) | SameSite=Lax is per site, not per origin. A first attempt from Mailpit's page "passed" only because Mailpit's own CSP blocked the request: check *what* stopped an attack |
+| 2026-11-28 | S1 | Stopped Redis under a running store-api | Fail open; `/readyz` stays green | Login answered normally, `/readyz` 200, `ratelimit_unavailable_total` 3, warning logged | The metric and the log | Fail open is only acceptable if it's visible: it needs an alert (Phase 7) |
+| 2026-11-28 | S1 | (unplanned) Tests reported an old session token still valid after login | Rotation broken? | DB held exactly 1 session; the httpx jar was sending two `spool_session` cookies | A probe test counting rows and listing the jar | Prove a security bug at the source of truth (the DB) before fixing the app |
 | 2026-11-23 | S1 | (unplanned) `brew upgrade` moved uv 0.13.8 to 0.13.9 | Expected nothing to break | Every `uv` command failed: `[tool.uv] required-version` is `==0.13.8`, so `make check`, pre-commit and `git commit` all stopped | uv's own version check, the first command run after the upgrade | Exact tool pins turn a silent drift into a loud failure. Bump deliberately in a PR (pyproject, Dockerfile uv image, ADR-0001) and `brew pin uv` so Homebrew can't move it |
 | 2026-11-23 | S1 | (experiment) Built `web` with `STORE_API_URL=build-time-host`, ran it with a different value | Not asked | The `next.config` rewrite still proxied to `build-time-host` (`ENOTFOUND`): the destination is written into `routes-manifest.json` at build. With `src/proxy.ts` the runtime value won | Reading `.next/routes-manifest.json`; the server log | Test config assumptions with a build/run split before relying on them. Also: track the PID of a server you start, a stale one on the same port faked two results |
 | 2026-11-23 | S1 | (unplanned) `pnpm install` segfaulted (exit 139) on every web image build, never in `docker run` | (not predicted) | A network blip during the first build truncated pnpm 12's native binary download; the `npm install -g` layer exited 0, so BuildKit cached it. `--no-cache` rebuild worked | Bisecting with a throwaway Dockerfile, then `--no-cache` | BuildKit caches any `RUN` that exits 0. Verify a download in the same layer (`&& pnpm --version`) so a bad one is never cached |
@@ -180,6 +184,13 @@ Questions worth keeping, with my own short answers. Add the system-design ones t
 | Why can a Docker build keep failing after the network is back? | BuildKit caches any layer whose `RUN` exits 0, whether or not the output works. A truncated download that exits 0 is reused forever. Verify downloads in the same `RUN` so a bad one fails and isn't cached. | `apps/web/Dockerfile` |
 | Why are store-api's public routes under `/api` but probes and `/metrics` at the root? | The web proxy forwards only `/api/*`, so internal endpoints can never be reached from the internet through it; they stay for the orchestrator and Prometheus. | `apps/store_api/src/store_api/api.py` |
 | Why pin uv itself exactly, not just the packages? | uv writes `uv.lock`; different uv versions can resolve or format it differently, so `uv lock --check` could pass locally and fail in CI, or churn the lockfile. CI reads the same pin (`setup-uv` with `version-file`). Cost: tool upgrades become deliberate PRs. | `pyproject.toml` `[tool.uv]`, ADR-0001 |
+| Why generate API types from OpenAPI instead of writing them by hand? | Hand-written types are trusted blindly: rename a field in the API and the build stays green while the page shows `undefined`. Generated types plus a staleness check make that a compile error pointing at the exact line. | `make api-client`, `apps/web/src/lib/api/` |
+| Why verify against a dummy hash when the email doesn't exist? | Otherwise unknown emails answer in ~1 ms and real ones in ~15 ms (argon2): timing reveals which emails are customers, a target list for stuffing and phishing. Same body is not enough; same time is needed too. | `apps/store_api/src/store_api/passwords.py` |
+| Why isn't SameSite=Lax enough against CSRF? | A site is scheme + registrable domain; ports and subdomains don't count, so a page on another port or subdomain is same-site and the cookie is sent. Add a token (unforgeable by other pages) and/or reject `Sec-Fetch-Site: cross-site|same-site`. | ADR-0004, `csrf.py` |
+| Rate limiter's store is down: fail open or closed? | Here open: closed turns a Redis blip into a login outage, while argon2 still slows guessing for that window. Only acceptable if visible (metric + alert). And the optional dependency stays out of readiness. | ADR-0005, `ratelimit.py` |
+| Which `X-Forwarded-For` entry is the client IP? | The rightmost one appended by a proxy you control (count trusted hops from the right). Everything to the left was sent by the client. Check what your proxy does: Next.js only fills the header when absent. | `net.py`, ADR-0005 |
+| Why INCR and EXPIRE in one MULTI? | A crash between them leaves a counter with no TTL: once over the limit, the user is locked out forever, and `volatile-ttl` can never evict it. MULTI applies both or neither. | `ratelimit.py` |
+| Why not argon2-cffi's default parameters? | 64 MiB per hash; a burst of 4 logins would OOM a 256 MB container. OWASP minimum (19 MiB, t=2, p=1) still makes GPU cracking expensive. Security parameters must fit the resource limits. | `passwords.py` |
 | CI that reports vs CI that is enforced? | A workflow only sets a status on the PR. Branch protection with a required check is what blocks the merge. On a free private repo you get the first, not the second. | `.github/workflows/ci.yml`; protection deferred to Phase 12 |
 
 ---
@@ -195,3 +206,9 @@ ADR I changed my mind on.
   download, and BuildKit cached the layer because the install still exited 0. Fixed with a
   no-cache rebuild; prevented by verifying the binary in the same layer. Lesson: when "the same
   thing" behaves differently, list every difference and test them one at a time.
+- **An attack test that passed for the wrong reason (2026-11-28).** To prove CSRF protection, a
+  forged logout from Mailpit's page was blocked and the victim stayed logged in. The store-api
+  logs showed the request never arrived: Mailpit's own Content Security Policy had stopped it in
+  the browser. Built a plain attacker page instead; the request then reached store-api with the
+  victim's cookie and was refused by our check. Lesson: a passing security test must show which
+  control stopped the attack.
