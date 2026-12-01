@@ -29,10 +29,11 @@ typecheck: ## mypy strict
 test: ## pytest
 	uv run --locked --all-packages pytest
 
-web-check: ## apps/web: generated API types current, ESLint, TypeScript, production build
+web-check: ## apps/web: generated API types current, ESLint, TypeScript, Vitest, production build
 	pnpm --dir apps/web api:check
 	pnpm --dir apps/web lint
 	pnpm --dir apps/web typecheck
+	pnpm --dir apps/web test
 	pnpm --dir apps/web build
 
 api-client: ## Regenerate store-api's OpenAPI schema and the web app's TypeScript types from it
