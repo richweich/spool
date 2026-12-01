@@ -239,8 +239,8 @@ dates all use it too.
 |---|---|---|
 | `users` | id, email, password_hash (argon2), created_at, role, status | |
 | `sessions` | id (hashed), user_id, device_id, ip, created_at, expires_at | httpOnly cookie |
-| `devices` | id, first_seen, last_seen, user_agent | Device-ID cookie or sim header |
-| `login_events` | user_id, device_id, ip, success, event_time | ATO signals |
+| `devices` | id (SHA-256 of the cookie), first_seen, last_seen, user_agent | Device-ID cookie or sim header; row written on signup, login, orders (not every visit) |
+| `login_events` | kind (signup/login), success, failure_reason, user_id, email_hmac, device_id, ip, event_time | ATO and credential-stuffing signals; 429s not recorded; event_time from the Clock (ADR-0006) |
 | `products` | id, slug, title, category, price_cents, is_pair, personalization (`none`/`engraving`/`voice`), fulfillment (`ship`/`flowers`/`digital`), active | |
 | `addresses` | id, user_id, name, line1, line2, city, region, postal_code, country, normalized_hash, created_at | Saved addresses; `normalized_hash` powers address-reuse features |
 | `carts` | id, user_id (nullable), guest_token_hash, status, created_at, updated_at | One open cart per user or guest |

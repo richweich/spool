@@ -6,7 +6,8 @@ import uvicorn
 from fastapi import Depends, FastAPI
 from redis.asyncio import Redis
 
-from store_api import __version__, api, auth, csrf, errors, health, observability
+from store_api import __version__, api, auth, csrf, devices, errors, health, observability
+from store_api.clock import Clock, WallClock
 from store_api.db import create_engine, create_sessionmaker
 from store_api.log import configure_logging
 from store_api.migrate import head_revision
@@ -14,7 +15,7 @@ from store_api.ratelimit import RateLimiter
 from store_api.settings import Settings
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, clock: Clock | None = None) -> FastAPI:
     settings = settings or Settings()  # type: ignore[call-arg]  # required fields come from env
     configure_logging(settings.log_level)
     # /readyz reads the schema revision through Alembic, which logs at INFO on every probe.
@@ -24,6 +25,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.settings = settings
+        app.state.clock = clock or WallClock()
         app.state.head_revision = head_revision(settings)
         app.state.engine = create_engine(settings)
         app.state.sessionmaker = create_sessionmaker(app.state.engine)
@@ -42,7 +44,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # CSRF check on every route (ADR-0004): secure by default, no endpoint can forget it.
         dependencies=[Depends(csrf.csrf_protect)],
     )
-    observability.install(app)
+    devices.install(app, settings)
+    observability.install(app)  # installed last, so it runs first and times everything
     errors.install(app)
     app.include_router(health.router)
     app.include_router(api.router)

@@ -24,6 +24,9 @@ class Settings(BaseSettings):
     session_idle_timeout_minutes: int = 7 * 24 * 60
     session_absolute_lifetime_minutes: int = 30 * 24 * 60
     cookie_secure: bool = True
+    # Key for HMACs of low-entropy identifiers (emails in login_events). No default: a known key
+    # would make the hashes reversible. Rotating it breaks joins with older rows.
+    identifier_hmac_key: SecretStr
 
     # Rate limits (fixed windows in Redis). If Redis is unreachable, requests are allowed
     # (fail open) and counted in ratelimit_unavailable_total.

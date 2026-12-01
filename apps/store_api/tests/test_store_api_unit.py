@@ -14,7 +14,11 @@ from store_api.settings import Settings
 @pytest.fixture
 def client() -> Iterator[TestClient]:
     settings = Settings(
-        db_host="127.0.0.1", db_port=1, db_password=SecretStr("pw"), readiness_timeout_seconds=1
+        db_host="127.0.0.1",
+        db_port=1,
+        db_password=SecretStr("pw"),
+        identifier_hmac_key=SecretStr("key"),
+        readiness_timeout_seconds=1,
     )
     with TestClient(create_app(settings)) as client:
         yield client
@@ -47,8 +51,11 @@ def test_metrics_label_by_route_template_not_raw_path(client: TestClient) -> Non
 
 
 def test_password_never_appears_in_settings_or_url_repr() -> None:
-    settings = Settings(db_host="db", db_password=SecretStr("hunter2"))
+    settings = Settings(
+        db_host="db", db_password=SecretStr("hunter2"), identifier_hmac_key=SecretStr("k3y-s3cret")
+    )
     assert "hunter2" not in repr(settings)
+    assert "k3y-s3cret" not in repr(settings)
     assert "hunter2" not in repr(settings.database_url())
 
 
