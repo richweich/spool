@@ -4,6 +4,8 @@ import { Fraunces, Inter } from "next/font/google";
 import { ApiStatus } from "@/components/api-status";
 import { DemoBanner } from "@/components/demo-banner";
 import { Logo } from "@/components/logo";
+import { SessionProvider } from "@/components/session-provider";
+import { UserMenu } from "@/components/user-menu";
 
 import "./globals.css";
 
@@ -19,19 +21,22 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="en" className={`${inter.variable} ${fraunces.variable} h-full antialiased`}>
       <body className="flex min-h-full flex-col">
-        <DemoBanner />
-        <header className="border-b">
-          <div className="mx-auto flex h-16 max-w-6xl items-center px-4 sm:px-6">
-            <Logo />
-          </div>
-        </header>
-        <main className="flex flex-1 flex-col">{children}</main>
-        <footer className="border-t">
-          <div className="mx-auto flex max-w-6xl flex-col gap-2 px-4 py-6 sm:flex-row sm:items-center sm:justify-between sm:px-6">
-            <p className="text-sm text-muted-foreground">Spool is a demo store. No real orders.</p>
-            <ApiStatus />
-          </div>
-        </footer>
+        <SessionProvider>
+          <DemoBanner />
+          <header className="border-b">
+            <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
+              <Logo />
+              <UserMenu />
+            </div>
+          </header>
+          <main className="flex flex-1 flex-col">{children}</main>
+          <footer className="border-t">
+            <div className="mx-auto flex max-w-6xl flex-col gap-2 px-4 py-6 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+              <p className="text-sm text-muted-foreground">Spool is a demo store. No real orders.</p>
+              <ApiStatus />
+            </div>
+          </footer>
+        </SessionProvider>
       </body>
     </html>
   );

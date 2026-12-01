@@ -5,7 +5,12 @@ import type { paths } from "./schema";
 // Typed client for store-api. Paths, parameters, request bodies and responses all come from
 // schema.d.ts, which is generated from store-api's OpenAPI schema (`make api-client`).
 // baseUrl "" means same-origin: the browser calls /api/* here and src/proxy.ts forwards it.
-export const api = createClient<paths>({ baseUrl: "" });
+// fetch is looked up per call, not captured at import (openapi-fetch's default), so tests can
+// stub globalThis.fetch without re-importing every module that uses the client.
+export const api = createClient<paths>({
+  baseUrl: "",
+  fetch: (request) => globalThis.fetch(request),
+});
 
 const UNSAFE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 // Work without a session, so the server doesn't check a token on them (mirrors store-api's csrf.py).

@@ -311,7 +311,8 @@ Errors: `{"error": {"code": "...", "message": "..."}}`.
 | Method | Path | Notes |
 |---|---|---|
 | POST | `/auth/signup`, `/auth/login`, `/auth/logout` | Login rate-limited; writes `login_events` |
-| GET | `/auth/me` | Current user, role |
+| GET | `/auth/me` | Current user, role; 401 when signed out (for endpoints that need a login) |
+| GET | `/auth/session` | `{"user": … \| null}`, always 200: the header's "who is signed in?" on every page load, so anonymous views aren't counted as 401s |
 | POST | `/auth/password` | Change password (ATO signal) |
 | GET / POST | `/addresses` | List / add saved addresses |
 | PATCH / DELETE | `/addresses/{id}` | |
