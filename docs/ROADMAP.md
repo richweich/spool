@@ -67,6 +67,7 @@ password hashing, migrations, generated API types.
 - [ ] ESLint rule in `apps/web` banning database and Stripe server SDK imports (enforces ADR-0003)
 - [x] ADRs: Next.js frontend-only; sessions vs JWTs
 - [ ] (you, by hand) Write the `orders` table migration and its SQLAlchemy model yourself
+- [ ] CI: find out why the `web` image build took 6m23s on #22 (35s before); likely the lockfile change missed the `pnpm install` cache under arm64 emulation
 **Done when:** I can sign up, log in, and browse the catalog.
 
 ## Phase S2 — Cart and checkout (3–4 weeks)
@@ -81,6 +82,7 @@ idempotency keys, order state machines, price snapshots, PCI scope.
 - [ ] Order state machine with tests for every transition; 3DS `requires_action` path
 - [ ] Confirmation emails sent by the worker, caught by Mailpit
 - [ ] Playwright end-to-end: success card, declined card, 3DS card
+- [ ] Web client test: a 403 drops the cached CSRF token (needs the first non-session unsafe endpoint)
 - [ ] (you) Write the guest-cart merge logic and its tests (what if both carts have the same item?)
 - [ ] (you) Implement `Idempotency-Key` handling on `/pay` and its test
 - [ ] **Drill:** call `/pay` twice with the same key: one charge. Send the same webhook twice: processed once.
