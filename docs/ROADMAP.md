@@ -53,14 +53,14 @@ password hashing, migrations, generated API types.
 - [x] Typed client generated from OpenAPI (`make api-client`; tests fail when it is stale)
 - [ ] `web` observability: JSON logs and Prometheus metrics, like every service (Next.js needs an
       instrumentation hook or a small custom logger)
-- [ ] Auth: signup, login, logout, `/auth/me`; argon2; server-side sessions; CSRF; login rate limit
+- [x] Auth: signup, login, logout, `/auth/me`; argon2; server-side sessions; CSRF; login rate limit
   - [x] PR 1: users + sessions tables, argon2id, signup/login/logout/me, session cookie
   - [x] PR 2: CSRF synchronizer token + Fetch-Metadata check (ADR-0004); web client sends the token
   - [x] PR 3a: Redis, login and signup rate limits, fail open (ADR-0005)
   - [x] PR 3b: `devices` + `login_events`; device and IP on sessions; injected Clock (ADR-0006)
   - [x] PR 4a: Vitest in `apps/web` (happy-dom), API client CSRF tests, run in `make web-check`
   - [x] PR 4b: signup/login pages, header "signed in as", component tests; `GET /auth/session` (always 200)
-  - [ ] Validation errors (422) in the store's `{"error": ...}` format, schema included
+  - [x] Validation errors (422) in the store's `{"error": ...}` format, schema included; 404/405/500 too
 - [ ] Catalog seed (~25 products across the six categories), home, category, and product pages;
       "demo store" banner
 - [ ] CI jobs for both apps (lint, types, tests, build)

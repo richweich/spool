@@ -111,7 +111,12 @@ describe("AuthForm", () => {
   it("falls back to a generic message for errors not in the store's format", async () => {
     fakeStoreApi({
       "GET /api/auth/session": signedOut,
-      "POST /api/auth/signup": () => json({ detail: [{ msg: "value is not a valid email" }] }, 422),
+      // What a load balancer answers when store-api is down: HTML, not our JSON.
+      "POST /api/auth/signup": () =>
+        new Response("<html><body>502 Bad Gateway</body></html>", {
+          status: 502,
+          headers: { "Content-Type": "text/html" },
+        }),
     });
     const { user } = renderPage(<AuthForm mode="signup" />);
     await fillAndSubmit(user, "Create account");

@@ -1,8 +1,10 @@
 """Fast tests: no database. Postgres is pointed at a closed port."""
 
+import json
 from collections.abc import Iterator
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
@@ -66,3 +68,58 @@ def test_version_is_served_under_api(client: TestClient) -> None:
 def test_committed_openapi_schema_matches_the_code() -> None:
     # The web app's API types are generated from this file, so a stale copy hides API changes.
     assert SCHEMA_PATH.read_text() == render_schema(), "Schema is stale: run `make api-client`"
+
+
+def test_validation_error_is_in_store_format_and_never_echoes_input(client: TestClient) -> None:
+    response = client.post("/api/auth/signup", json={"email": "not-an-email", "password": "hunt2"})
+    assert response.status_code == 422
+    error = response.json()["error"]
+    assert error["code"] == "validation_failed"
+    assert {field["field"] for field in error["fields"]} == {"email", "password"}
+    assert "hunt2" not in response.text  # FastAPI's default returns it as `input`
+    assert "not-an-email" not in response.text
+
+
+def test_malformed_json_is_a_body_error(client: TestClient) -> None:
+    response = client.post(
+        "/api/auth/login", content=b'{"email": ', headers={"Content-Type": "application/json"}
+    )
+    assert response.status_code == 422
+    assert [f["field"] for f in response.json()["error"]["fields"]] == ["body"]
+
+
+def test_unknown_route_and_method_are_in_store_format(client: TestClient) -> None:
+    missing = client.get("/api/nope")
+    assert missing.status_code == 404
+    assert missing.json() == {"error": {"code": "not_found", "message": "Not found."}}
+
+    wrong_method = client.delete("/api/version")
+    assert wrong_method.status_code == 405
+    assert wrong_method.json()["error"]["code"] == "method_not_allowed"
+    assert wrong_method.headers["allow"] == "GET"
+
+
+def test_unhandled_exception_is_a_generic_500(client: TestClient) -> None:
+    app = client.app
+    assert isinstance(app, FastAPI)
+
+    def boom() -> None:
+        raise RuntimeError("secret internals: db password is hunter2")
+
+    app.add_api_route("/api/boom", boom)
+    with TestClient(app, raise_server_exceptions=False) as quiet:
+        response = quiet.get("/api/boom")
+    assert response.status_code == 500
+    assert response.json()["error"]["code"] == "internal_error"
+    assert "hunter2" not in response.text
+
+
+def test_openapi_documents_the_store_validation_error() -> None:
+    schema = json.loads(render_schema())
+    schemas = schema["components"]["schemas"]
+    assert "HTTPValidationError" not in schemas
+    assert "fields" in schemas["ValidationErrorDetail"]["properties"]
+    signup_422 = schema["paths"]["/api/auth/signup"]["post"]["responses"]["422"]
+    assert signup_422["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/ValidationErrorResponse"
+    }
