@@ -138,3 +138,23 @@ def test_deleting_a_users_sessions_logs_them_out_everywhere(client: TestClient, 
     signup(client)
     sql("DELETE FROM sessions")  # what an account-takeover response will do
     assert client.get("/api/auth/me").status_code == 401
+
+
+def test_session_is_null_and_200_when_signed_out(client: TestClient) -> None:
+    response = client.get("/api/auth/session")
+    assert response.status_code == 200
+    assert response.json() == {"user": None}
+
+
+def test_session_returns_the_signed_in_user(client: TestClient) -> None:
+    signup(client)
+    me = client.get("/api/auth/me").json()
+    assert client.get("/api/auth/session").json() == {"user": me}
+
+
+def test_session_is_null_not_401_for_an_expired_session(client: TestClient, sql: Sql) -> None:
+    signup(client)
+    sql("UPDATE sessions SET expires_at = now() - interval '1 second'")
+    response = client.get("/api/auth/session")
+    assert response.status_code == 200
+    assert response.json() == {"user": None}

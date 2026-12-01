@@ -264,6 +264,56 @@
         }
       }
     },
+    "/api/auth/session": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Session Info",
+        "description": "Who is signed in, if anyone. Always 200: the web app asks on every page load, and an\nanonymous visitor isn't an auth failure. /me's 401s would count every page view as one in\nhttp_requests_total and drown the signal an alert on auth failures needs.",
+        "operationId": "session_info_api_auth_session_get",
+        "parameters": [
+          {
+            "name": "spool_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Spool Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionInfo"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/auth/csrf": {
       "get": {
         "tags": [
@@ -426,6 +476,25 @@
           "role"
         ],
         "title": "Me"
+      },
+      "SessionInfo": {
+        "properties": {
+          "user": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Me"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "user"
+        ],
+        "title": "SessionInfo"
       },
       "SignupRequest": {
         "properties": {

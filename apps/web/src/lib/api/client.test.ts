@@ -1,61 +1,48 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+
+import { apiError, fakeStoreApi, json } from "@/test/fake-store-api";
+
 const TOKEN = "token-for-this-session";
 
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
-}
-
-/** A fake store-api: records every request; GET /api/auth/csrf answers like the real one. */
-function fakeStoreApi({ loggedIn }: { loggedIn: boolean }) {
-  const requests: Request[] = [];
-  const fetch = vi.fn(async (request: Request) => {
-    requests.push(request);
-    const path = new URL(request.url).pathname;
-    if (path === "/api/auth/csrf") {
-      return loggedIn
+/** store-api as the CSRF middleware sees it: GET /api/auth/csrf answers like the real one. */
+function storeApi({ loggedIn }: { loggedIn: boolean }) {
+  return fakeStoreApi({
+    "GET /api/auth/csrf": () =>
+      loggedIn
         ? json({ csrf_token: TOKEN })
-        : json({ error: { code: "not_authenticated", message: "Log in to continue." } }, 401);
-    }
-    if (path === "/api/auth/logout") return new Response(null, { status: 204 });
-    return json({});
+        : apiError(401, "not_authenticated", "Log in to continue."),
+    "POST /api/auth/logout": () => new Response(null, { status: 204 }),
+    "POST /api/auth/signup": () => json({}, 201),
+    "POST /api/auth/login": () => json({}),
+    "GET /api/auth/me": () => json({}),
   });
-  const to = (path: string) => requests.filter((r) => new URL(r.url).pathname === path);
-  return { fetch, requests, to };
 }
 
-/**
- * A fresh copy of the client module wired to `fetch`. Two reasons it can't be a top-level import:
- * openapi-fetch captures globalThis.fetch when the client is created, and the CSRF token cache
- * is module state that would leak from one test into the next.
- */
-async function loadClient(fetch: (request: Request) => Promise<Response>) {
+/** A fresh copy of the client module: its CSRF token cache would otherwise leak between tests. */
+async function loadClient() {
   vi.resetModules();
-  vi.stubGlobal("fetch", fetch);
   return (await import("./client")).api;
 }
 
 const credentials = { email: "alex@example.com", password: "correct horse battery" };
 
 describe("CSRF token on unsafe requests (ADR-0004)", () => {
-  let server: ReturnType<typeof fakeStoreApi>;
+  let server: ReturnType<typeof storeApi>;
   beforeEach(() => {
-    server = fakeStoreApi({ loggedIn: true });
+    server = storeApi({ loggedIn: true });
   });
 
   it("sends the session's token on logout", async () => {
     // The PR 2 bug: logout went out without a token and the server answered 403.
-    const api = await loadClient(server.fetch);
+    const api = await loadClient();
     await api.POST("/api/auth/logout");
     const [logout] = server.to("/api/auth/logout");
     expect(logout?.headers.get("X-CSRF-Token")).toBe(TOKEN);
   });
 
   it("never fetches or sends a token for signup and login", async () => {
-    const api = await loadClient(server.fetch);
+    const api = await loadClient();
     await api.POST("/api/auth/signup", { body: credentials });
     await api.POST("/api/auth/login", { body: credentials });
     expect(server.to("/api/auth/csrf")).toHaveLength(0);
@@ -63,14 +50,14 @@ describe("CSRF token on unsafe requests (ADR-0004)", () => {
   });
 
   it("leaves safe requests alone", async () => {
-    const api = await loadClient(server.fetch);
+    const api = await loadClient();
     await api.GET("/api/auth/me");
     expect(server.requests).toHaveLength(1);
     expect(server.requests[0]?.headers.has("X-CSRF-Token")).toBe(false);
   });
 
   it("fetches the token once for concurrent requests", async () => {
-    const api = await loadClient(server.fetch);
+    const api = await loadClient();
     await Promise.all([api.POST("/api/auth/logout"), api.POST("/api/auth/logout")]);
     expect(server.to("/api/auth/csrf")).toHaveLength(1);
     for (const logout of server.to("/api/auth/logout")) {
@@ -79,7 +66,7 @@ describe("CSRF token on unsafe requests (ADR-0004)", () => {
   });
 
   it("forgets the token when the session changes", async () => {
-    const api = await loadClient(server.fetch);
+    const api = await loadClient();
     await api.POST("/api/auth/logout");
     await api.POST("/api/auth/login", { body: credentials });
     await api.POST("/api/auth/logout");
@@ -87,8 +74,8 @@ describe("CSRF token on unsafe requests (ADR-0004)", () => {
   });
 
   it("sends no token when logged out, and still sends the request", async () => {
-    const loggedOut = fakeStoreApi({ loggedIn: false });
-    const api = await loadClient(loggedOut.fetch);
+    const loggedOut = storeApi({ loggedIn: false });
+    const api = await loadClient();
     await api.POST("/api/auth/logout");
     const [logout] = loggedOut.to("/api/auth/logout");
     expect(logout).toBeDefined();

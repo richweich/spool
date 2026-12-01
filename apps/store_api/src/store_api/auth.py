@@ -63,6 +63,10 @@ class Me(BaseModel):
     role: str
 
 
+class SessionInfo(BaseModel):
+    user: Me | None
+
+
 def normalize_email(email: str) -> str:
     # Lower-casing the whole address is a simplification (the local part is technically
     # case-sensitive) that every real store makes; it stops duplicate accounts by case.
@@ -188,10 +192,10 @@ async def _end_session(db: AsyncSession, token: str | None) -> None:
         await db.commit()
 
 
-async def current_user(request: Request, db: Db, token: SessionToken = None) -> User:
-    """The logged-in user, or 401. Use as a dependency on every endpoint that needs a login."""
+async def _session_user(request: Request, db: AsyncSession, token: str | None) -> User | None:
+    """The user behind a live session token, or None. Refreshes the session's last_seen_at."""
     if not token:
-        raise ApiError(401, "not_authenticated", "Log in to continue.")
+        return None
     settings = _settings(request)
     idle = timedelta(minutes=settings.session_idle_timeout_minutes)
     session_hash = token_hash(token)
@@ -206,7 +210,7 @@ async def current_user(request: Request, db: Db, token: SessionToken = None) -> 
         )
     )
     if user is None:
-        raise ApiError(401, "not_authenticated", "Log in to continue.")
+        return None
     await db.execute(
         update(Session)
         .where(
@@ -216,6 +220,14 @@ async def current_user(request: Request, db: Db, token: SessionToken = None) -> 
         .values(last_seen_at=func.now())
     )
     await db.commit()
+    return user
+
+
+async def current_user(request: Request, db: Db, token: SessionToken = None) -> User:
+    """The logged-in user, or 401. Use as a dependency on every endpoint that needs a login."""
+    user = await _session_user(request, db, token)
+    if user is None:
+        raise ApiError(401, "not_authenticated", "Log in to continue.")
     return user
 
 
@@ -325,6 +337,15 @@ async def logout(request: Request, response: Response, db: Db, token: SessionTok
 @router.get("/me", responses=_UNAUTHORIZED)
 async def me(user: CurrentUser) -> Me:
     return _me(user)
+
+
+@router.get("/session")
+async def session_info(request: Request, db: Db, token: SessionToken = None) -> SessionInfo:
+    """Who is signed in, if anyone. Always 200: the web app asks on every page load, and an
+    anonymous visitor isn't an auth failure. /me's 401s would count every page view as one in
+    http_requests_total and drown the signal an alert on auth failures needs."""
+    user = await _session_user(request, db, token)
+    return SessionInfo(user=_me(user) if user else None)
 
 
 @router.get("/csrf", responses=_UNAUTHORIZED)
