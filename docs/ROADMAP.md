@@ -66,7 +66,7 @@ password hashing, migrations, generated API types.
 - [ ] CI jobs for both apps (lint, types, tests, build)
 - [ ] ESLint rule in `apps/web` banning database and Stripe server SDK imports (enforces ADR-0003)
 - [x] ADRs: Next.js frontend-only; sessions vs JWTs
-- [ ] (you, by hand) Write the `orders` table migration and its SQLAlchemy model yourself
+- [x] (you, by hand) Write the `orders` table migration and its SQLAlchemy model yourself (design by me; code typed by Claude on request)
 - [ ] CI: find out why the `web` image build took 6m23s on #22 (35s before); likely the lockfile change missed the `pnpm install` cache under arm64 emulation
 **Done when:** I can sign up, log in, and browse the catalog.
 
