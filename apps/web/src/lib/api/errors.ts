@@ -1,6 +1,6 @@
-/** The message to show for a failed API call. store-api errors look like
- * {"error": {"code", "message"}} and their messages are written for customers; anything else
- * (FastAPI's 422 format until S1 moves it into ours, a proxy error page) gets a generic one. */
+/** The message to show for a failed API call. Every store-api error looks like
+ * {"error": {"code", "message"}} and its message is written for customers; anything else (an
+ * error page from a proxy in front of the API) gets a generic one. */
 export function errorMessage(error: unknown): string {
   if (typeof error === "object" && error !== null && "error" in error) {
     const detail = (error as { error: unknown }).error;

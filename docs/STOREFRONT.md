@@ -305,7 +305,9 @@ POST /decide
 
 ## 8. API
 All under `/api`. JSON. Cookie session auth. State-changing requests need a CSRF token.
-Errors: `{"error": {"code": "...", "message": "..."}}`.
+Errors: `{"error": {"code": "...", "message": "..."}}`, for every error including 404/405/500.
+Validation errors (422) add `"fields": [{"field": "password", "message": "..."}]` and never echo
+the submitted values.
 
 **Auth and account**
 | Method | Path | Notes |
