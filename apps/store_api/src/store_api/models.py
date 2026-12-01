@@ -12,6 +12,7 @@ from sqlalchemy import (
     Identity,
     Index,
     String,
+    false,
     func,
 )
 from sqlalchemy.dialects.postgresql import INET
@@ -109,3 +110,68 @@ class LoginEvent(Base):
     email_hmac: Mapped[str] = mapped_column(String(64))
     device_id: Mapped[str] = mapped_column(ForeignKey("devices.id"))
     ip: Mapped[str | None] = mapped_column(INET)
+
+
+ORDER_STATUSES = (
+    "pending_payment",
+    "requires_action",
+    "in_review",
+    "paid",
+    "declined",
+    "canceled",
+    "partially_refunded",
+    "refunded",
+    "disputed",
+)
+
+
+class Order(Base):
+    """A checkout: what was charged and how it was paid. Items and shipments hang off it (S2, S3).
+
+    The money columns are integer cents (Stripe's unit; no float or decimal handling anywhere),
+    and the CHECKs make the arithmetic an invariant: a buggy checkout fails its insert instead of
+    charging a wrong amount. The CHECK on status lists the allowed values; which transitions are
+    legal is the order state machine's job (S2). cart_id arrives with the carts table (S2).
+    """
+
+    __tablename__ = "orders"
+    __table_args__ = (
+        CheckConstraint(
+            "subtotal_cents >= 0 AND shipping_cents >= 0 AND discount_cents >= 0"
+            " AND gift_card_cents >= 0 AND total_cents >= 0 AND card_amount_cents >= 0",
+            name="orders_amounts_non_negative",
+        ),
+        CheckConstraint(
+            "total_cents = subtotal_cents + shipping_cents - discount_cents",
+            name="orders_total_adds_up",
+        ),
+        CheckConstraint(
+            "gift_card_cents + card_amount_cents = total_cents", name="orders_total_is_paid"
+        ),
+        # Promo codes are percent off the items (promo_codes.percent_off), never shipping.
+        CheckConstraint("discount_cents <= subtotal_cents", name="orders_discount_within_subtotal"),
+        CheckConstraint(
+            "status IN (" + ", ".join(f"'{status}'" for status in ORDER_STATUSES) + ")",
+            name="orders_status_valid",
+        ),
+        Index("orders_user_id_created_at_idx", "user_id", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, server_default=func.gen_random_uuid())
+    # RESTRICT: orders are financial records. Erasing a customer means anonymizing the user row
+    # (status disabled, email scrubbed), not deleting it.
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    subtotal_cents: Mapped[int]
+    shipping_cents: Mapped[int]
+    discount_cents: Mapped[int] = mapped_column(server_default="0")
+    gift_card_cents: Mapped[int] = mapped_column(server_default="0")
+    total_cents: Mapped[int]
+    card_amount_cents: Mapped[int]
+    currency: Mapped[str] = mapped_column(String(3))
+    status: Mapped[str] = mapped_column(server_default="pending_payment")
+    is_gift: Mapped[bool] = mapped_column(server_default=false())
+    promo_code: Mapped[str | None]
+    device_id: Mapped[str] = mapped_column(ForeignKey("devices.id"))
+    ip: Mapped[str | None] = mapped_column(INET)
+    # From the Clock (ADR-0006), so no server default: forgetting it fails the insert.
+    created_at: Mapped[datetime]
