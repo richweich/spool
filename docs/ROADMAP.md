@@ -63,8 +63,8 @@ password hashing, migrations, generated API types.
   - [x] Validation errors (422) in the store's `{"error": ...}` format, schema included; 404/405/500 too
 - [ ] Catalog seed (~25 products across the six categories), home, category, and product pages;
       "demo store" banner
-- [ ] CI jobs for both apps (lint, types, tests, build)
-- [ ] ESLint rule in `apps/web` banning database and Stripe server SDK imports (enforces ADR-0003)
+- [x] CI jobs for both apps (lint, types, tests, build)
+- [x] ESLint rule in `apps/web` banning database and Stripe server SDK imports (enforces ADR-0003); also bans `"use server"`
 - [x] ADRs: Next.js frontend-only; sessions vs JWTs
 - [x] (you, by hand) Write the `orders` table migration and its SQLAlchemy model yourself (design by me; code typed by Claude on request)
 - [ ] CI: find out why the `web` image build took 6m23s on #22 (35s before); likely the lockfile change missed the `pnpm install` cache under arm64 emulation
