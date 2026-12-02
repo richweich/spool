@@ -30,5 +30,6 @@ COPY --from=build /app/public ./public
 # Code stays root-owned and read-only; only Next's runtime cache is writable.
 RUN mkdir -p .next/cache && chown node:node .next/cache
 USER node
-EXPOSE 3000
+# 3000: the app. 9464: Prometheus metrics (src/observability/server.ts), internal only.
+EXPOSE 3000 9464
 CMD ["node", "server.js"]

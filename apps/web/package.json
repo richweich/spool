@@ -13,6 +13,10 @@
     "api:check": "openapi-typescript ../store_api/openapi.json -o src/lib/api/schema.d.ts --check"
   },
   "dependencies": {
+    "@opentelemetry/api": "1.10.0",
+    "@opentelemetry/context-async-hooks": "3.1.1",
+    "@opentelemetry/sdk-trace": "3.1.1",
+    "@prometheus-io/client": "0.16.1",
     "class-variance-authority": "0.7.1",
     "cn": "0.5.2",
     "lucide-react": "1.78.0",
