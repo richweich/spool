@@ -67,7 +67,7 @@ password hashing, migrations, generated API types.
 - [ ] ESLint rule in `apps/web` banning database and Stripe server SDK imports (enforces ADR-0003)
 - [x] ADRs: Next.js frontend-only; sessions vs JWTs
 - [x] (you, by hand) Write the `orders` table migration and its SQLAlchemy model yourself (design by me; code typed by Claude on request)
-- [ ] CI: find out why the `web` image build took 6m23s on #22 (35s before); likely the lockfile change missed the `pnpm install` cache under arm64 emulation
+- [x] CI: slow `web` image build: arm64 `next build` under QEMU (127s vs 25s native). PRs now build amd64 only, main builds both (ADR-0007)
 **Done when:** I can sign up, log in, and browse the catalog.
 
 ## Phase S2 — Cart and checkout (3–4 weeks)
