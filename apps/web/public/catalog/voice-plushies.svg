@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 180" fill="none">
+  <title>Voice plushies</title>
+  <path d="M100 148S46 116 46 78c0-20 14-34 31-34 11 0 19 6 23 14 4-8 12-14 23-14 17 0 31 14 31 34 0 38-54 70-54 70Z" fill="#F2B8A2"/>
+  <path d="M100 136S58 110 58 79c0-13 9-23 20-23 9 0 16 6 19 14" stroke="#E2553F" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="3 6"/>
+  <circle cx="84" cy="86" r="4.5" fill="#2B2523"/>
+  <circle cx="116" cy="86" r="4.5" fill="#2B2523"/>
+  <path d="M93 100c4 4 10 4 14 0" stroke="#2B2523" stroke-width="2.5" stroke-linecap="round"/>
+  <circle cx="74" cy="98" r="5" fill="#E2553F" opacity=".35"/>
+  <circle cx="126" cy="98" r="5" fill="#E2553F" opacity=".35"/>
+  <path d="M168 80c6 5 6 19 0 24M182 70c12 10 12 34 0 44M196 60c18 15 18 49 0 64" stroke="#E2553F" stroke-width="4" stroke-linecap="round"/>
+</svg>

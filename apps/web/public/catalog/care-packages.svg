@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 180" fill="none">
+  <title>Care packages</title>
+  <path d="M64 84h112v62a6 6 0 0 1-6 6H70a6 6 0 0 1-6-6V84Z" fill="#C08A5E"/>
+  <path d="m64 84 20-22h72l20 22H64Z" fill="#A0704A"/>
+  <path d="M64 84 48 104h40l16-20M176 84l16 20h-40l-16-20" fill="#D9A77A"/>
+  <path d="M120 84v68" stroke="#A0704A" stroke-width="3"/>
+  <rect x="88" y="44" width="18" height="30" rx="3" fill="#F2C14E"/>
+  <rect x="112" y="36" width="16" height="38" rx="3" fill="#E2553F"/>
+  <rect x="134" y="48" width="20" height="26" rx="10" fill="#F7EBDD"/>
+  <path d="M120 120c-4-6-14-5-14 3 0 7 14 14 14 14s14-7 14-14c0-8-10-9-14-3Z" fill="#E2553F"/>
+</svg>

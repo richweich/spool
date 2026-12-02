@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 180" fill="none">
+  <title>Keepsakes</title>
+  <rect x="112" y="70" width="88" height="60" rx="5" fill="#F7EBDD" stroke="#E6DACB" stroke-width="2" transform="rotate(8 156 100)"/>
+  <path d="m118 74 38 30 42-22" stroke="#E6DACB" stroke-width="2" stroke-linejoin="round" transform="rotate(8 156 100)"/>
+  <path d="M153 118c-3-4-9-3-9 1.5 0 4 9 8.5 9 8.5s9-4.5 9-8.5c0-4.5-6-5.5-9-1.5Z" fill="#E2553F" transform="rotate(8 156 100)"/>
+  <path d="M54 30c8 30 22 42 34 44M118 30c-8 30-18 42-30 44" stroke="#A0704A" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="1 5"/>
+  <circle cx="88" cy="78" r="5" stroke="#A0704A" stroke-width="3"/>
+  <path d="M88 142S58 124 58 104c0-10 7-17 15-17 6 0 11 3 15 9 4-6 9-9 15-9 8 0 15 7 15 17 0 20-30 38-30 38Z" fill="#F2C14E"/>
+  <path d="M88 130S68 118 68 105c0-5 3-9 7-9" stroke="#C08A5E" stroke-width="2.5" stroke-linecap="round"/>
+</svg>

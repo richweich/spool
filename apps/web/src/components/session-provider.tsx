@@ -27,14 +27,15 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     // A login that finishes first wins: don't overwrite it with an older answer.
     const settle = (next: Session) =>
       setSession((current) => (current.status === "loading" ? next : current));
+    // Only an answer decides the state. If the store can't be asked (down, 5xx), stay "loading"
+    // (the header shows neither): "signed out" would be a guess, and a wrong one for most users.
     api
       .GET("/api/auth/session", { signal: controller.signal })
-      .then(({ data }) =>
-        settle(data?.user ? { status: "signed-in", user: data.user } : { status: "signed-out" }),
-      )
-      .catch(() => {
-        if (!controller.signal.aborted) settle({ status: "signed-out" });
-      });
+      .then(({ data }) => {
+        if (!data) return;
+        settle(data.user ? { status: "signed-in", user: data.user } : { status: "signed-out" });
+      })
+      .catch(() => {});
     return () => controller.abort();
   }, []);
 

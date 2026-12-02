@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 180" fill="none">
+  <title>Flowers</title>
+  <path d="M120 150 104 96M120 150l16-54M120 150V88" stroke="#6E9B6A" stroke-width="4" stroke-linecap="round"/>
+  <path d="M114 118c-14-2-22-12-22-12s12-6 24 2M126 112c14-2 22-12 22-12s-12-6-24 2" fill="#6E9B6A"/>
+  <g fill="#E2553F"><circle cx="104" cy="74" r="10"/><circle cx="90" cy="84" r="10"/><circle cx="94" cy="100" r="10"/><circle cx="112" cy="100" r="10"/><circle cx="116" cy="84" r="10"/></g>
+  <circle cx="104" cy="88" r="7" fill="#F2C14E"/>
+  <g fill="#F2B8A2"><circle cx="148" cy="70" r="9"/><circle cx="136" cy="80" r="9"/><circle cx="140" cy="94" r="9"/><circle cx="156" cy="94" r="9"/><circle cx="160" cy="80" r="9"/></g>
+  <circle cx="148" cy="83" r="6" fill="#F2C14E"/>
+  <path d="M96 126h48l-12 34h-24l-12-34Z" fill="#A0704A"/>
+  <path d="M104 126c6 8 26 8 32 0" stroke="#F7EBDD" stroke-width="3" stroke-linecap="round"/>
+</svg>

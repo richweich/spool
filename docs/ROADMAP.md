@@ -60,10 +60,10 @@ password hashing, migrations, generated API types.
   - [x] PR 4a: Vitest in `apps/web` (happy-dom), API client CSRF tests, run in `make web-check`
   - [x] PR 4b: signup/login pages, header "signed in as", component tests; `GET /auth/session` (always 200)
   - [x] Validation errors (422) in the store's `{"error": ...}` format, schema included; 404/405/500 too
-- [ ] Catalog seed (~25 products across the six categories), home, category, and product pages;
+- [x] Catalog seed (~25 products across the six categories), home, category, and product pages;
       "demo store" banner
   - [x] API: `products` table, `store-api-seed` (idempotent upsert from `catalog.py`), `/categories`, `/products`, `/products/{slug}`
-  - [ ] Web: home with categories, `/c/[category]`, `/p/[slug]` (server components), category illustrations
+  - [x] Web: home with categories, `/c/[category]`, `/p/[slug]` (server components), category illustrations
 - [x] CI jobs for both apps (lint, types, tests, build)
 - [x] ESLint rule in `apps/web` banning database and Stripe server SDK imports (enforces ADR-0003); also bans `"use server"`
 - [x] ADRs: Next.js frontend-only; sessions vs JWTs

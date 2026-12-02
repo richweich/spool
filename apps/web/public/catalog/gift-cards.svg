@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 180" fill="none">
+  <title>E-gift cards</title>
+  <rect x="58" y="46" width="124" height="84" rx="10" fill="#E2553F" transform="rotate(-6 120 88)"/>
+  <rect x="54" y="52" width="124" height="84" rx="10" fill="#F7EBDD" stroke="#E6DACB" stroke-width="2"/>
+  <path d="M92 52v84M54 94h124" stroke="#E2553F" stroke-width="6"/>
+  <path d="M92 94c-14-16-26-12-24-4s16 6 24 4Zm0 0c14-16 26-12 24-4s-16 6-24 4Z" fill="#B53D2B"/>
+  <rect x="120" y="112" width="44" height="6" rx="3" fill="#A0704A" opacity=".6"/>
+  <path d="M192 54l4-9 4 9 9 4-9 4-4 9-4-9-9-4 9-4Z" fill="#F2C14E"/>
+</svg>
