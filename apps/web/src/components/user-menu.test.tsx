@@ -41,6 +41,16 @@ describe("UserMenu", () => {
     expect(server.to("/api/auth/logout")[0]?.headers.get("X-CSRF-Token")).toBe("the-token");
   });
 
+  it("claims neither state when the session can't be checked", async () => {
+    const server = fakeStoreApi({
+      "GET /api/auth/session": () => Promise.reject(new TypeError("Failed to fetch")),
+    });
+    renderPage();
+    await vi.waitFor(() => expect(server.to("/api/auth/session")).toHaveLength(1));
+    expect(header().queryByRole("link", { name: "Log in" })).toBeNull();
+    expect(header().queryByRole("button", { name: "Log out" })).toBeNull();
+  });
+
   it("stays signed in when the store can't be reached", async () => {
     fakeStoreApi({
       "GET /api/auth/session": () => json({ user: ALEX }),

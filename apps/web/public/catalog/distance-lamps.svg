@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 180" fill="none">
+  <title>Distance lamps</title>
+  <circle cx="62" cy="80" r="40" fill="#F2C14E" opacity=".35"/>
+  <circle cx="178" cy="80" r="40" fill="#F2C14E" opacity=".35"/>
+  <path d="M44 92c0-22 8-38 18-38s18 16 18 38H44Z" fill="#F2C14E"/>
+  <path d="M160 92c0-22 8-38 18-38s18 16 18 38h-36Z" fill="#F2C14E"/>
+  <path d="M62 92v40M178 92v40" stroke="#A0704A" stroke-width="5" stroke-linecap="round"/>
+  <rect x="42" y="132" width="40" height="9" rx="4.5" fill="#A0704A"/>
+  <rect x="158" y="132" width="40" height="9" rx="4.5" fill="#A0704A"/>
+  <path d="M92 70c18-20 38-20 56 0" stroke="#E2553F" stroke-width="3" stroke-linecap="round" stroke-dasharray="2 8"/>
+  <path d="M120 54c-3-5-11-4-11 2 0 5 11 11 11 11s11-6 11-11c0-6-8-7-11-2Z" fill="#E2553F"/>
+</svg>
