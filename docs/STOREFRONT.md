@@ -241,7 +241,7 @@ dates all use it too.
 | `sessions` | id (hashed), user_id, device_id, ip, created_at, expires_at | httpOnly cookie |
 | `devices` | id (SHA-256 of the cookie), first_seen, last_seen, user_agent | Device-ID cookie or sim header; row written on signup, login, orders (not every visit) |
 | `login_events` | kind (signup/login), success, failure_reason, user_id, email_hmac, device_id, ip, event_time | ATO and credential-stuffing signals; 429s not recorded; event_time from the Clock (ADR-0006) |
-| `products` | id, slug, title, category, price_cents, is_pair, personalization (`none`/`engraving`/`voice`), fulfillment (`ship`/`flowers`/`digital`), active | |
+| `products` | id, slug, title, description, category, price_cents, is_pair, personalization (`none`/`engraving`/`voice`), fulfillment (`ship`/`flowers`/`digital`), image, active | Rows come from `store-api-seed` (upsert by slug from `catalog.py`); never deleted, only deactivated |
 | `addresses` | id, user_id, name, line1, line2, city, region, postal_code, country, normalized_hash, created_at | Saved addresses; `normalized_hash` powers address-reuse features |
 | `carts` | id, user_id (nullable), guest_token_hash, status, created_at, updated_at | One open cart per user or guest |
 | `cart_items` | cart_id, product_id, quantity, personalization (JSON), voice_message_id, added_at | |
@@ -269,7 +269,7 @@ POST /decide
   "event_time": "2027-02-11T18:22:05Z",
   "order": {"id": "ord_123", "total_cents": 26400, "card_amount_cents": 26400, "currency": "usd",
             "item_count": 3, "max_item_price_cents": 18900,
-            "categories": ["distance_lamps", "flowers"],
+            "categories": ["distance-lamps", "flowers"],
             "gift_card_cents_bought": 0, "gift_card_cents_redeemed": 0,
             "has_personalization": false, "promo_code_used": false},
   "cart": {"age_seconds": 41, "items_added": 3, "items_removed": 0, "was_guest_cart": false},
@@ -322,7 +322,8 @@ the submitted values.
 **Catalog and cart**
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/products?category=` | Public |
+| GET | `/categories` | Public; the six categories (fixed in `catalog.py`) |
+| GET | `/products?category=` | Public; active products, cheapest first |
 | GET | `/products/{slug}` | Public; includes personalization options and supported countries |
 | GET | `/cart` | Lines, subtotal, estimated shipping |
 | POST | `/cart/items` | `{product_id, quantity, personalization?, voice_message_id?}` |

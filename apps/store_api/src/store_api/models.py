@@ -14,9 +14,13 @@ from sqlalchemy import (
     String,
     false,
     func,
+    text,
+    true,
 )
 from sqlalchemy.dialects.postgresql import INET
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+from store_api.catalog import CATEGORY_SLUGS
 
 
 class Base(DeclarativeBase):
@@ -175,3 +179,41 @@ class Order(Base):
     ip: Mapped[str | None] = mapped_column(INET)
     # From the Clock (ADR-0006), so no server default: forgetting it fails the insert.
     created_at: Mapped[datetime]
+
+
+def _in(column: str, values: tuple[str, ...]) -> str:
+    return f"{column} IN (" + ", ".join(f"'{value}'" for value in values) + ")"
+
+
+class Product(Base):
+    """A catalog product (seeded from catalog.py by store-api-seed, upserted by slug). Never
+    deleted: inactive products disappear from the catalog but order items keep pointing at them.
+    """
+
+    __tablename__ = "products"
+    __table_args__ = (
+        CheckConstraint(_in("category", CATEGORY_SLUGS), name="products_category_valid"),
+        CheckConstraint(
+            _in("personalization", ("none", "engraving", "voice")),
+            name="products_personalization_valid",
+        ),
+        CheckConstraint(
+            _in("fulfillment", ("ship", "flowers", "digital")), name="products_fulfillment_valid"
+        ),
+        CheckConstraint("price_cents > 0", name="products_price_positive"),
+        Index("products_category_idx", "category", postgresql_where=text("active")),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, server_default=func.gen_random_uuid())
+    slug: Mapped[str] = mapped_column(String(100), unique=True)
+    title: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str]
+    category: Mapped[str] = mapped_column(String(32))
+    price_cents: Mapped[int]
+    is_pair: Mapped[bool] = mapped_column(server_default=false())
+    personalization: Mapped[str] = mapped_column(server_default="none")
+    fulfillment: Mapped[str]
+    image: Mapped[str] = mapped_column(String(300))
+    active: Mapped[bool] = mapped_column(server_default=true())
+    # Operational bookkeeping, not event data: the database clock is fine here (ADR-0006).
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())

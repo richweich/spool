@@ -202,11 +202,25 @@ services:
         limits:
           memory: 128m
 
+  # Upserts the catalog from catalog.py (idempotent). After migrations, before the API.
+  store-api-seed:
+    <<: *store-api
+    profiles: [store]
+    command: [store-api-seed]
+    depends_on:
+      store-api-migrate:
+        condition: service_completed_successfully
+    restart: "no"
+    deploy:
+      resources:
+        limits:
+          memory: 128m
+
   store-api:
     <<: *store-api
     profiles: [store]
     depends_on:
-      store-api-migrate:
+      store-api-seed:
         condition: service_completed_successfully
     ports:
       - 127.0.0.1:${STORE_API_PORT:-8000}:8000

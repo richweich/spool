@@ -91,7 +91,9 @@ def sql(db_settings: Settings) -> Sql:
 def clean_state(db_settings: Settings) -> Settings:
     """A migrated, empty database and an empty Redis. Returns the settings that point at them."""
     upgrade(db_settings)
-    run_sql(db_settings, "TRUNCATE users, sessions, devices, login_events CASCADE")
+    run_sql(
+        db_settings, "TRUNCATE users, sessions, devices, login_events, orders, products CASCADE"
+    )
     redis_client = redis.Redis.from_url(db_settings.redis_url)
     redis_client.flushdb()
     redis_client.close()
