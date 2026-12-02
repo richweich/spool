@@ -39,7 +39,9 @@ jobs:
       - run: make web-check
 
   images:
-    # Every image must build for both architectures: arm64 (Mac) and amd64 (CI, AWS).
+    # Images must build for amd64 (CI, AWS) and arm64 (Mac). PRs build amd64 only: arm64 on this
+    # amd64 runner goes through QEMU, which made `next build` 5x slower (ADR-0007). arm64 is still
+    # built natively by every local `make up`, and both are built on every push to main.
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
@@ -54,12 +56,13 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        if: github.event_name == 'push'
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ${{ matrix.context }}
           file: ${{ matrix.file }}
-          platforms: linux/amd64,linux/arm64
+          platforms: ${{ github.event_name == 'push' && 'linux/amd64,linux/arm64' || 'linux/amd64' }}
           push: false
           cache-from: type=gha,scope=${{ matrix.name }}
           cache-to: type=gha,mode=max,scope=${{ matrix.name }}
