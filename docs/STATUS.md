@@ -9,14 +9,10 @@ end of each session. History lives in git, not here.
 and a simulator (end of Phase S7)
 
 ## Last session (2026-12-01/02, very long: #23-#31 merged)
-- Auth done: #24 signup/login pages, header, `GET /api/auth/session` (always 200); #25 every
-  error in the store format, 422 no longer echoes the password.
-- #26 `orders` table: money invariants as CHECKs (design mine, code typed by Claude on request).
-- #27 ESLint enforces ADR-0003. #28 CI builds arm64 only on main (ADR-0007; web image ~2 min).
-- #29 web JSON logs and metrics on :9464 from Next.js OTel spans (ADR-0008); deprecated
-  `prom-client` and `sdk-trace-node` replaced by `@prometheus-io/client` and `@opentelemetry/sdk-trace`.
-- #30 catalog API: `products`, `store-api-seed` (26 products), `/categories`, `/products`.
-- #31 catalog pages under cacheComponents (data in `<Suspense>`; soft 404 for unknown slugs).
+- Auth done (#24 pages + `/auth/session`, #25 store-format errors, no password echo); #26
+  `orders` with money CHECKs; #27 ADR-0003 lint; #28 arm64 only on main (ADR-0007).
+- #29 web logs/metrics on :9464 from Next OTel spans (ADR-0008); #30-31 catalog API, seed,
+  pages (data in `<Suspense>` under cacheComponents; soft 404 for unknown slugs).
 
 ## Next up
 - Start of session: answer the argon2 exit question; if it holds up, S1 is done.
