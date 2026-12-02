@@ -51,8 +51,7 @@ password hashing, migrations, generated API types.
       SQLAlchemy async, Alembic); Compose profile `store` with Mailpit
 - [x] Next.js proxy `/api/*` → FastAPI (`src/proxy.ts`, not a rewrite: ADR-0003)
 - [x] Typed client generated from OpenAPI (`make api-client`; tests fail when it is stale)
-- [ ] `web` observability: JSON logs and Prometheus metrics, like every service (Next.js needs an
-      instrumentation hook or a small custom logger)
+- [x] `web` observability: JSON request logs and Prometheus metrics (separate port 9464) from Next.js OTel spans (ADR-0008)
 - [x] Auth: signup, login, logout, `/auth/me`; argon2; server-side sessions; CSRF; login rate limit
   - [x] PR 1: users + sessions tables, argon2id, signup/login/logout/me, session cookie
   - [x] PR 2: CSRF synchronizer token + Fetch-Metadata check (ADR-0004); web client sends the token
