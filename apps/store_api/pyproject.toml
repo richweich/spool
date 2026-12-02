@@ -23,6 +23,7 @@ dependencies = [
 [project.scripts]
 store-api = "store_api.app:main"
 store-api-migrate = "store_api.migrate:main"
+store-api-seed = "store_api.seed:main"
 store-api-openapi = "store_api.openapi:main"
 
 [build-system]

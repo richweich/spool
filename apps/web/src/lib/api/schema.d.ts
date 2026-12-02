@@ -131,10 +131,76 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/categories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Categories */
+        get: operations["categories_api_categories_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/products": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Products
+         * @description Active products, cheapest first; one category, or all of them.
+         */
+        get: operations["products_api_products_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/products/{slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Product */
+        get: operations["product_api_products__slug__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** CategoryOut */
+        CategoryOut: {
+            /**
+             * Slug
+             * @enum {string}
+             */
+            slug: "keepsakes" | "voice-plushies" | "distance-lamps" | "flowers" | "care-packages" | "gift-cards";
+            /** Title */
+            title: string;
+            /** Blurb */
+            blurb: string;
+        };
         /** CsrfToken */
         CsrfToken: {
             /** Csrf Token */
@@ -172,6 +238,69 @@ export interface components {
             email: string;
             /** Role */
             role: string;
+        };
+        /** ProductDetail */
+        ProductDetail: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Slug */
+            slug: string;
+            /** Title */
+            title: string;
+            /**
+             * Category
+             * @enum {string}
+             */
+            category: "keepsakes" | "voice-plushies" | "distance-lamps" | "flowers" | "care-packages" | "gift-cards";
+            /** Price Cents */
+            price_cents: number;
+            /** Is Pair */
+            is_pair: boolean;
+            /**
+             * Personalization
+             * @enum {string}
+             */
+            personalization: "none" | "engraving" | "voice";
+            /** Image */
+            image: string;
+            /** Description */
+            description: string;
+            /**
+             * Fulfillment
+             * @enum {string}
+             */
+            fulfillment: "ship" | "flowers" | "digital";
+        };
+        /** ProductSummary */
+        ProductSummary: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Slug */
+            slug: string;
+            /** Title */
+            title: string;
+            /**
+             * Category
+             * @enum {string}
+             */
+            category: "keepsakes" | "voice-plushies" | "distance-lamps" | "flowers" | "care-packages" | "gift-cards";
+            /** Price Cents */
+            price_cents: number;
+            /** Is Pair */
+            is_pair: boolean;
+            /**
+             * Personalization
+             * @enum {string}
+             */
+            personalization: "none" | "engraving" | "voice";
+            /** Image */
+            image: string;
         };
         /** SessionInfo */
         SessionInfo: {
@@ -469,6 +598,97 @@ export interface operations {
             };
             /** @description Unauthorized */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationErrorResponse"];
+                };
+            };
+        };
+    };
+    categories_api_categories_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CategoryOut"][];
+                };
+            };
+        };
+    };
+    products_api_products_get: {
+        parameters: {
+            query?: {
+                category?: ("keepsakes" | "voice-plushies" | "distance-lamps" | "flowers" | "care-packages" | "gift-cards") | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductSummary"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationErrorResponse"];
+                };
+            };
+        };
+    };
+    product_api_products__slug__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductDetail"];
+                };
+            };
+            /** @description Not Found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

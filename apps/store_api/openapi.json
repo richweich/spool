@@ -373,10 +373,180 @@
           }
         }
       }
+    },
+    "/api/categories": {
+      "get": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "Categories",
+        "operationId": "categories_api_categories_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CategoryOut"
+                  },
+                  "type": "array",
+                  "title": "Response Categories Api Categories Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/products": {
+      "get": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "Products",
+        "description": "Active products, cheapest first; one category, or all of them.",
+        "operationId": "products_api_products_get",
+        "parameters": [
+          {
+            "name": "category",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "keepsakes",
+                    "voice-plushies",
+                    "distance-lamps",
+                    "flowers",
+                    "care-packages",
+                    "gift-cards"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Category"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ProductSummary"
+                  },
+                  "title": "Response Products Api Products Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/products/{slug}": {
+      "get": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "Product",
+        "operationId": "product_api_products__slug__get",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Slug"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProductDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
     "schemas": {
+      "CategoryOut": {
+        "properties": {
+          "slug": {
+            "type": "string",
+            "enum": [
+              "keepsakes",
+              "voice-plushies",
+              "distance-lamps",
+              "flowers",
+              "care-packages",
+              "gift-cards"
+            ],
+            "title": "Slug"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "blurb": {
+            "type": "string",
+            "title": "Blurb"
+          }
+        },
+        "type": "object",
+        "required": [
+          "slug",
+          "title",
+          "blurb"
+        ],
+        "title": "CategoryOut"
+      },
       "CsrfToken": {
         "properties": {
           "csrf_token": {
@@ -463,6 +633,145 @@
           "role"
         ],
         "title": "Me"
+      },
+      "ProductDetail": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "slug": {
+            "type": "string",
+            "title": "Slug"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "keepsakes",
+              "voice-plushies",
+              "distance-lamps",
+              "flowers",
+              "care-packages",
+              "gift-cards"
+            ],
+            "title": "Category"
+          },
+          "price_cents": {
+            "type": "integer",
+            "title": "Price Cents"
+          },
+          "is_pair": {
+            "type": "boolean",
+            "title": "Is Pair"
+          },
+          "personalization": {
+            "type": "string",
+            "enum": [
+              "none",
+              "engraving",
+              "voice"
+            ],
+            "title": "Personalization"
+          },
+          "image": {
+            "type": "string",
+            "title": "Image"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "fulfillment": {
+            "type": "string",
+            "enum": [
+              "ship",
+              "flowers",
+              "digital"
+            ],
+            "title": "Fulfillment"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "slug",
+          "title",
+          "category",
+          "price_cents",
+          "is_pair",
+          "personalization",
+          "image",
+          "description",
+          "fulfillment"
+        ],
+        "title": "ProductDetail"
+      },
+      "ProductSummary": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "slug": {
+            "type": "string",
+            "title": "Slug"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "keepsakes",
+              "voice-plushies",
+              "distance-lamps",
+              "flowers",
+              "care-packages",
+              "gift-cards"
+            ],
+            "title": "Category"
+          },
+          "price_cents": {
+            "type": "integer",
+            "title": "Price Cents"
+          },
+          "is_pair": {
+            "type": "boolean",
+            "title": "Is Pair"
+          },
+          "personalization": {
+            "type": "string",
+            "enum": [
+              "none",
+              "engraving",
+              "voice"
+            ],
+            "title": "Personalization"
+          },
+          "image": {
+            "type": "string",
+            "title": "Image"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "slug",
+          "title",
+          "category",
+          "price_cents",
+          "is_pair",
+          "personalization",
+          "image"
+        ],
+        "title": "ProductSummary"
       },
       "SessionInfo": {
         "properties": {

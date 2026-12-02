@@ -6,7 +6,17 @@ import uvicorn
 from fastapi import Depends, FastAPI
 from redis.asyncio import Redis
 
-from store_api import __version__, api, auth, csrf, devices, errors, health, observability
+from store_api import (
+    __version__,
+    api,
+    auth,
+    catalog_api,
+    csrf,
+    devices,
+    errors,
+    health,
+    observability,
+)
 from store_api.clock import Clock, WallClock
 from store_api.db import create_engine, create_sessionmaker
 from store_api.log import configure_logging
@@ -50,6 +60,7 @@ def create_app(settings: Settings | None = None, clock: Clock | None = None) -> 
     app.include_router(health.router)
     app.include_router(api.router)
     app.include_router(auth.router)
+    app.include_router(catalog_api.router)
     return app
 
 
