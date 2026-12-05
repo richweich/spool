@@ -81,6 +81,8 @@ idempotency keys, order state machines, price snapshots, PCI scope.
 - [ ] `POST /orders/{id}/pay` with ConfirmationToken and server-side confirm, behind a `PaymentProvider` interface
 - [ ] Webhooks: signature check, `webhook_events` idempotency, worker processing
 - [ ] Order state machine with tests for every transition; 3DS `requires_action` path
+- [ ] Add `orders.cart_id` with its FK when `carts` exists; decide nullable (`/buy-now` has no cart)
+- [ ] (you, by hand) Write the `carts` migration yourself (the `orders` one was designed by me, typed by Claude)
 - [ ] Confirmation emails sent by the worker, caught by Mailpit
 - [ ] Playwright end-to-end: success card, declined card, 3DS card
 - [ ] Web client test: a 403 drops the cached CSRF token (needs the first non-session unsafe endpoint)
@@ -176,6 +178,8 @@ at a review budget, cost-based thresholds, calibration, experiment tracking, dat
       measure how noisy those labels are
 - [ ] EDA notebook (DuckDB or Spark on the Iceberg tables): fraud rate by persona-free signals,
       decline rates, velocity patterns; note how synthetic it looks
+- [ ] Baseline model notebook: explore features and a first model, then move what works into
+      `src/payguard/` with tests (the notebook stays as the record of why)
 - [ ] `features/spec.py`, then Spark job `features`: request features (amount, category, account
       age, country mismatches, promo use, seconds on checkout) **and** point-in-time velocity
       features (attempts, declines, distinct cards per device/IP/user/card in 1h/24h) →
@@ -292,6 +296,8 @@ backfill after a feature change produces a new training snapshot.
 **Concepts:** data vs prediction vs concept drift, PSI/KS/Jensen-Shannon, reference windows,
 delayed-label performance, SLIs and SLOs, alert fatigue.
 - [ ] `monitoring` profile: Prometheus, Grafana, Alertmanager
+- [ ] Scrape `web` on :9464 and store-api `/metrics`; propagate `traceparent` web → store-api so a
+      web request and its API call share a trace (ADR-0008)
 - [ ] System dashboard: latency percentiles, errors, consumer lag, DLQ rate; two SLOs written down
 - [ ] `drift_check` DAG per simulated day: Evidently feature and prediction drift vs the training
       reference; metrics to Postgres by sim time; HTML reports to the object store
