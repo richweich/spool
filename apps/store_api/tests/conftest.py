@@ -1,6 +1,6 @@
 import asyncio
-from collections.abc import Callable, Iterator
-from typing import Any
+from collections.abc import Iterator, Mapping
+from typing import Any, Protocol
 
 import pytest
 import redis
@@ -63,14 +63,17 @@ def db_settings(postgres: PostgresContainer, redis_container: RedisContainer) ->
     )
 
 
-def run_sql(settings: Settings, sql: str) -> list[tuple[Any, ...]]:
-    """Run one statement against the test database and return its rows (empty for writes)."""
+def run_sql(
+    settings: Settings, sql: str, params: Mapping[str, Any] | None = None
+) -> list[tuple[Any, ...]]:
+    """Run one statement against the test database and return its rows (empty for writes).
+    Values go in `params` as :name binds, never into the SQL string."""
 
     async def run() -> list[tuple[Any, ...]]:
         engine = create_async_engine(settings.database_url())
         try:
             async with engine.begin() as conn:
-                result = await conn.execute(text(sql))
+                result = await conn.execute(text(sql), dict(params or {}))
                 return [tuple(row) for row in result] if result.returns_rows else []
         finally:
             await engine.dispose()
@@ -78,13 +81,16 @@ def run_sql(settings: Settings, sql: str) -> list[tuple[Any, ...]]:
     return asyncio.run(run())
 
 
-Sql = Callable[[str], list[tuple[Any, ...]]]
+class Sql(Protocol):
+    def __call__(
+        self, statement: str, params: Mapping[str, Any] | None = None, /
+    ) -> list[tuple[Any, ...]]: ...
 
 
 @pytest.fixture
 def sql(db_settings: Settings) -> Sql:
     """run_sql bound to the test database, e.g. sql("SELECT count(*) FROM users")."""
-    return lambda statement: run_sql(db_settings, statement)
+    return lambda statement, params=None: run_sql(db_settings, statement, params)
 
 
 @pytest.fixture
@@ -92,7 +98,9 @@ def clean_state(db_settings: Settings) -> Settings:
     """A migrated, empty database and an empty Redis. Returns the settings that point at them."""
     upgrade(db_settings)
     run_sql(
-        db_settings, "TRUNCATE users, sessions, devices, login_events, orders, products CASCADE"
+        db_settings,
+        "TRUNCATE users, sessions, devices, login_events, orders, products, carts, cart_items"
+        " CASCADE",
     )
     redis_client = redis.Redis.from_url(db_settings.redis_url)
     redis_client.flushdb()

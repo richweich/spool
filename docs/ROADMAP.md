@@ -82,7 +82,7 @@ idempotency keys, order state machines, price snapshots, PCI scope.
 - [ ] Webhooks: signature check, `webhook_events` idempotency, worker processing
 - [ ] Order state machine with tests for every transition; 3DS `requires_action` path
 - [ ] Add `orders.cart_id` with its FK when `carts` exists; decide nullable (`/buy-now` has no cart)
-- [ ] (you, by hand) Write the `carts` migration yourself (the `orders` one was designed by me, typed by Claude)
+- [x] (you, by hand) Write the `carts` migration yourself (design recommended by Claude and accepted by me; migration, models and constraint tests typed by Claude on request)
 - [ ] Confirmation emails sent by the worker, caught by Mailpit
 - [ ] Playwright end-to-end: success card, declined card, 3DS card
 - [ ] Web client test: a 403 drops the cached CSRF token (needs the first non-session unsafe endpoint)
