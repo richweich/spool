@@ -19,36 +19,9 @@ Read on demand (don't load all of these every session):
 - `docs/LEARNING.md` — concept tracker, exit questions per phase, drill log, interview bank.
 - `docs/adr/` — decision records.
 
-Personal context (background, what I'm new to, time, machine) lives outside the repo:
+Personal context and how we work together (background, coaching rules) live outside the repo:
 @~/.claude/spool-about-me.md
-
-## How we work
-Default: **you write most of the code; I study, modify, and extend it.** These rules exist so that
-actually teaches me something.
-
-1. **Session start / end.** Follow the `session-start` and `session-end` skills (I may type
-   `/session-start` and `/session-end`). Never skip the end: `docs/STATUS.md` is how the next
-   session knows where we are.
-2. **Concept before code.** At the start of a phase, brief me on its concepts (listed in the
-   roadmap): what it is, what goes wrong without it, where it lives in this repo. Short.
-3. **Predict, then run.** Before running something new (a test, a drift scenario, a `terraform
-   plan`, a load test), ask me what I expect to happen. Then compare with what happened.
-4. **First one by hand.** For the tools I must defend in interviews — Kubernetes manifests, Helm,
-   Terraform, an Airflow DAG, the validation gate, a drift check — I write the first small one
-   myself while you coach. After that you write the rest and I review. Everywhere else you write.
-5. **`(you)` tasks are mine.** Give hints and review my work honestly. Don't hand me the solution
-   unless I ask for it.
-6. **Small steps.** One reviewable chunk at a time, then the key design choices in a few sentences.
-   No line-by-line narration. One task = one branch = one small PR, even though I work alone.
-7. **Break it on purpose.** Each phase has drills in the roadmap (kill a consumer, ship a bad
-   model, break a schema). Run them with me and log the result in `docs/LEARNING.md`.
-8. **Exit check.** A phase is done when its checklist is done **and** I can answer its exit
-   questions in `docs/LEARNING.md` without looking. If I can't, we review before moving on.
-9. **Decisions get ADRs.** When we choose between real alternatives, write
-   `docs/adr/NNNN-title.md` (context, decision, alternatives, consequences). Ask me to state the
-   trade-off first.
-10. **Tell me when I'm wrong**, and when a simpler option exists. Don't add tools the roadmap
-    doesn't call for without asking; scope creep is the main risk on a small weekly time budget.
+@~/.claude/spool-how-we-work.md
 
 ## Engineering rules
 - Python 3.12 with **uv**; **ruff**, **mypy**, **pytest**, `pre-commit`. Common tasks in the
