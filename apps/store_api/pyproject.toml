@@ -3,7 +3,7 @@ name = "store-api"
 version = "0.1.0"
 description = "Spool store backend (FastAPI)"
 authors = [
-    { name = "richweich", email = "richweichea951@gmail.com" }
+    { name = "richweich", email = "146883126+richweich@users.noreply.github.com" }
 ]
 requires-python = ">=3.12,<3.13"
 dependencies = [

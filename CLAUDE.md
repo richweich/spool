@@ -19,17 +19,8 @@ Read on demand (don't load all of these every session):
 - `docs/LEARNING.md` — concept tracker, exit questions per phase, drill log, interview bank.
 - `docs/adr/` — decision records.
 
-## About me
-- Full-time data engineer: Python, SQL, PySpark, Airflow, Kafka, AWS S3, Snowflake, Power BI,
-  GitLab CI. Don't over-explain ETL, SQL, or pipeline basics.
-- ML: some model training from school, very little at work. **Explain ML and MLOps concepts
-  properly** and connect them to data engineering ideas I already know.
-- New to: Kubernetes, Helm, Argo CD, Terraform, EKS, Prometheus/Grafana, MLflow registry, Evidently.
-- **PySpark is a deliberate learning goal.** I use it at work but want to get much better. Spark is
-  the batch engine here even though the data is small. Don't treat it as a black box: show me the
-  physical plan, the Spark UI, partitioning, shuffles, and why a job is slow before fixing it.
-- Time: 3–5 hours a week in 1–2 hour sessions, often a week apart. Assume I've forgotten details.
-- Machine: MacBook Pro, Apple Silicon, 24 GB RAM. Cloud: personal AWS account, minimal spend.
+Personal context (background, what I'm new to, time, machine) lives outside the repo:
+@~/.claude/spool-about-me.md
 
 ## How we work
 Default: **you write most of the code; I study, modify, and extend it.** These rules exist so that
@@ -57,7 +48,7 @@ actually teaches me something.
    `docs/adr/NNNN-title.md` (context, decision, alternatives, consequences). Ask me to state the
    trade-off first.
 10. **Tell me when I'm wrong**, and when a simpler option exists. Don't add tools the roadmap
-    doesn't call for without asking; scope creep is the main risk at 3–5 hours a week.
+    doesn't call for without asking; scope creep is the main risk on a small weekly time budget.
 
 ## Engineering rules
 - Python 3.12 with **uv**; **ruff**, **mypy**, **pytest**, `pre-commit`. Common tasks in the
