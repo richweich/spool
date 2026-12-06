@@ -1,19 +1,21 @@
 # PayGuard — Roadmap
 
 Pace: 3–5 hours a week. Week counts are honest guesses, not deadlines.
+Since 2026-12-06 (ADR-0009): light sessions, store scope cut to what the fraud story needs, and
+exit questions deferred to one catch-up review at M0.
 Legend: `[ ]` todo · `[x]` done · `(you)` I build it, Claude coaches and reviews ·
 `(by hand)` I write the first one myself · **Drill** = break it on purpose and log what happened.
 
 A phase is done when its checklist is ticked **and** I can answer its exit questions in
-`docs/LEARNING.md`. Current phase is tracked in `docs/STATUS.md`.
+`docs/LEARNING.md`. Until M0 the exit questions wait for the M0 catch-up review (ADR-0009). Current phase is tracked in `docs/STATUS.md`.
 
 ## Milestones
 | | Reached after | What I can show | Rough total |
 |---|---|---|---|
-| **M0** | Phase S7 | A working gift store: cart, gifting, gift cards, Stripe test payments, rules-based fraud review, simulator generating history | ~5 months |
-| **M1** | Phase 2 | A Spark-built training set, a registered model making real checkout decisions, with CI | ~7.5 months |
-| **M2** | Phase 8 | The full loop: store traffic → decide → drift → retrain → gate → shadow → promote. **Resume-ready here.** | ~10.5 months |
-| **M3** | Phase 10 | The same system on Kubernetes and AWS, built with Terraform and GitOps | ~13.5 months |
+| **M0** | Phase S7 | A working gift store: cart, gifting, gift cards, Stripe test payments, rules-based fraud review, simulator generating history | ~4.5 months |
+| **M1** | Phase 2 | A Spark-built training set, a registered model making real checkout decisions, with CI | ~7 months |
+| **M2** | Phase 8 | The full loop: store traffic → decide → drift → retrain → gate → shadow → promote. **Resume-ready here.** | ~9.5 months |
+| **M3** | Phase 10 | The same system on Kubernetes and AWS, built with Terraform and GitOps | ~12.5 months |
 
 If time gets tight, protect M2. The store's optional items and Phases 9–10 make the claim stronger;
 M2 is the claim. M0 is already a solid full-stack project on its own.
@@ -27,8 +29,8 @@ AWS account hygiene.
 - [x] Move `claude-settings.json` to `.claude/settings.json` (permission guard for terraform/aws/push)
 - [x] `uv` project, ruff, mypy, pytest, pre-commit, Makefile skeleton
 - [x] **CI from day one:** GitHub Actions runs lint, types, tests on every PR
-- [ ] Branch protection on `main` requiring CI. **Deferred:** needs a public repo or GitHub Pro;
-  done in Phase 12 when the repo goes public. Until then: never merge on red.
+- [x] Branch protection on `main` requiring CI. Done 2026-12-06 with the public repo: ruleset
+  "protect main" (PR required, 4 CI checks, no force push or deletion, squash only, no bypass)
 - [x] Compose with profiles; `core` profile: Postgres, SeaweedFS, Lakekeeper (Iceberg REST catalog), MLflow
 - [x] ADR-0001: stack and pinned versions (Python, Spark, Iceberg, Airflow 3.x, MLflow 3.x, object store)
 - [x] AWS: MFA on root and IAM user, stop using root, **budget alarm** (about $10/month)
@@ -40,7 +42,8 @@ AWS account hygiene.
 # Part A — Storefront (Spool)
 Full design, APIs, and data model: `docs/STOREFRONT.md`. Claude writes most of the frontend;
 payment, gifting, gift card, risk, and event code is where I drive.
-**Cut line if time is short:** split pairs, voice messages, and S8.
+**Scope (ADR-0009):** only what the fraud story needs. Cut items wait in "Deferred until after M2"
+below the store phases.
 
 ## Phase S1 — Skeleton (2–3 weeks)
 **Concepts:** frontend/backend separation, same-origin API via rewrites, sessions vs JWTs, CSRF,
@@ -77,32 +80,30 @@ idempotency keys, order state machines, price snapshots, PCI scope.
 - [ ] Stripe sandbox account; Stripe CLI forwarding webhooks locally
 - [ ] Cart: guest cart by cookie, merge on login, quantities, promo codes; header badge
 - [ ] Saved addresses; ship-to-me checkout; flat shipping by country; `/cart/quote`
-- [ ] `POST /cart/checkout` (server-side totals, line-item snapshot), `POST /buy-now`
+- [ ] `POST /cart/checkout` (server-side totals, line-item snapshot)
 - [ ] `POST /orders/{id}/pay` with ConfirmationToken and server-side confirm, behind a `PaymentProvider` interface
 - [ ] Webhooks: signature check, `webhook_events` idempotency, worker processing
 - [ ] Order state machine with tests for every transition; 3DS `requires_action` path
-- [ ] Add `orders.cart_id` with its FK when `carts` exists; decide nullable (`/buy-now` has no cart)
+- [ ] Add `orders.cart_id` with its FK (`carts` exists since #33); without `/buy-now` every order has a cart, so NOT NULL is possible
 - [x] (you, by hand) Write the `carts` migration yourself (design recommended by Claude and accepted by me; migration, models and constraint tests typed by Claude on request)
 - [ ] Confirmation emails sent by the worker, caught by Mailpit
-- [ ] Playwright end-to-end: success card, declined card, 3DS card
+- [ ] Playwright end-to-end: success card and declined card (the 3DS path is covered by the state-machine tests)
 - [ ] Web client test: a 403 drops the cached CSRF token (needs the first non-session unsafe endpoint)
 - [ ] (you) Write the guest-cart merge logic and its tests (what if both carts have the same item?)
 - [ ] (you) Implement `Idempotency-Key` handling on `/pay` and its test
 - [ ] **Drill:** call `/pay` twice with the same key: one charge. Send the same webhook twice: processed once.
 **Done when:** I fill a cart, pay with a test card, and get a confirmation email.
 
-## Phase S3 — Gifting (3 weeks)
+## Phase S3 — Gifting (2 weeks)
 **Concepts:** modeling one-to-many fulfillment, snapshots vs references, scheduled work on a
 clock, presigned uploads, validating untrusted files.
 - [ ] "Who is this for?" checkout step: me / someone else; recipient, gift message, hide prices
 - [ ] `shipments` table; order items assigned to shipments; flower delivery dates with country rules
 - [ ] Fulfillment simulator in the worker: per-country transit times on the injected `Clock`
-- [ ] Order tracking page; shipped and delivered emails
 - [ ] Engraving personalization with validation
-- [ ] *(optional)* Split pairs: one half to me, one to them (two shipments)
-- [ ] *(optional)* Voice messages: browser recorder, presigned upload, worker checks length and type
 - [ ] (you) Write the shipment state machine and its tests
-**Done when:** I send flowers to another country for a chosen date and watch them get delivered.
+**Done when:** I send flowers to another country for a chosen date and the shipment reaches
+`delivered` on the sim clock.
 
 ## Phase S4 — Gift cards (2 weeks)
 **Concepts:** stored value, append-only ledgers, reservations, race conditions and row locking,
@@ -128,7 +129,7 @@ versioning, device identification.
 - [ ] **Drill:** stop Kafka, place three orders, start Kafka. All events arrive, none duplicated downstream.
 **Done when:** every store action appears in Kafka exactly as designed.
 
-## Phase S6 — Risk hook and review queue (2–3 weeks)
+## Phase S6 — Risk hook and review queue (2 weeks)
 **Concepts:** synchronous risk calls, timeouts and fallbacks, rules engines, cold start, manual
 capture, holding fulfillment, review SLAs, audit logs.
 - [ ] PayGuard decision service v0 (`POST /decide`): **rules only** (velocity caps, blocklists,
@@ -136,8 +137,7 @@ capture, holding fulfillment, review SLAs, audit logs.
 - [ ] Store calls `/decide` with a timeout; fallback policy (ADR); `risk_decisions` table
 - [ ] `review` → manual-capture hold, shipments `on_hold`, gift cards not issued; approve →
       capture, release, issue; reject → cancel everything
-- [ ] Admin pages: overview, review queue (flowers by delivery date first), review decision page,
-      orders, shipments, gift cards, user timeline
+- [ ] Admin pages: review queue (flowers by delivery date first) and the review decision page
 - [ ] (you) Write one rule yourself, with tests
 - [ ] **Drill:** stop the decision service mid-checkout. The fallback applies and a metric shows it.
 **Done when:** a rule holds an order; approving it captures the money, ships, and issues gift cards.
@@ -153,9 +153,20 @@ controlled drift, rate limits, simulated time.
 - [ ] (you) Design one new fraud persona and its scenario file
 - [ ] **Drill:** run live mode for one simulated week. Which personas did the rules catch? Which slipped through?
 - [ ] **Drill:** run the code guesser. Rate limits stop it, events record it.
+- [ ] **M0 catch-up review:** every unchecked exit question from Phase 0 and S1–S7 in
+      `docs/LEARNING.md`, plus the STATUS review queue, before Phase 1 starts (ADR-0009)
 **Done when:** history sits in the lakehouse, and a live run fills the review queue.
 
-## Phase S8 — Care package subscription (optional)
+## Deferred until after M2 (ADR-0009)
+Cut to reach M2 sooner. None of these adds a fraud pattern the model needs.
+- `POST /buy-now` (S2)
+- Order tracking page; shipped and delivered emails (S3)
+- Split pairs: one half to me, one to them (S3)
+- Voice messages: browser recorder, presigned upload, worker checks length and type (S3)
+- Admin pages beyond the review queue: overview, orders, shipments, gift cards, user timeline (S6)
+- Phase S8 below
+
+## Phase S8 — Care package subscription (deferred, see above)
 - [ ] Monthly care package via Stripe Billing; first payment through `/decide`; renewals scored from webhooks
 **Done when:** subscribe, renew, and cancel all work end to end.
 
@@ -378,7 +389,8 @@ plane, the nodes, and any NAT gateway). Destroy at the end of every session.
 - [ ] Second model on the same platform: the song recommender
 
 ## Phase 12 — Portfolio polish (finish at M2, refresh at M3)
-- [ ] Make the repo public (trim CLAUDE.md "About me" first), then turn on branch protection on `main` requiring the `check` job
+- [x] Make the repo public (trim CLAUDE.md "About me" first), then turn on branch protection on `main` requiring the `check` job
+      (2026-12-06: MIT license, noreply email, About me and How we work moved to private imported files)
 - [ ] README: problem, diagram, demo GIF, how to run, results, limitations
 - [ ] Three-to-five-minute demo video of the drift → retrain → promote loop
 - [ ] Write-up: three things that surprised me, with evidence from the drill log

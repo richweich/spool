@@ -5,6 +5,10 @@ shop for **long-distance relationships**: keepsakes, voice-message plushies, flo
 lamps, and e-gift cards, sent to someone far away. It's a fictional demo store running on Stripe's
 sandbox, and the site says so in a banner.
 
+> **Scope note (ADR-0009):** this is the full design. Some parts wait until after M2: `/buy-now`,
+> the tracking page and shipped/delivered emails, split pairs, voice messages, admin pages beyond
+> the review queue, and the care package subscription. `docs/ROADMAP.md` lists them.
+
 **The name:** a spool of thread lets out more line the farther apart two people are, but the
 thread never breaks. Visual idea: a single thread unwinding from a spool and looping to a second
 point. Tagline idea: *"However far apart, still on the same thread."*

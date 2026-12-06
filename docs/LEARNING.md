@@ -4,7 +4,8 @@ This is the file that turns the project into interview answers. Claude updates i
 each session; I can edit it any time.
 
 How to use it:
-- **Exit questions** gate each phase. I answer them out loud or in writing, without looking.
+- **Exit questions** gate each phase. Until M0 they are deferred to one catch-up review at the
+  end of S7 (ADR-0009). I answer them out loud or in writing, without looking.
   Claude marks `[x]` only when the answer would hold up in an interview.
 - **Drill log** records every time we broke something on purpose.
 - **Interview bank** collects good questions that came up, with short model answers in my words.
@@ -164,6 +165,7 @@ How to use it:
 | 2026-11-23 | S1 | (unplanned) `pnpm install` segfaulted (exit 139) on every web image build, never in `docker run` | (not predicted) | A network blip during the first build truncated pnpm 12's native binary download; the `npm install -g` layer exited 0, so BuildKit cached it. `--no-cache` rebuild worked | Bisecting with a throwaway Dockerfile, then `--no-cache` | BuildKit caches any `RUN` that exits 0. Verify a download in the same layer (`&& pnpm --version`) so a bad one is never cached |
 | 2026-11-19 | S1 | Stopped Postgres under a running `store-api` (`docker stop spool-postgres-1`) | Didn't know what the probes return; expected Docker to restart the container | `/healthz` 200, `/readyz` 503 `reason=database`; after 15 failed checks (~30 s) Docker marked it `unhealthy` but restarted nothing (0 restarts, no restart policy). Postgres back: `/readyz` 200 and `healthy` again with no restart | `readiness_check_failed` warnings in the JSON logs; `docker inspect` Health.Status | Docker/Compose only *report* health; restart policies react to exits. In k8s, failing liveness = restart, failing readiness = no traffic. Never put a dependency check in liveness |
 | 2026-11-17 | 0 | (unplanned) MLflow 3.18 under a 1 GB memory cap | (not predicted) | Healthy for ~10 s, then exit 137, `OOMKilled=true`: GenAI background job runners started after startup | `docker inspect` State.OOMKilled | Exit 137 = SIGKILL, usually OOM. Turn off what you don't use (`MLFLOW_SERVER_ENABLE_JOB_EXECUTION=false`) before raising the cap |
+| 2026-12-06 | S2 | Pushed a commit straight to `main` after creating the "protect main" ruleset | (not asked) | Rejected with GH013: "Changes must be made through a pull request", "4 of 4 required status checks are expected"; `main` unchanged | The GitHub ruleset | Test a guard by trying to break it, the same day you add it. The first try failed locally instead: zsh read `$sha:r` as a filename modifier, so brace shell variables before a colon |
 
 ---
 
@@ -209,6 +211,8 @@ Questions worth keeping, with my own short answers. Add the system-design ones t
 | Seed data: migration or command? | Migrations are schema history replayed on every fresh database; content changes often. An idempotent upsert-by-slug command re-runs safely and deactivates instead of deleting, since orders reference products. | `seed.py` |
 | Why did CI take 5-7 minutes for the web image, and what did we change? | arm64 `next build` under QEMU on an amd64 runner took 127 s vs 25 s native. PRs now build amd64 only; main builds both, and the Mac builds arm64 natively. Measure before fixing: the first guess (lockfile cache) was wrong. | ADR-0007 |
 | Orders: which money rules does the database enforce? | Non-negative amounts, `total = subtotal + shipping - discount`, `gift_card + card_amount = total`, `discount <= subtotal`. A checkout bug fails its insert instead of charging a wrong amount. | `models.py` `Order` |
+| Why enforce "one open cart per user" with a partial unique index instead of checking in the app? | Two concurrent requests both SELECT, both see no cart, both INSERT: an app check races. The database sees both inserts, so a unique index `WHERE status = 'open'` rejects the second; the app catches it and re-reads. Partial, because closed carts stay as history. | `carts_one_open_per_user` in the carts migration, `test_store_api_carts.py` |
+| What does `NULLS NOT DISTINCT` change in a unique constraint? | By default NULLs never compare equal, so two lines with the same product and NULL personalization would both be allowed. With it, they collide, so `ON CONFLICT ... DO UPDATE` bumps the quantity instead of adding a duplicate line. | `cart_items_one_line_per_variant` |
 
 ---
 
