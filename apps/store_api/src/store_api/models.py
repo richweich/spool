@@ -3,6 +3,7 @@
 
 import uuid
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import (
     BigInteger,
@@ -12,12 +13,13 @@ from sqlalchemy import (
     Identity,
     Index,
     String,
+    UniqueConstraint,
     false,
     func,
     text,
     true,
 )
-from sqlalchemy.dialects.postgresql import INET
+from sqlalchemy.dialects.postgresql import INET, JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from store_api.catalog import CATEGORY_SLUGS
@@ -135,7 +137,7 @@ class Order(Base):
     The money columns are integer cents (Stripe's unit; no float or decimal handling anywhere),
     and the CHECKs make the arithmetic an invariant: a buggy checkout fails its insert instead of
     charging a wrong amount. The CHECK on status lists the allowed values; which transitions are
-    legal is the order state machine's job (S2). cart_id arrives with the carts table (S2).
+    legal is the order state machine's job (S2). cart_id arrives in its own PR (S2).
     """
 
     __tablename__ = "orders"
@@ -217,3 +219,76 @@ class Product(Base):
     active: Mapped[bool] = mapped_column(server_default=true())
     # Operational bookkeeping, not event data: the database clock is fine here (ADR-0006).
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+CART_STATUSES = ("open", "checked_out", "merged")
+
+
+class Cart(Base):
+    """A shopping cart owned by a user or by a guest (a cookie token), never both or neither.
+
+    Closed carts are kept: checked_out ones link to orders, and merged guest carts feed fraud
+    features ("was a guest cart", cart age). So uniqueness only covers *open* carts: two partial
+    unique indexes, which also stop two concurrent requests from creating two open carts.
+    "Abandoned" is not a status; it is derived from updated_at when needed.
+    """
+
+    __tablename__ = "carts"
+    __table_args__ = (
+        CheckConstraint("num_nonnulls(user_id, guest_token_hash) = 1", name="carts_one_owner"),
+        CheckConstraint(_in("status", CART_STATUSES), name="carts_status_valid"),
+        Index(
+            "carts_one_open_per_user",
+            "user_id",
+            unique=True,
+            postgresql_where=text("status = 'open'"),
+        ),
+        Index(
+            "carts_one_open_per_guest",
+            "guest_token_hash",
+            unique=True,
+            postgresql_where=text("status = 'open'"),
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, server_default=func.gen_random_uuid())
+    # CASCADE: a cart holds no money, so it has no reason to outlive its user (unlike orders).
+    user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    # Hash of the guest cookie token, like sessions.token_hash: a leaked table can't open carts.
+    guest_token_hash: Mapped[str | None] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(server_default="open")
+    # From the Clock (ADR-0006): cart age is a fraud feature and must follow sim time.
+    created_at: Mapped[datetime]
+    updated_at: Mapped[datetime]
+
+
+class CartItem(Base):
+    """One line in a cart: a product with its personalization (engraving text, later a voice
+    message). The same product with different personalization is two lines; adding an identical
+    line again bumps its quantity (INSERT ... ON CONFLICT on the unique constraint).
+
+    The database only holds the invariant quantity > 0; the per-line maximum is store policy and
+    lives in the API, so changing it needs no migration.
+    """
+
+    __tablename__ = "cart_items"
+    __table_args__ = (
+        CheckConstraint("quantity > 0", name="cart_items_quantity_positive"),
+        # NULLS NOT DISTINCT: otherwise two unpersonalized lines of one product would not collide.
+        UniqueConstraint(
+            "cart_id",
+            "product_id",
+            "personalization",
+            name="cart_items_one_line_per_variant",
+            postgresql_nulls_not_distinct=True,
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, server_default=func.gen_random_uuid())
+    cart_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("carts.id", ondelete="CASCADE"))
+    # RESTRICT: products are deactivated, never deleted; checkout rejects inactive ones.
+    product_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("products.id", ondelete="RESTRICT"))
+    quantity: Mapped[int]
+    personalization: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    # voice_message_id arrives with the voice_messages table (S3).
+    added_at: Mapped[datetime]
