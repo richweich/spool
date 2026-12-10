@@ -89,7 +89,7 @@ holidays change legit behavior sharply every year.
 Next.js route handlers or server actions. The browser reaches FastAPI through a Next.js proxy (`src/proxy.ts`)
 (`/api/*` → FastAPI), so everything is same-origin and cookies just work. One backend, not two.
 
-**Out of scope, say so in an ADR:** real tax calculation (production would use Stripe Tax),
+**Out of scope (ADR-0010):** real tax calculation (production would use Stripe Tax),
 address verification (production would use an address API), real carriers, content moderation of
 voice messages.
 
@@ -320,8 +320,9 @@ the submitted values.
 | GET | `/auth/me` | Current user, role; 401 when signed out (for endpoints that need a login) |
 | GET | `/auth/session` | `{"user": … \| null}`, always 200: the header's "who is signed in?" on every page load, so anonymous views aren't counted as 401s |
 | POST | `/auth/password` | Change password (ATO signal) |
-| GET / POST | `/addresses` | List / add saved addresses |
-| PATCH / DELETE | `/addresses/{id}` | |
+| GET / POST | `/addresses` | List / add saved addresses (login; up to 20; a duplicate returns the existing one) |
+| GET | `/countries` | Public; the 16 supported countries with their flat shipping price (ADR-0010) |
+| DELETE | `/addresses/{id}` | No PATCH: addresses are immutable (ADR-0010) |
 
 **Catalog and cart**
 | Method | Path | Notes |
