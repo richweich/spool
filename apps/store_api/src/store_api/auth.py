@@ -231,7 +231,13 @@ async def current_user(request: Request, db: Db, token: SessionToken = None) -> 
     return user
 
 
+async def optional_user(request: Request, db: Db, token: SessionToken = None) -> User | None:
+    """The logged-in user, or None for a visitor. For endpoints that also serve guests."""
+    return await _session_user(request, db, token)
+
+
 CurrentUser = Annotated[User, Depends(current_user)]
+OptionalUser = Annotated[User | None, Depends(optional_user)]
 _UNAUTHORIZED: dict[int | str, dict[str, Any]] = {401: {"model": ErrorResponse}}
 
 
