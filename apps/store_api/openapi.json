@@ -320,7 +320,7 @@
           "auth"
         ],
         "summary": "Csrf",
-        "description": "The CSRF token for this session; send it as X-CSRF-Token on unsafe requests (ADR-0004).",
+        "description": "The CSRF token for this session; send it as X-CSRF-Token on unsafe requests (ADR-0004).\n\nNull, with a 200, when there is no session: visitors make unsafe requests too (the cart),\nneed no token for them, and a 401 here would count every visitor's first add to cart as an\nauth failure, as /session explains.",
         "operationId": "csrf_api_auth_csrf_get",
         "parameters": [
           {
@@ -350,16 +350,6 @@
                 }
               }
             }
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Unauthorized"
           },
           "422": {
             "description": "Validation Error",
@@ -962,7 +952,14 @@
       "CsrfToken": {
         "properties": {
           "csrf_token": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Csrf Token"
           }
         },

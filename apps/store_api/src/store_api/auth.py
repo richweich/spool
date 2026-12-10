@@ -54,7 +54,7 @@ class LoginRequest(BaseModel):
 
 
 class CsrfToken(BaseModel):
-    csrf_token: str
+    csrf_token: str | None
 
 
 class Me(BaseModel):
@@ -354,12 +354,16 @@ async def session_info(request: Request, db: Db, token: SessionToken = None) -> 
     return SessionInfo(user=_me(user) if user else None)
 
 
-@router.get("/csrf", responses=_UNAUTHORIZED)
-async def csrf(user: CurrentUser, db: Db, token: SessionToken = None) -> CsrfToken:
-    """The CSRF token for this session; send it as X-CSRF-Token on unsafe requests (ADR-0004)."""
+@router.get("/csrf")
+async def csrf(request: Request, db: Db, token: SessionToken = None) -> CsrfToken:
+    """The CSRF token for this session; send it as X-CSRF-Token on unsafe requests (ADR-0004).
+
+    Null, with a 200, when there is no session: visitors make unsafe requests too (the cart),
+    need no token for them, and a 401 here would count every visitor's first add to cart as an
+    auth failure, as /session explains."""
+    if await _session_user(request, db, token) is None:
+        return CsrfToken(csrf_token=None)
     value = await db.scalar(
         select(Session.csrf_token).where(Session.token_hash == token_hash(token or ""))
     )
-    if value is None:  # unreachable after current_user, but never hand out an empty token
-        raise ApiError(401, "not_authenticated", "Log in to continue.")
     return CsrfToken(csrf_token=value)

@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import { Fraunces, Inter } from "next/font/google";
 
 import { ApiStatus } from "@/components/api-status";
+import { CartBadge } from "@/components/cart-badge";
+import { CartProvider } from "@/components/cart-provider";
 import { DemoBanner } from "@/components/demo-banner";
 import { Logo } from "@/components/logo";
 import { SessionProvider } from "@/components/session-provider";
@@ -22,11 +24,15 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     <html lang="en" className={`${inter.variable} ${fraunces.variable} h-full antialiased`}>
       <body className="flex min-h-full flex-col">
         <SessionProvider>
+          <CartProvider>
           <DemoBanner />
           <header className="border-b">
             <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
               <Logo />
-              <UserMenu />
+              <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+                <UserMenu />
+                <CartBadge />
+              </div>
             </div>
           </header>
           <main className="flex flex-1 flex-col">{children}</main>
@@ -36,6 +42,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
               <ApiStatus />
             </div>
           </footer>
+          </CartProvider>
         </SessionProvider>
       </body>
     </html>

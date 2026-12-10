@@ -1,0 +1,101 @@
+"use client";
+
+import { createContext, useCallback, useContext, useEffect, useState } from "react";
+
+import { useSession } from "@/components/session-provider";
+import { api } from "@/lib/api/client";
+import { errorMessage, UNREACHABLE } from "@/lib/api/errors";
+import type { components } from "@/lib/api/schema";
+
+export type Cart = components["schemas"]["CartOut"];
+export type CartLine = components["schemas"]["CartLine"];
+export type CartState = { status: "loading" } | { status: "ready"; cart: Cart } | { status: "error" };
+
+/** Mirrors MAX_LINE_QUANTITY in store-api's cart_api.py; the server enforces it either way. */
+export const MAX_LINE_QUANTITY = 10;
+
+type Result = { data?: Cart; error?: unknown; response: Response };
+
+async function fetchCart(signal?: AbortSignal): Promise<CartState> {
+  try {
+    const { data } = await api.GET("/api/cart", { signal });
+    return data ? { status: "ready", cart: data } : { status: "error" };
+  } catch {
+    return { status: "error" };
+  }
+}
+
+const CartContext = createContext<{
+  state: CartState;
+  /** Each returns null on success, or the message to show. */
+  add: (productId: string, quantity?: number) => Promise<string | null>;
+  setQuantity: (lineId: string, quantity: number) => Promise<string | null>;
+  remove: (lineId: string) => Promise<string | null>;
+} | null>(null);
+
+// The cart, as a view of store-api's: every change answers with the whole cart, which replaces
+// this one, so the header badge and the cart page never disagree. Loaded once per page load and
+// again when the signed-in user changes, since logging in or out switches whose cart it is.
+export function CartProvider({ children }: { children: React.ReactNode }) {
+  const { session } = useSession();
+  const userId = session.status === "signed-in" ? session.user.id : null;
+  const [state, setState] = useState<CartState>({ status: "loading" });
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetchCart(controller.signal).then((next) => {
+      if (!controller.signal.aborted) setState(next);
+    });
+    return () => controller.abort();
+  }, [userId]);
+
+  const apply = useCallback(
+    async (call: () => Promise<Result>): Promise<string | null> => {
+      try {
+        const { data, error, response } = await call();
+        if (data) {
+          setState({ status: "ready", cart: data });
+          return null;
+        }
+        // A line or product that is gone (removed in another tab): show the cart as it is now.
+        if (response.status === 404) setState(await fetchCart());
+        return errorMessage(error);
+      } catch {
+        return UNREACHABLE;
+      }
+    },
+    [],
+  );
+
+  const add = useCallback(
+    (productId: string, quantity = 1) =>
+      apply(() => api.POST("/api/cart/items", { body: { product_id: productId, quantity } })),
+    [apply],
+  );
+  const setQuantity = useCallback(
+    (lineId: string, quantity: number) =>
+      apply(
+        () =>
+          api.PATCH("/api/cart/items/{item_id}", {
+            params: { path: { item_id: lineId } },
+            body: { quantity },
+          }),
+      ),
+    [apply],
+  );
+  const remove = useCallback(
+    (lineId: string) =>
+      apply(() =>
+        api.DELETE("/api/cart/items/{item_id}", { params: { path: { item_id: lineId } } }),
+      ),
+    [apply],
+  );
+
+  return <CartContext value={{ state, add, setQuantity, remove }}>{children}</CartContext>;
+}
+
+export function useCart() {
+  const context = useContext(CartContext);
+  if (!context) throw new Error("useCart must be used inside <CartProvider>");
+  return context;
+}

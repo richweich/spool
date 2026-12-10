@@ -64,3 +64,13 @@ def test_same_origin_and_direct_browser_requests_pass(client: TestClient, site: 
 def test_non_browser_clients_without_fetch_metadata_pass(client: TestClient) -> None:
     # The simulator and curl send no Sec-Fetch-Site; they can't be tricked into CSRF.
     signup(client)  # TestClient sends no Fetch-Metadata headers
+
+
+def test_a_visitor_gets_a_null_token_not_a_401(client: TestClient) -> None:
+    # Visitors make unsafe requests too (the cart); asking for a token isn't an auth failure.
+    response = client.get("/api/auth/csrf")
+    assert response.status_code == 200
+    assert response.json() == {"csrf_token": None}
+    signup(client)
+    client.post("/api/auth/logout", headers=csrf_headers(client))
+    assert client.get("/api/auth/csrf").json() == {"csrf_token": None}  # ended sessions too

@@ -88,7 +88,7 @@ idempotency keys, order state machines, price snapshots, PCI scope.
 - [x] (you, by hand) Write the `carts` migration yourself (design recommended by Claude and accepted by me; migration, models and constraint tests typed by Claude on request)
 - [ ] Confirmation emails sent by the worker, caught by Mailpit
 - [ ] Playwright end-to-end: success card and declined card (the 3DS path is covered by the state-machine tests)
-- [ ] Web client test: a 403 drops the cached CSRF token (needs the first non-session unsafe endpoint)
+- [x] Web client test: a 403 drops the cached CSRF token (needs the first non-session unsafe endpoint)
 - [ ] (you) Write the guest-cart merge logic and its tests (what if both carts have the same item?)
 - [ ] (you) Implement `Idempotency-Key` handling on `/pay` and its test
 - [ ] **Drill:** call `/pay` twice with the same key: one charge. Send the same webhook twice: processed once.
