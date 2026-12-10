@@ -23,6 +23,7 @@ from sqlalchemy.dialects.postgresql import INET, JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from store_api.catalog import CATEGORY_SLUGS
+from store_api.shipping import COUNTRY_CODES
 
 
 class Base(DeclarativeBase):
@@ -235,6 +236,35 @@ class Product(Base):
 
 
 CART_STATUSES = ("open", "checked_out", "merged")
+
+
+class Address(Base):
+    """A saved shipping address. `normalized_hash` identifies the place, not the person: a keyed
+    HMAC of the address without the recipient's name, so "many accounts ship here" counts a
+    reshipping hub even when every order uses a different name. Never edited: a change is a new
+    address, so created_at stays honest ("address added in the last day" is a fraud signal)."""
+
+    __tablename__ = "addresses"
+    __table_args__ = (
+        CheckConstraint(_in("country", COUNTRY_CODES), name="addresses_country_supported"),
+        Index("addresses_user_id_created_at_idx", "user_id", "created_at"),
+        Index("addresses_normalized_hash_idx", "normalized_hash"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, server_default=func.gen_random_uuid())
+    # CASCADE: an address is personal data and means nothing without its user. Orders keep their
+    # own snapshot of where they shipped (S3 shipments).
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    name: Mapped[str] = mapped_column(String(100))
+    line1: Mapped[str] = mapped_column(String(200))
+    line2: Mapped[str | None] = mapped_column(String(200))
+    city: Mapped[str] = mapped_column(String(100))
+    region: Mapped[str | None] = mapped_column(String(100))
+    postal_code: Mapped[str] = mapped_column(String(20))
+    country: Mapped[str] = mapped_column(String(2))
+    normalized_hash: Mapped[str] = mapped_column(String(64))
+    # From the Clock (ADR-0006): address age is a fraud feature.
+    created_at: Mapped[datetime]
 
 
 class PromoCode(Base):
