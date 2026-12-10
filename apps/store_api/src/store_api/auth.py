@@ -20,6 +20,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from store_api.carts import CART_COOKIE, merge_guest_cart
 from store_api.clock import Clock, get_clock
 from store_api.db import get_db
 from store_api.devices import touch_device
@@ -40,6 +41,7 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 Db = Annotated[AsyncSession, Depends(get_db)]
 ClockDep = Annotated[Clock, Depends(get_clock)]
 SessionToken = Annotated[str | None, Cookie(alias=SESSION_COOKIE)]
+CartToken = Annotated[str | None, Cookie(alias=CART_COOKIE)]
 
 
 class SignupRequest(BaseModel):
@@ -186,6 +188,27 @@ async def _start_session(
     )
 
 
+async def _take_guest_cart(
+    db: AsyncSession,
+    request: Request,
+    response: Response,
+    clock: Clock,
+    user: User,
+    cart_token: str | None,
+) -> None:
+    """Move the visitor's cart into the account; committed with the session that follows. The
+    cookie goes too: from now on the cart is found through the session."""
+    await merge_guest_cart(db, cart_token, user.id, clock.now())
+    if cart_token is not None:
+        response.delete_cookie(
+            CART_COOKIE,
+            httponly=True,
+            secure=_settings(request).cookie_secure,
+            samesite="lax",
+            path="/",
+        )
+
+
 async def _end_session(db: AsyncSession, token: str | None) -> None:
     if token:
         await db.execute(delete(Session).where(Session.token_hash == token_hash(token)))
@@ -251,7 +274,12 @@ def _me(user: User) -> Me:
     responses={409: {"model": ErrorResponse}, 429: {"model": ErrorResponse}},
 )
 async def signup(
-    body: SignupRequest, request: Request, response: Response, db: Db, clock: ClockDep
+    body: SignupRequest,
+    request: Request,
+    response: Response,
+    db: Db,
+    clock: ClockDep,
+    cart_token: CartToken = None,
 ) -> Me:
     limits = _limits(request)
     await _ratelimiter(request).hit(limits.signups_per_ip, _client_ip(request))
@@ -279,6 +307,7 @@ async def signup(
         raise ApiError(409, "email_taken", "An account with this email already exists.") from None
     device_id = await touch_device(db, request, clock)
     _record_attempt(db, request, clock, kind="signup", email=email, device_id=device_id, user=user)
+    await _take_guest_cart(db, request, response, clock, user, cart_token)
     await _start_session(db, request, response, user, device_id)
     return _me(user)
 
@@ -291,6 +320,7 @@ async def login(
     db: Db,
     clock: ClockDep,
     token: SessionToken = None,
+    cart_token: CartToken = None,
 ) -> Me:
     email = normalize_email(body.email)
     limits, ratelimiter = _limits(request), _ratelimiter(request)
@@ -324,6 +354,7 @@ async def login(
         user.password_hash = await hash_password(body.password)
     # A fresh session ID on every login: a token planted before login (fixation) stays useless.
     await _end_session(db, token)
+    await _take_guest_cart(db, request, response, clock, user, cart_token)
     await _start_session(db, request, response, user, device_id)
     return _me(user)
 

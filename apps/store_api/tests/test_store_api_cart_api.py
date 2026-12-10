@@ -4,30 +4,14 @@ import uuid
 from typing import Any
 
 import pytest
-from conftest import Sql
+from conftest import LAMP, MUG, Sql
 from fastapi.testclient import TestClient
 from test_store_api_auth import csrf_headers, signup
 
-from store_api.cart_api import CART_COOKIE, MAX_LINE_QUANTITY
+from store_api.carts import CART_COOKIE, MAX_LINE_QUANTITY
 from store_api.hashing import sha256_hex
 
 pytestmark = pytest.mark.integration
-
-LAMP = uuid.UUID("00000000-0000-0000-0000-0000000000b1")
-MUG = uuid.UUID("00000000-0000-0000-0000-0000000000b2")
-
-
-@pytest.fixture
-def shop(client: TestClient, sql: Sql) -> TestClient:
-    """A client on clean state with two products: a $40 lamp and a $15 mug."""
-    for product_id, slug, price in [(LAMP, "lamp", 4000), (MUG, "mug", 1500)]:
-        sql(
-            "INSERT INTO products (id, slug, title, description, category, price_cents,"
-            " fulfillment, image) VALUES (:id, :slug, :slug, 'x', 'distance-lamps', :price,"
-            " 'ship', '/x.svg')",
-            {"id": product_id, "slug": slug, "price": price},
-        )
-    return client
 
 
 def add(

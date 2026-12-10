@@ -489,7 +489,9 @@ export interface operations {
             query?: never;
             header?: never;
             path?: never;
-            cookie?: never;
+            cookie?: {
+                spool_cart?: string | null;
+            };
         };
         requestBody: {
             content: {
@@ -542,6 +544,7 @@ export interface operations {
             path?: never;
             cookie?: {
                 spool_session?: string | null;
+                spool_cart?: string | null;
             };
         };
         requestBody: {
