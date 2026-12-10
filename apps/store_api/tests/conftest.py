@@ -1,4 +1,5 @@
 import asyncio
+import uuid
 from collections.abc import Iterator, Mapping
 from typing import Any, Protocol
 
@@ -113,3 +114,20 @@ def client(clean_state: Settings) -> Iterator[TestClient]:
     """An app on clean state (see clean_state)."""
     with TestClient(create_app(clean_state)) as client:
         yield client
+
+
+LAMP = uuid.UUID("00000000-0000-0000-0000-0000000000b1")
+MUG = uuid.UUID("00000000-0000-0000-0000-0000000000b2")
+
+
+@pytest.fixture
+def shop(client: TestClient, sql: Sql) -> TestClient:
+    """A client on clean state with two products: a $40 lamp (LAMP) and a $15 mug (MUG)."""
+    for product_id, slug, price in [(LAMP, "lamp", 4000), (MUG, "mug", 1500)]:
+        sql(
+            "INSERT INTO products (id, slug, title, description, category, price_cents,"
+            " fulfillment, image) VALUES (:id, :slug, :slug, 'x', 'distance-lamps', :price,"
+            " 'ship', '/x.svg')",
+            {"id": product_id, "slug": slug, "price": price},
+        )
+    return client

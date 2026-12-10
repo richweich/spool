@@ -2,8 +2,7 @@
 
 A logged-in user's cart is keyed by user_id. A visitor's cart is keyed by the SHA-256 of a random
 `spool_cart` cookie, set when their first item is added; GET never creates a cart, so crawlers
-leave no rows behind. Merging a visitor's cart into their account at login is S2's guest-cart
-merge task; until then a logged-in user simply sees their own cart.
+leave no rows behind. Logging in merges a visitor's cart into their account (carts.py).
 
 Concurrency rests on the database (see Cart and CartItem in models.py): the partial unique index
 allows one open cart per owner, so two first adds racing each other end up in the same cart, and
@@ -26,6 +25,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from store_api.auth import OptionalUser
+from store_api.carts import CART_COOKIE, MAX_LINE_QUANTITY
 from store_api.catalog_api import ProductSummary
 from store_api.clock import Clock, get_clock
 from store_api.db import get_db
@@ -35,12 +35,8 @@ from store_api.models import Cart, CartItem, Product, User
 from store_api.settings import Settings
 from store_api.tokens import is_token, new_token
 
-CART_COOKIE = "spool_cart"
 # Long enough that a visitor coming back next week still finds their cart; refreshed on each add.
 _CART_COOKIE_MAX_AGE = timedelta(days=30)
-# Per line. Plenty for gifts, and a bound fraud rules can lean on later: bulk quantities of
-# resellable items are a classic stolen-card pattern.
-MAX_LINE_QUANTITY = 10
 
 router = APIRouter(prefix="/api/cart", tags=["cart"])
 Db = Annotated[AsyncSession, Depends(get_db)]
