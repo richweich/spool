@@ -121,6 +121,10 @@ export interface paths {
         /**
          * Csrf
          * @description The CSRF token for this session; send it as X-CSRF-Token on unsafe requests (ADR-0004).
+         *
+         *     Null, with a 200, when there is no session: visitors make unsafe requests too (the cart),
+         *     need no token for them, and a 401 here would count every visitor's first add to cart as an
+         *     auth failure, as /session explains.
          */
         get: operations["csrf_api_auth_csrf_get"];
         put?: never;
@@ -307,7 +311,7 @@ export interface components {
         /** CsrfToken */
         CsrfToken: {
             /** Csrf Token */
-            csrf_token: string;
+            csrf_token: string | null;
         };
         /** ErrorDetail */
         ErrorDetail: {
@@ -702,15 +706,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CsrfToken"];
-                };
-            };
-            /** @description Unauthorized */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
             /** @description Validation Error */

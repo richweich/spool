@@ -4,14 +4,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { apiError, fakeStoreApi, json } from "@/test/fake-store-api";
 
 const TOKEN = "token-for-this-session";
+const LAMP = "0b6a7c1e-1d2f-4a3b-9c4d-5e6f7a8b9c0d";
 
 /** store-api as the CSRF middleware sees it: GET /api/auth/csrf answers like the real one. */
 function storeApi({ loggedIn }: { loggedIn: boolean }) {
   return fakeStoreApi({
     "GET /api/auth/csrf": () =>
-      loggedIn
-        ? json({ csrf_token: TOKEN })
-        : apiError(401, "not_authenticated", "Log in to continue."),
+      json({ csrf_token: loggedIn ? TOKEN : null }),
     "POST /api/auth/logout": () => new Response(null, { status: 204 }),
     "POST /api/auth/signup": () => json({}, 201),
     "POST /api/auth/login": () => json({}),
@@ -80,5 +79,25 @@ describe("CSRF token on unsafe requests (ADR-0004)", () => {
     const [logout] = loggedOut.to("/api/auth/logout");
     expect(logout).toBeDefined();
     expect(logout?.headers.has("X-CSRF-Token")).toBe(false);
+  });
+
+  it("drops the cached token when the server refuses it, and fetches a fresh one", async () => {
+    // The session behind the cached token was replaced elsewhere (another tab logged in again).
+    let current = "first-token";
+    const server = fakeStoreApi({
+      "GET /api/auth/csrf": () => json({ csrf_token: current }),
+      "POST /api/cart/items": (request) =>
+        request.headers.get("X-CSRF-Token") === current
+          ? json({ lines: [], item_count: 0, subtotal_cents: 0 })
+          : apiError(403, "csrf_failed", "Missing or wrong CSRF token. Reload the page."),
+    });
+    const api = await loadClient();
+    const add = () => api.POST("/api/cart/items", { body: { product_id: LAMP, quantity: 1 } });
+
+    expect((await add()).response.status).toBe(200);
+    current = "second-token";
+    expect((await add()).response.status).toBe(403); // the stale token, refused
+    expect((await add()).response.status).toBe(200); // a fresh token, accepted
+    expect(server.to("/api/auth/csrf")).toHaveLength(2);
   });
 });

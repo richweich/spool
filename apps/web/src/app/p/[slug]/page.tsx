@@ -4,6 +4,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 
+import { AddToCart } from "@/components/add-to-cart";
 import { getCategories, getProduct } from "@/lib/api/server";
 import { formatPrice } from "@/lib/money";
 
@@ -81,9 +82,7 @@ async function ProductDetails({ params }: Pick<Props, "params">) {
           )}
           <li>{FULFILLMENT[product.fulfillment]}</li>
         </ul>
-        <p className="rounded-lg bg-muted px-4 py-3 text-sm">
-          Ordering opens soon. This is a demo store; nothing is for sale.
-        </p>
+        <AddToCart productId={product.id} />
       </div>
     </div>
   );
