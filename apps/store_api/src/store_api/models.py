@@ -118,6 +118,10 @@ class LoginEvent(Base):
     ip: Mapped[str | None] = mapped_column(INET)
 
 
+def _in(column: str, values: tuple[str, ...]) -> str:
+    return f"{column} IN (" + ", ".join(f"'{value}'" for value in values) + ")"
+
+
 ORDER_STATUSES = (
     "pending_payment",
     "requires_action",
@@ -129,6 +133,9 @@ ORDER_STATUSES = (
     "refunded",
     "disputed",
 )
+# Failed checkout attempts. They stay on the cart as history (card testing shows up as many of
+# them); every other status is "live" and counts toward the one-live-order-per-cart index.
+ORDER_FAILED_STATUSES = ("declined", "canceled")
 
 
 class Order(Base):
@@ -137,7 +144,11 @@ class Order(Base):
     The money columns are integer cents (Stripe's unit; no float or decimal handling anywhere),
     and the CHECKs make the arithmetic an invariant: a buggy checkout fails its insert instead of
     charging a wrong amount. The CHECK on status lists the allowed values; which transitions are
-    legal is the order state machine's job (S2). cart_id arrives in its own PR (S2).
+    legal is the order state machine's job (S2).
+
+    Each checkout attempt is its own order, so a cart can have many. At most one of them is live
+    (not declined or canceled): a partial unique index, so two racing checkouts can't both reach
+    the payment step and charge the same cart twice.
     """
 
     __tablename__ = "orders"
@@ -156,17 +167,23 @@ class Order(Base):
         ),
         # Promo codes are percent off the items (promo_codes.percent_off), never shipping.
         CheckConstraint("discount_cents <= subtotal_cents", name="orders_discount_within_subtotal"),
-        CheckConstraint(
-            "status IN (" + ", ".join(f"'{status}'" for status in ORDER_STATUSES) + ")",
-            name="orders_status_valid",
-        ),
+        CheckConstraint(_in("status", ORDER_STATUSES), name="orders_status_valid"),
         Index("orders_user_id_created_at_idx", "user_id", "created_at"),
+        Index("orders_cart_id_idx", "cart_id"),
+        Index(
+            "orders_one_live_per_cart",
+            "cart_id",
+            unique=True,
+            postgresql_where=text("NOT " + _in("status", ORDER_FAILED_STATUSES)),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, server_default=func.gen_random_uuid())
     # RESTRICT: orders are financial records. Erasing a customer means anonymizing the user row
     # (status disabled, email scrubbed), not deleting it.
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    # RESTRICT for the same reason: the cart is the order's history (cart age, guest or not).
+    cart_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("carts.id", ondelete="RESTRICT"))
     subtotal_cents: Mapped[int]
     shipping_cents: Mapped[int]
     discount_cents: Mapped[int] = mapped_column(server_default="0")
@@ -181,10 +198,6 @@ class Order(Base):
     ip: Mapped[str | None] = mapped_column(INET)
     # From the Clock (ADR-0006), so no server default: forgetting it fails the insert.
     created_at: Mapped[datetime]
-
-
-def _in(column: str, values: tuple[str, ...]) -> str:
-    return f"{column} IN (" + ", ".join(f"'{value}'" for value in values) + ")"
 
 
 class Product(Base):
