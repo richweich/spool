@@ -162,3 +162,71 @@ def test_a_cross_site_add_is_refused_even_for_a_visitor(shop: TestClient, sql: S
     )
     assert response.status_code == 403
     assert sql("SELECT count(*) FROM carts") == [(0,)]
+
+
+def line_ids(cart: dict[str, Any]) -> dict[str, str]:
+    return {line["product"]["slug"]: line["id"] for line in cart["lines"]}
+
+
+def test_a_lines_quantity_can_be_set_and_zero_removes_it(shop: TestClient) -> None:
+    add(shop, LAMP)
+    lines = line_ids(add(shop, MUG))
+
+    cart = shop.patch(f"/api/cart/items/{lines['lamp']}", json={"quantity": 4}).json()
+    assert (cart["item_count"], cart["subtotal_cents"]) == (5, 4 * 4000 + 1500)
+
+    cart = shop.patch(f"/api/cart/items/{lines['mug']}", json={"quantity": 0}).json()
+    assert [line["product"]["slug"] for line in cart["lines"]] == ["lamp"]
+
+
+def test_setting_a_quantity_respects_the_limit(shop: TestClient) -> None:
+    lamp = line_ids(add(shop, LAMP))["lamp"]
+    for quantity in (-1, MAX_LINE_QUANTITY + 1):
+        response = shop.patch(f"/api/cart/items/{lamp}", json={"quantity": quantity})
+        assert response.status_code == 422
+
+
+def test_a_line_in_someone_elses_cart_looks_like_no_line_at_all(shop: TestClient) -> None:
+    lamp = line_ids(add(shop, LAMP))["lamp"]
+    shop.cookies.clear()  # another visitor, who knows (or guesses) the line ID
+    add(shop, MUG)
+
+    for target in (lamp, str(uuid.uuid4())):
+        response = shop.patch(f"/api/cart/items/{target}", json={"quantity": 3})
+        assert response.status_code == 404
+        assert response.json()["error"]["code"] == "cart_item_not_found"
+        # Removing answers with the caller's own cart and leaves the other one alone.
+        assert line_ids(shop.delete(f"/api/cart/items/{target}").json()) == line_ids(
+            shop.get("/api/cart").json()
+        )
+
+
+def test_a_visitor_without_a_cart_can_change_nothing(shop: TestClient) -> None:
+    response = shop.patch(f"/api/cart/items/{uuid.uuid4()}", json={"quantity": 1})
+    assert response.status_code == 404
+    assert shop.delete(f"/api/cart/items/{uuid.uuid4()}").json()["lines"] == []
+
+
+def test_removing_a_line_twice_is_harmless(shop: TestClient) -> None:
+    add(shop, LAMP)
+    mug = line_ids(add(shop, MUG))["mug"]
+    first = shop.delete(f"/api/cart/items/{mug}")
+    second = shop.delete(f"/api/cart/items/{mug}")  # a double click or a retry
+    assert first.status_code == second.status_code == 200
+    assert first.json() == second.json()
+    assert list(line_ids(second.json())) == ["lamp"]
+
+
+def test_changes_record_activity_on_the_cart(shop: TestClient, sql: Sql) -> None:
+    lamp = line_ids(add(shop, LAMP))["lamp"]
+    sql("UPDATE carts SET updated_at = '2020-01-01T00:00:00Z'")
+    shop.patch(f"/api/cart/items/{lamp}", json={"quantity": 2})
+    assert sql("SELECT updated_at > '2020-01-01T00:00:00Z' FROM carts") == [(True,)]
+
+
+def test_a_logged_in_update_needs_the_csrf_token(shop: TestClient) -> None:
+    signup(shop)
+    lamp = line_ids(add(shop, LAMP, headers=csrf_headers(shop)))["lamp"]
+    assert shop.patch(f"/api/cart/items/{lamp}", json={"quantity": 2}).status_code == 403
+    assert shop.delete(f"/api/cart/items/{lamp}").status_code == 403
+    assert shop.get("/api/cart").json()["item_count"] == 1
