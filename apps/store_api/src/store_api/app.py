@@ -10,6 +10,7 @@ from store_api import (
     __version__,
     api,
     auth,
+    cart_api,
     catalog_api,
     csrf,
     devices,
@@ -61,6 +62,7 @@ def create_app(settings: Settings | None = None, clock: Clock | None = None) -> 
     app.include_router(api.router)
     app.include_router(auth.router)
     app.include_router(catalog_api.router)
+    app.include_router(cart_api.router)
     return app
 
 

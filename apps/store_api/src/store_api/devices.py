@@ -9,8 +9,6 @@ and one-off visitors don't fill the table. Only the SHA-256 of the cookie is sto
 sessions: a device ID isn't a credential today, but "trusted device" logic could make it one.
 """
 
-import re
-import secrets
 from collections.abc import Awaitable, Callable
 from datetime import timedelta
 
@@ -22,17 +20,13 @@ from store_api.clock import Clock
 from store_api.hashing import sha256_hex
 from store_api.models import Device
 from store_api.settings import Settings
+from store_api.tokens import is_token, new_token
 
 DEVICE_COOKIE = "spool_device"
 # Browsers cap cookie lifetime at 400 days (RFC 6265bis); the cookie is refreshed on every
 # signup and login, so an active browser keeps its ID indefinitely.
 _COOKIE_MAX_AGE = timedelta(days=400)
-_TOKEN_PATTERN = re.compile(r"[A-Za-z0-9_-]{43}")  # secrets.token_urlsafe(32)
 _USER_AGENT_MAX = 512
-
-
-def _valid(token: str | None) -> bool:
-    return token is not None and _TOKEN_PATTERN.fullmatch(token) is not None
 
 
 def device_id(request: Request) -> str:
@@ -67,9 +61,9 @@ def install(app: FastAPI, settings: Settings) -> None:
         if not request.url.path.startswith("/api/"):
             return await call_next(request)  # probes and /metrics: not visitors
         token = request.cookies.get(DEVICE_COOKIE)
-        is_new = not _valid(token)
+        is_new = not is_token(token)
         # An invalid value (tampered, truncated) gets replaced rather than trusted or stored.
-        request.state.device_token = secrets.token_urlsafe(32) if is_new else token
+        request.state.device_token = new_token() if is_new else token
         request.state.device_touched = False
         response = await call_next(request)
         if is_new or request.state.device_touched:
