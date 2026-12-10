@@ -868,6 +868,176 @@
           }
         }
       }
+    },
+    "/api/cart/promo": {
+      "put": {
+        "tags": [
+          "cart"
+        ],
+        "summary": "Apply Promo",
+        "description": "Apply a promo code to the cart, replacing any code it had. Unknown, expired and used-up\ncodes get one answer, and wrong guesses are rate-limited per IP: codes are worth money, so\nguessing them is an enumeration attack.",
+        "operationId": "apply_promo_api_cart_promo_put",
+        "parameters": [
+          {
+            "name": "spool_cart",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Spool Cart"
+            }
+          },
+          {
+            "name": "spool_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Spool Session"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PromoRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CartOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "cart"
+        ],
+        "summary": "Remove Promo",
+        "description": "Take the promo code off the cart. Idempotent, like removing a line.",
+        "operationId": "remove_promo_api_cart_promo_delete",
+        "parameters": [
+          {
+            "name": "spool_cart",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Spool Cart"
+            }
+          },
+          {
+            "name": "spool_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Spool Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CartOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -892,6 +1062,24 @@
           "product_id"
         ],
         "title": "AddItemRequest"
+      },
+      "AppliedPromo": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "percent_off": {
+            "type": "integer",
+            "title": "Percent Off"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "percent_off"
+        ],
+        "title": "AppliedPromo"
       },
       "CartLine": {
         "properties": {
@@ -942,13 +1130,34 @@
           "subtotal_cents": {
             "type": "integer",
             "title": "Subtotal Cents"
+          },
+          "promo": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AppliedPromo"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "discount_cents": {
+            "type": "integer",
+            "title": "Discount Cents"
+          },
+          "items_total_cents": {
+            "type": "integer",
+            "title": "Items Total Cents"
           }
         },
         "type": "object",
         "required": [
           "lines",
           "item_count",
-          "subtotal_cents"
+          "subtotal_cents",
+          "promo",
+          "discount_cents",
+          "items_total_cents"
         ],
         "title": "CartOut"
       },
@@ -1215,6 +1424,21 @@
           "image"
         ],
         "title": "ProductSummary"
+      },
+      "PromoRequest": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "maxLength": 32,
+            "minLength": 1,
+            "title": "Code"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code"
+        ],
+        "title": "PromoRequest"
       },
       "SessionInfo": {
         "properties": {

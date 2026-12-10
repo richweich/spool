@@ -37,6 +37,9 @@ class Settings(BaseSettings):
     login_attempts_per_ip_window_seconds: int = 15 * 60
     signups_per_ip: int = 10
     signups_per_ip_window_seconds: int = 60 * 60
+    # Wrong promo codes per IP: guessing codes is an enumeration attack, like guessing logins.
+    promo_failures_per_ip: int = 10
+    promo_failures_per_ip_window_seconds: int = 15 * 60
     # X-Forwarded-For entries appended by proxies we control, counted from the right. With one
     # load balancer in front of the web app, the rightmost entry is the client it saw. Entries
     # further left were sent by the client and can be anything.

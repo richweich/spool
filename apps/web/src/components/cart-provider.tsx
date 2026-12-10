@@ -31,6 +31,8 @@ const CartContext = createContext<{
   add: (productId: string, quantity?: number) => Promise<string | null>;
   setQuantity: (lineId: string, quantity: number) => Promise<string | null>;
   remove: (lineId: string) => Promise<string | null>;
+  applyPromo: (code: string) => Promise<string | null>;
+  removePromo: () => Promise<string | null>;
 } | null>(null);
 
 // The cart, as a view of store-api's: every change answers with the whole cart, which replaces
@@ -91,7 +93,17 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     [apply],
   );
 
-  return <CartContext value={{ state, add, setQuantity, remove }}>{children}</CartContext>;
+  const applyPromo = useCallback(
+    (code: string) => apply(() => api.PUT("/api/cart/promo", { body: { code } })),
+    [apply],
+  );
+  const removePromo = useCallback(() => apply(() => api.DELETE("/api/cart/promo")), [apply]);
+
+  return (
+    <CartContext value={{ state, add, setQuantity, remove, applyPromo, removePromo }}>
+      {children}
+    </CartContext>
+  );
 }
 
 export function useCart() {

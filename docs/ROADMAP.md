@@ -79,7 +79,7 @@ password hashing, migrations, generated API types.
 idempotency keys, order state machines, price snapshots, PCI scope.
 - [ ] Stripe sandbox account; Stripe CLI forwarding webhooks locally
 - [x] Cart: guest cart by cookie, merge on login, quantities; header badge
-- [ ] Promo codes (`promo_codes` table; applied by `/cart/quote` and checkout)
+- [x] Promo codes on the cart (`promo_codes`, `PUT/DELETE /cart/promo`, discount in `GET /cart`); checkout reserves a use
 - [ ] Saved addresses; ship-to-me checkout; flat shipping by country; `/cart/quote`
 - [ ] `POST /cart/checkout` (server-side totals, line-item snapshot)
 - [ ] `POST /orders/{id}/pay` with ConfirmationToken and server-side confirm, behind a `PaymentProvider` interface

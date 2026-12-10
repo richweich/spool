@@ -1,4 +1,4 @@
-"""The shopping cart: read it, add, update and remove lines. Works for visitors and logged-in users.
+"""The shopping cart: lines and a promo code. Works for visitors and logged-in users.
 
 A logged-in user's cart is keyed by user_id. A visitor's cart is keyed by the SHA-256 of a random
 `spool_cart` cookie, set when their first item is added; GET never creates a cart, so crawlers
@@ -25,13 +25,15 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from store_api.auth import OptionalUser
-from store_api.carts import CART_COOKIE, MAX_LINE_QUANTITY
+from store_api.carts import CART_COOKIE, MAX_LINE_QUANTITY, discount_cents, live_promo
 from store_api.catalog_api import ProductSummary
 from store_api.clock import Clock, get_clock
 from store_api.db import get_db
 from store_api.errors import ApiError, ErrorResponse
 from store_api.hashing import sha256_hex
 from store_api.models import Cart, CartItem, Product, User
+from store_api.net import client_ip
+from store_api.ratelimit import Limit, RateLimiter
 from store_api.settings import Settings
 from store_api.tokens import is_token, new_token
 
@@ -64,13 +66,29 @@ class CartLine(BaseModel):
     available: bool
 
 
+class PromoRequest(BaseModel):
+    code: str = Field(min_length=1, max_length=32)
+
+
+class AppliedPromo(BaseModel):
+    code: str
+    percent_off: int
+
+
 class CartOut(BaseModel):
     lines: list[CartLine]
     item_count: int  # the header badge: total quantity of available lines
-    subtotal_cents: int  # at current prices; shipping and discounts come with /cart/quote
+    subtotal_cents: int  # available lines at current prices
+    # Only while the code is live (dates, uses left); a code that lapses stops counting here and
+    # at checkout without the customer having to remove it.
+    promo: AppliedPromo | None
+    discount_cents: int
+    items_total_cents: int  # subtotal minus discount; shipping comes with /cart/quote
 
 
-_EMPTY = CartOut(lines=[], item_count=0, subtotal_cents=0)
+_EMPTY = CartOut(
+    lines=[], item_count=0, subtotal_cents=0, promo=None, discount_cents=0, items_total_cents=0
+)
 
 
 @dataclass(frozen=True)
@@ -137,7 +155,7 @@ async def _open_cart(db: AsyncSession, owner: _Owner, now: datetime) -> uuid.UUI
     return cart_id
 
 
-async def _cart_view(db: AsyncSession, cart_id: uuid.UUID | None) -> CartOut:
+async def _cart_view(db: AsyncSession, cart_id: uuid.UUID | None, now: datetime) -> CartOut:
     if cart_id is None:
         return _EMPTY
     rows = (
@@ -159,18 +177,28 @@ async def _cart_view(db: AsyncSession, cart_id: uuid.UUID | None) -> CartOut:
         for item, product in rows
     ]
     available = [line for line in lines if line.available]
+    subtotal = sum(line.line_total_cents for line in available)
+    code = await db.scalar(select(Cart.promo_code).where(Cart.id == cart_id))
+    promo = await live_promo(db, code, now) if code else None
+    discount = discount_cents(subtotal, promo.percent_off) if promo else 0
     return CartOut(
         lines=lines,
         item_count=sum(line.quantity for line in available),
-        subtotal_cents=sum(line.line_total_cents for line in available),
+        subtotal_cents=subtotal,
+        promo=AppliedPromo(code=promo.code, percent_off=promo.percent_off) if promo else None,
+        discount_cents=discount,
+        items_total_cents=subtotal - discount,
     )
 
 
 @router.get("")
-async def get_cart(db: Db, user: OptionalUser, cart_token: CartToken = None) -> CartOut:
+async def get_cart(
+    db: Db, clock: ClockDep, user: OptionalUser, cart_token: CartToken = None
+) -> CartOut:
     """The current cart; empty (and never created) for a visitor who hasn't added anything."""
     owner = _owner(user, cart_token)
-    return await _cart_view(db, await _find_open_cart(db, owner) if owner else None)
+    cart_id = await _find_open_cart(db, owner) if owner else None
+    return await _cart_view(db, cart_id, clock.now())
 
 
 @router.post(
@@ -237,7 +265,7 @@ async def _touched(db: AsyncSession, cart_id: uuid.UUID, now: datetime) -> CartO
     answer with the new cart."""
     await db.execute(update(Cart).where(Cart.id == cart_id).values(updated_at=now))
     await db.commit()
-    return await _cart_view(db, cart_id)
+    return await _cart_view(db, cart_id, now)
 
 
 def _line_not_found() -> ApiError:
@@ -286,5 +314,66 @@ async def remove_item(
     if cart_id is None:
         return _EMPTY
     if not await _remove_line(db, cart_id, item_id):
-        return await _cart_view(db, cart_id)
+        return await _cart_view(db, cart_id, clock.now())
     return await _touched(db, cart_id, clock.now())
+
+
+def _promo_failures(request: Request) -> Limit:
+    settings: Settings = request.app.state.settings
+    return Limit(
+        "promo_failures_ip",
+        settings.promo_failures_per_ip,
+        settings.promo_failures_per_ip_window_seconds,
+    )
+
+
+@router.put(
+    "/promo",
+    responses={
+        400: {"model": ErrorResponse},
+        409: {"model": ErrorResponse},
+        429: {"model": ErrorResponse},
+    },
+)
+async def apply_promo(
+    body: PromoRequest,
+    request: Request,
+    db: Db,
+    clock: ClockDep,
+    user: OptionalUser,
+    cart_token: CartToken = None,
+) -> CartOut:
+    """Apply a promo code to the cart, replacing any code it had. Unknown, expired and used-up
+    codes get one answer, and wrong guesses are rate-limited per IP: codes are worth money, so
+    guessing them is an enumeration attack."""
+    ratelimiter: RateLimiter = request.app.state.ratelimiter
+    settings: Settings = request.app.state.settings
+    ip = client_ip(request, settings.trusted_proxy_hops)
+    limit = _promo_failures(request)
+    await ratelimiter.check(limit, ip)
+
+    owner = _owner(user, cart_token)
+    cart_id = await _find_open_cart(db, owner) if owner else None
+    if cart_id is None:
+        raise ApiError(409, "cart_empty", "Add something to your cart first.")
+    now = clock.now()
+    promo = await live_promo(db, body.code, now)
+    if promo is None:
+        await ratelimiter.hit(limit, ip)
+        raise ApiError(400, "promo_invalid", "That code isn't valid.")
+    await db.execute(update(Cart).where(Cart.id == cart_id).values(promo_code=promo.code))
+    return await _touched(db, cart_id, now)
+
+
+@router.delete("/promo")
+async def remove_promo(
+    db: Db, clock: ClockDep, user: OptionalUser, cart_token: CartToken = None
+) -> CartOut:
+    """Take the promo code off the cart. Idempotent, like removing a line."""
+    owner = _owner(user, cart_token)
+    cart_id = await _find_open_cart(db, owner) if owner else None
+    if cart_id is None:
+        return _EMPTY
+    now = clock.now()
+    await db.execute(update(Cart).where(Cart.id == cart_id).values(promo_code=None))
+    return await _touched(db, cart_id, now)

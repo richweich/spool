@@ -237,6 +237,34 @@ class Product(Base):
 CART_STATUSES = ("open", "checked_out", "merged")
 
 
+class PromoCode(Base):
+    """A percent-off code for the items in a cart (never shipping). Codes are stored upper-case
+    and matched case-insensitively. `used` counts paid orders; checkout reserves a use (S2)."""
+
+    __tablename__ = "promo_codes"
+    __table_args__ = (
+        CheckConstraint("code = upper(code)", name="promo_codes_code_uppercase"),
+        CheckConstraint("percent_off BETWEEN 1 AND 100", name="promo_codes_percent_off_range"),
+        CheckConstraint("max_uses IS NULL OR max_uses > 0", name="promo_codes_max_uses_positive"),
+        CheckConstraint(
+            "used >= 0 AND (max_uses IS NULL OR used <= max_uses)",
+            name="promo_codes_used_within_max",
+        ),
+        CheckConstraint(
+            "valid_from IS NULL OR valid_to IS NULL OR valid_from < valid_to",
+            name="promo_codes_valid_window",
+        ),
+    )
+
+    code: Mapped[str] = mapped_column(String(32), primary_key=True)
+    percent_off: Mapped[int]
+    max_uses: Mapped[int | None]  # None: unlimited
+    used: Mapped[int] = mapped_column(server_default="0")
+    # Compared with the injected Clock (ADR-0006), so sim time decides when a code is live.
+    valid_from: Mapped[datetime | None]
+    valid_to: Mapped[datetime | None]
+
+
 class Cart(Base):
     """A shopping cart owned by a user or by a guest (a cookie token), never both or neither.
 
@@ -270,6 +298,10 @@ class Cart(Base):
     # Hash of the guest cookie token, like sessions.token_hash: a leaked table can't open carts.
     guest_token_hash: Mapped[str | None] = mapped_column(String(64))
     status: Mapped[str] = mapped_column(server_default="open")
+    # The code the customer applied; checked again (dates, uses) whenever the cart is priced.
+    promo_code: Mapped[str | None] = mapped_column(
+        ForeignKey("promo_codes.code", ondelete="SET NULL")
+    )
     # From the Clock (ADR-0006): cart age is a fraud feature and must follow sim time.
     created_at: Mapped[datetime]
     updated_at: Mapped[datetime]
