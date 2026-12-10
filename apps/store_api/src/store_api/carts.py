@@ -8,19 +8,41 @@ login either takes the guest cart with it or doesn't happen.
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Uuid, func, literal, select, update
+from sqlalchemy import Uuid, func, literal, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from store_api.hashing import sha256_hex
-from store_api.models import Cart, CartItem
+from store_api.models import Cart, CartItem, PromoCode
 from store_api.tokens import is_token
 
 CART_COOKIE = "spool_cart"
 # Per line. Plenty for gifts, and a bound fraud rules can lean on later: bulk quantities of
 # resellable items are a classic stolen-card pattern.
 MAX_LINE_QUANTITY = 10
+
+
+def normalize_promo_code(code: str) -> str:
+    return code.strip().upper()
+
+
+def discount_cents(subtotal_cents: int, percent_off: int) -> int:
+    """Rounded down to the cent: the customer never gets more off than the code says."""
+    return subtotal_cents * percent_off // 100
+
+
+async def live_promo(db: AsyncSession, code: str, now: datetime) -> PromoCode | None:
+    """The promo code if it can be used at `now` (inside its dates, uses left), else None."""
+    promo: PromoCode | None = await db.scalar(
+        select(PromoCode).where(
+            PromoCode.code == normalize_promo_code(code),
+            or_(PromoCode.valid_from.is_(None), PromoCode.valid_from <= now),
+            or_(PromoCode.valid_to.is_(None), PromoCode.valid_to > now),
+            or_(PromoCode.max_uses.is_(None), PromoCode.used < PromoCode.max_uses),
+        )
+    )
+    return promo
 
 
 async def merge_guest_cart(
@@ -32,7 +54,8 @@ async def merge_guest_cart(
       created_at, since cart age is a fraud feature.
     - Otherwise its lines are added to the account cart (same product and personalization:
       quantities summed, capped at MAX_LINE_QUANTITY) and it is closed as `merged`, kept as
-      history ("this order's cart started as a guest cart").
+      history ("this order's cart started as a guest cart"). Its promo code comes along unless
+      the account cart already has one.
 
     Two logins racing from one browser: the guest cart row is locked, so the second waits, then
     finds it no longer open and does nothing.
@@ -89,7 +112,12 @@ async def merge_guest_cart(
     await db.execute(
         update(Cart).where(Cart.id == guest_id).values(status="merged", updated_at=now)
     )
-    await db.execute(update(Cart).where(Cart.id == account_id).values(updated_at=now))
+    guest_promo = select(Cart.promo_code).where(Cart.id == guest_id).scalar_subquery()
+    await db.execute(
+        update(Cart)
+        .where(Cart.id == account_id)
+        .values(updated_at=now, promo_code=func.coalesce(Cart.promo_code, guest_promo))
+    )
 
 
 async def _open_account_cart(db: AsyncSession, user_id: uuid.UUID) -> uuid.UUID | None:

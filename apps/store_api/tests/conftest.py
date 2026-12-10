@@ -100,8 +100,8 @@ def clean_state(db_settings: Settings) -> Settings:
     upgrade(db_settings)
     run_sql(
         db_settings,
-        "TRUNCATE users, sessions, devices, login_events, orders, products, carts, cart_items"
-        " CASCADE",
+        "TRUNCATE users, sessions, devices, login_events, orders, products, carts, cart_items,"
+        " promo_codes CASCADE",
     )
     redis_client = redis.Redis.from_url(db_settings.redis_url)
     redis_client.flushdb()

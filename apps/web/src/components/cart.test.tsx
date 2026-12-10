@@ -33,10 +33,14 @@ function line(product: typeof LAMPS, quantity: number, available = true): CartLi
 
 function cartOf(...lines: CartLine[]): Cart {
   const counted = lines.filter((l) => l.available);
+  const subtotal = counted.reduce((n, l) => n + l.line_total_cents, 0);
   return {
     lines,
     item_count: counted.reduce((n, l) => n + l.quantity, 0),
-    subtotal_cents: counted.reduce((n, l) => n + l.line_total_cents, 0),
+    subtotal_cents: subtotal,
+    promo: null,
+    discount_cents: 0,
+    items_total_cents: subtotal,
   };
 }
 
@@ -94,7 +98,7 @@ describe("CartView", () => {
     expect(screen.getByText("$358")).toBeTruthy(); // 2 x $179
     const summary = within(screen.getByRole("complementary", { name: "Summary" }));
     expect(summary.getByText("Subtotal (3 items)")).toBeTruthy();
-    expect(summary.getByText("$373")).toBeTruthy();
+    expect(summary.getAllByText("$373")).toHaveLength(2); // subtotal, and total with no code
   });
 
   it("changes a quantity through the API and shows the answer", async () => {
@@ -171,5 +175,61 @@ describe("CartView", () => {
     });
     renderPage(<CartView />);
     expect(await screen.findByRole("alert")).toBeTruthy();
+  });
+});
+
+describe("promo code", () => {
+  const withPromo = (cart: Cart): Cart => ({
+    ...cart,
+    promo: { code: "MILES15", percent_off: 15 },
+    discount_cents: 2685,
+    items_total_cents: cart.subtotal_cents - 2685,
+  });
+
+  it("applies a code and shows the discount and the new total", async () => {
+    const lamps = cartOf(line(LAMPS, 1));
+    const server = fakeStoreApi({
+      ...visitor,
+      "GET /api/cart": () => json(lamps),
+      "PUT /api/cart/promo": () => json(withPromo(lamps)),
+    });
+    const { user } = renderPage(<CartView />);
+    await user.type(await screen.findByLabelText("Promo code"), "miles15");
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+
+    const summary = within(screen.getByRole("complementary", { name: "Summary" }));
+    expect(await summary.findByText("MILES15 (15% off)")).toBeTruthy();
+    expect(summary.getByText("−$26.85")).toBeTruthy();
+    expect(summary.getByText("$152.15")).toBeTruthy();
+    expect(await server.to("/api/cart/promo")[0]?.json()).toEqual({ code: "miles15" });
+  });
+
+  it("shows the store's answer for a code that doesn't work", async () => {
+    fakeStoreApi({
+      ...visitor,
+      "GET /api/cart": () => json(cartOf(line(LAMPS, 1))),
+      "PUT /api/cart/promo": () => apiError(400, "promo_invalid", "That code isn't valid."),
+    });
+    const { user } = renderPage(<CartView />);
+    const input = await screen.findByLabelText("Promo code");
+    await user.type(input, "NOPE");
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+
+    expect(await screen.findByText("That code isn't valid.")).toBeTruthy();
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect((input as HTMLInputElement).value).toBe("NOPE"); // kept, to fix a typo
+  });
+
+  it("removes an applied code", async () => {
+    const lamps = cartOf(line(LAMPS, 1));
+    fakeStoreApi({
+      ...visitor,
+      "GET /api/cart": () => json(withPromo(lamps)),
+      "DELETE /api/cart/promo": () => json(lamps),
+    });
+    const { user } = renderPage(<CartView />);
+    await user.click(await screen.findByRole("button", { name: "Remove code MILES15" }));
+    expect(await screen.findByLabelText("Promo code")).toBeTruthy();
+    expect(screen.queryByText("MILES15 (15% off)")).toBeNull();
   });
 });

@@ -255,6 +255,32 @@ export interface paths {
         patch: operations["update_item_api_cart_items__item_id__patch"];
         trace?: never;
     };
+    "/api/cart/promo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Apply Promo
+         * @description Apply a promo code to the cart, replacing any code it had. Unknown, expired and used-up
+         *     codes get one answer, and wrong guesses are rate-limited per IP: codes are worth money, so
+         *     guessing them is an enumeration attack.
+         */
+        put: operations["apply_promo_api_cart_promo_put"];
+        post?: never;
+        /**
+         * Remove Promo
+         * @description Take the promo code off the cart. Idempotent, like removing a line.
+         */
+        delete: operations["remove_promo_api_cart_promo_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -271,6 +297,13 @@ export interface components {
              * @default 1
              */
             quantity: number;
+        };
+        /** AppliedPromo */
+        AppliedPromo: {
+            /** Code */
+            code: string;
+            /** Percent Off */
+            percent_off: number;
         };
         /** CartLine */
         CartLine: {
@@ -295,6 +328,11 @@ export interface components {
             item_count: number;
             /** Subtotal Cents */
             subtotal_cents: number;
+            promo: components["schemas"]["AppliedPromo"] | null;
+            /** Discount Cents */
+            discount_cents: number;
+            /** Items Total Cents */
+            items_total_cents: number;
         };
         /** CategoryOut */
         CategoryOut: {
@@ -408,6 +446,11 @@ export interface components {
             personalization: "none" | "engraving" | "voice";
             /** Image */
             image: string;
+        };
+        /** PromoRequest */
+        PromoRequest: {
+            /** Code */
+            code: string;
         };
         /** SessionInfo */
         SessionInfo: {
@@ -967,6 +1010,101 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationErrorResponse"];
+                };
+            };
+        };
+    };
+    apply_promo_api_cart_promo_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: {
+                spool_cart?: string | null;
+                spool_session?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PromoRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CartOut"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationErrorResponse"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    remove_promo_api_cart_promo_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: {
+                spool_cart?: string | null;
+                spool_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CartOut"];
                 };
             };
             /** @description Validation Error */

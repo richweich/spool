@@ -247,7 +247,7 @@ dates all use it too.
 | `login_events` | kind (signup/login), success, failure_reason, user_id, email_hmac, device_id, ip, event_time | ATO and credential-stuffing signals; 429s not recorded; event_time from the Clock (ADR-0006) |
 | `products` | id, slug, title, description, category, price_cents, is_pair, personalization (`none`/`engraving`/`voice`), fulfillment (`ship`/`flowers`/`digital`), image, active | Rows come from `store-api-seed` (upsert by slug from `catalog.py`); never deleted, only deactivated |
 | `addresses` | id, user_id, name, line1, line2, city, region, postal_code, country, normalized_hash, created_at | Saved addresses; `normalized_hash` powers address-reuse features |
-| `carts` | id, user_id (nullable), guest_token_hash, status, created_at, updated_at | One open cart per user or guest |
+| `carts` | id, user_id (nullable), guest_token_hash, status, promo_code, created_at, updated_at | One open cart per user or guest |
 | `cart_items` | cart_id, product_id, quantity, personalization (JSON), voice_message_id, added_at | |
 | `voice_messages` | id, user_id, object_key, duration_s, content_type, status (`uploaded`/`valid`/`rejected`) | Checked by the worker |
 | `orders` | id, user_id, cart_id, subtotal_cents, shipping_cents, discount_cents, gift_card_cents, total_cents, card_amount_cents, currency, status, is_gift, promo_code, device_id, ip, created_at | |
@@ -329,11 +329,11 @@ the submitted values.
 | GET | `/categories` | Public; the six categories (fixed in `catalog.py`) |
 | GET | `/products?category=` | Public; active products, cheapest first |
 | GET | `/products/{slug}` | Public; includes personalization options and supported countries |
-| GET | `/cart` | Lines, subtotal, estimated shipping |
+| GET | `/cart` | Lines, subtotal, live promo and discount; shipping comes from `/cart/quote` |
 | POST | `/cart/items` | `{product_id, quantity, personalization?, voice_message_id?}` |
 | PATCH | `/cart/items/{item_id}` | Quantity or personalization; quantity 0 removes |
 | DELETE | `/cart/items/{item_id}` | |
-| POST | `/cart/promo` | Validate a promo code |
+| PUT / DELETE | `/cart/promo` | `{code}` → applies it to the cart (one answer for unknown, expired, used up; failures rate-limited per IP) / removes it |
 | POST | `/uploads/voice-message` | Returns a presigned upload URL and a `voice_message_id`; max 30 s, 2 MB, audio types only |
 | POST | `/cart/quote` | `{shipments, gift options}` → shipping and total, without creating an order |
 | POST | `/cart/checkout` | Requires login. `{shipments: [{recipient, address_id or address, is_gift, gift_message, hide_prices, delivery_date, item_ids}], gift_card_deliveries: [...]}` → order in `pending_payment` |

@@ -34,7 +34,14 @@ def test_a_visitor_without_a_cart_gets_an_empty_one_and_nothing_is_stored(
     shop: TestClient, sql: Sql
 ) -> None:
     response = shop.get("/api/cart")
-    assert response.json() == {"lines": [], "item_count": 0, "subtotal_cents": 0}
+    assert response.json() == {
+        "lines": [],
+        "item_count": 0,
+        "subtotal_cents": 0,
+        "promo": None,
+        "discount_cents": 0,
+        "items_total_cents": 0,
+    }
     assert CART_COOKIE not in response.cookies
     assert sql("SELECT count(*) FROM carts") == [(0,)]
 

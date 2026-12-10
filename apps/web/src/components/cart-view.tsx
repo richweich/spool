@@ -3,10 +3,12 @@
 import { Minus, Plus } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
-import { useState } from "react";
+import { useId, useState } from "react";
 
-import { type CartLine, MAX_LINE_QUANTITY, useCart } from "@/components/cart-provider";
+import { type Cart, type CartLine, MAX_LINE_QUANTITY, useCart } from "@/components/cart-provider";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { formatPrice } from "@/lib/money";
 
 export function CartView() {
@@ -40,20 +42,118 @@ export function CartView() {
           <CartLineRow key={line.id} line={line} />
         ))}
       </ul>
-      <aside className="flex flex-col gap-4 rounded-xl border bg-card p-5" aria-label="Summary">
-        <dl className="flex items-baseline justify-between gap-4">
+      <Summary cart={cart} />
+    </div>
+  );
+}
+
+function Summary({ cart }: { cart: Cart }) {
+  const { removePromo } = useCart();
+  const [removing, setRemoving] = useState(false);
+  const [removeError, setRemoveError] = useState<string | null>(null);
+
+  async function onRemove() {
+    setRemoving(true);
+    setRemoveError(null);
+    setRemoveError(await removePromo());
+    setRemoving(false);
+  }
+
+  return (
+    <aside className="flex flex-col gap-4 rounded-xl border bg-card p-5" aria-label="Summary">
+      <dl className="flex flex-col gap-2">
+        <div className="flex items-baseline justify-between gap-4">
           <dt className="text-muted-foreground">
             {`Subtotal (${cart.item_count} ${cart.item_count === 1 ? "item" : "items"})`}
           </dt>
-          <dd className="text-lg font-medium tabular-nums">{formatPrice(cart.subtotal_cents)}</dd>
-        </dl>
-        <p className="text-sm text-muted-foreground">Shipping is calculated at checkout.</p>
-        <Button size="lg" disabled>
-          Checkout
+          <dd className="tabular-nums">{formatPrice(cart.subtotal_cents)}</dd>
+        </div>
+        {cart.promo && (
+          <div className="flex items-baseline justify-between gap-4">
+            <dt className="flex min-w-0 items-baseline gap-2 text-muted-foreground">
+              <span className="truncate">{`${cart.promo.code} (${cart.promo.percent_off}% off)`}</span>
+              <Button
+                variant="link"
+                size="sm"
+                className="h-auto px-0 text-xs text-muted-foreground"
+                aria-label={`Remove code ${cart.promo.code}`}
+                disabled={removing}
+                onClick={onRemove}
+              >
+                Remove
+              </Button>
+            </dt>
+            <dd className="tabular-nums">{`−${formatPrice(cart.discount_cents)}`}</dd>
+          </div>
+        )}
+        <div className="flex items-baseline justify-between gap-4 border-t pt-2">
+          <dt className="font-medium">Total</dt>
+          <dd className="text-lg font-medium tabular-nums">
+            {formatPrice(cart.items_total_cents)}
+          </dd>
+        </div>
+      </dl>
+      {removeError && (
+        <p role="alert" className="text-sm text-destructive">
+          {removeError}
+        </p>
+      )}
+      {!cart.promo && <PromoForm />}
+      <p className="text-sm text-muted-foreground">Shipping is calculated at checkout.</p>
+      <Button size="lg" disabled>
+        Checkout
+      </Button>
+      <p className="text-sm text-muted-foreground">Checkout opens soon.</p>
+    </aside>
+  );
+}
+
+function PromoForm() {
+  const { applyPromo } = useCart();
+  const inputId = useId();
+  const errorId = useId();
+  const [code, setCode] = useState("");
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!code.trim()) return;
+    setPending(true);
+    setError(null);
+    // On success the cart has a promo and this form unmounts; only a failure needs state here.
+    const message = await applyPromo(code);
+    if (message) {
+      setError(message);
+      setPending(false);
+    }
+  }
+
+  return (
+    <form className="flex flex-col gap-2" onSubmit={onSubmit}>
+      <Label htmlFor={inputId}>Promo code</Label>
+      <div className="flex gap-2">
+        <Input
+          id={inputId}
+          value={code}
+          onChange={(event) => setCode(event.target.value)}
+          maxLength={32}
+          autoComplete="off"
+          autoCapitalize="characters"
+          spellCheck={false}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? errorId : undefined}
+        />
+        <Button type="submit" variant="outline" disabled={pending || !code.trim()}>
+          Apply
         </Button>
-        <p className="text-sm text-muted-foreground">Checkout opens soon.</p>
-      </aside>
-    </div>
+      </div>
+      {error && (
+        <p id={errorId} role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      )}
+    </form>
   );
 }
 
