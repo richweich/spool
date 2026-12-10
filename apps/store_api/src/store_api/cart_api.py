@@ -1,4 +1,4 @@
-"""The shopping cart: read it, add products to it. Works for visitors and logged-in users.
+"""The shopping cart: read it, add, update and remove lines. Works for visitors and logged-in users.
 
 A logged-in user's cart is keyed by user_id. A visitor's cart is keyed by the SHA-256 of a random
 `spool_cart` cookie, set when their first item is added; GET never creates a cart, so crawlers
@@ -21,7 +21,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Cookie, Depends, Request, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import ColumnElement, select, text, update
+from sqlalchemy import ColumnElement, delete, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -52,6 +52,10 @@ class AddItemRequest(BaseModel):
     product_id: uuid.UUID
     quantity: int = Field(default=1, ge=1, le=MAX_LINE_QUANTITY)
     # Personalization (engraving text, voice messages) arrives in S3; until then lines are plain.
+
+
+class UpdateItemRequest(BaseModel):
+    quantity: int = Field(ge=0, le=MAX_LINE_QUANTITY)  # 0 removes the line
 
 
 class CartLine(BaseModel):
@@ -219,6 +223,72 @@ async def add_item(
             "quantity_limit",
             f"You can have at most {MAX_LINE_QUANTITY} of one item in your cart.",
         )
+    return await _touched(db, cart_id, now)
+
+
+async def _remove_line(db: AsyncSession, cart_id: uuid.UUID, item_id: uuid.UUID) -> bool:
+    """Delete the line if it is in this cart; whether it was."""
+    removed = await db.scalar(
+        delete(CartItem)
+        .where(CartItem.id == item_id, CartItem.cart_id == cart_id)
+        .returning(CartItem.id)
+    )
+    return removed is not None
+
+
+async def _touched(db: AsyncSession, cart_id: uuid.UUID, now: datetime) -> CartOut:
+    """Record the change on the cart (cart age and activity are fraud features), commit, and
+    answer with the new cart."""
     await db.execute(update(Cart).where(Cart.id == cart_id).values(updated_at=now))
     await db.commit()
     return await _cart_view(db, cart_id)
+
+
+def _line_not_found() -> ApiError:
+    return ApiError(404, "cart_item_not_found", "That item is no longer in your cart.")
+
+
+@router.patch("/items/{item_id}", responses={404: {"model": ErrorResponse}})
+async def update_item(
+    item_id: uuid.UUID,
+    body: UpdateItemRequest,
+    db: Db,
+    clock: ClockDep,
+    user: OptionalUser,
+    cart_token: CartToken = None,
+) -> CartOut:
+    """Set a line's quantity; 0 removes it. Lines are looked up within the caller's own open
+    cart, so another cart's line is a 404, the same as one that never existed."""
+    owner = _owner(user, cart_token)
+    cart_id = await _find_open_cart(db, owner) if owner else None
+    if cart_id is None:
+        raise _line_not_found()
+    if body.quantity == 0:
+        found = await _remove_line(db, cart_id, item_id)
+    else:
+        found = (
+            await db.scalar(
+                update(CartItem)
+                .where(CartItem.id == item_id, CartItem.cart_id == cart_id)
+                .values(quantity=body.quantity)
+                .returning(CartItem.id)
+            )
+        ) is not None
+    if not found:
+        raise _line_not_found()
+    return await _touched(db, cart_id, clock.now())
+
+
+@router.delete("/items/{item_id}")
+async def remove_item(
+    item_id: uuid.UUID, db: Db, clock: ClockDep, user: OptionalUser, cart_token: CartToken = None
+) -> CartOut:
+    """Remove a line. Idempotent: removing a line that is already gone (a double click, a retry
+    after a timeout) answers with the cart as it is, not an error."""
+    owner = _owner(user, cart_token)
+    cart_id = await _find_open_cart(db, owner) if owner else None
+    if cart_id is None:
+        return _EMPTY
+    if not await _remove_line(db, cart_id, item_id):
+        return await _cart_view(db, cart_id)
+    return await _touched(db, cart_id, clock.now())
