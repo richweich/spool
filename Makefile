@@ -60,8 +60,10 @@ ifeq ($(PROFILE),core)
 	$(COMPOSE) run --rm --no-deps lakekeeper-init
 endif
 
-down: .env ## Stop the profile, keep data volumes
-	$(COMPOSE) down
+# Every profile, not just PROFILE: after `make up PROFILE=store`, a plain `make down` must not
+# leave the store running.
+down: .env ## Stop every profile's services, keep data volumes
+	$(COMPOSE_ALL) --profile '*' down
 
 ps: .env ## Show service status
 	$(COMPOSE) ps -a
