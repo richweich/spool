@@ -100,10 +100,9 @@ function Summary({ cart }: { cart: Cart }) {
       )}
       {!cart.promo && <PromoForm />}
       <p className="text-sm text-muted-foreground">Shipping is calculated at checkout.</p>
-      <Button size="lg" disabled>
-        Checkout
+      <Button size="lg" asChild>
+        <Link href="/checkout">Checkout</Link>
       </Button>
-      <p className="text-sm text-muted-foreground">Checkout opens soon.</p>
     </aside>
   );
 }

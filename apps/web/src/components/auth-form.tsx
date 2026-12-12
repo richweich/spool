@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useId, useState } from "react";
 
 import { useSession } from "@/components/session-provider";
@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { api } from "@/lib/api/client";
 import { UNREACHABLE, errorMessage } from "@/lib/api/errors";
+import { safeNextPath, withNext } from "@/lib/next-path";
 
 const COPY = {
   login: {
@@ -34,7 +35,16 @@ const COPY = {
 const PASSWORD_MIN = 10;
 const PASSWORD_MAX = 128;
 
-export function AuthForm({ mode }: { mode: "login" | "signup" }) {
+type Mode = "login" | "signup";
+
+/** AuthForm, sent back to `?next=` afterwards. Reads the URL, so it renders in a <Suspense>
+ * whose fallback is a plain <AuthForm>: the same form, which only lacks the way back. */
+export function AuthFormFromUrl({ mode }: { mode: Mode }) {
+  return <AuthForm mode={mode} next={safeNextPath(useSearchParams().get("next"))} />;
+}
+
+/** Log in or sign up, then go to `next` (a path already checked by safeNextPath) or home. */
+export function AuthForm({ mode, next = null }: { mode: Mode; next?: string | null }) {
   const copy = COPY[mode];
   const router = useRouter();
   const { session, setUser } = useSession();
@@ -44,8 +54,8 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
 
   // Already signed in (a bookmark, the back button): nothing to do here.
   useEffect(() => {
-    if (session.status === "signed-in" && !pending) router.replace("/");
-  }, [session.status, pending, router]);
+    if (session.status === "signed-in" && !pending) router.replace(next ?? "/");
+  }, [session.status, pending, router, next]);
 
   async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -60,7 +70,7 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
           : await api.POST("/api/auth/signup", { body });
       if (data) {
         setUser(data);
-        router.push("/");
+        router.push(next ?? "/");
         return; // keep the button disabled until the next page renders
       }
       setError(errorMessage(error));
@@ -129,7 +139,7 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
       <p className="text-sm text-muted-foreground">
         {copy.switchText}{" "}
         <Link
-          href={copy.switchLink.href}
+          href={withNext(copy.switchLink.href, next)}
           className="font-medium text-foreground underline underline-offset-4"
         >
           {copy.switchLink.label}

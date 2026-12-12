@@ -1,0 +1,418 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useId, useState } from "react";
+
+import { type Cart, useCart } from "@/components/cart-provider";
+import { useSession } from "@/components/session-provider";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { NativeSelect } from "@/components/ui/native-select";
+import { api } from "@/lib/api/client";
+import { errorMessage, UNREACHABLE } from "@/lib/api/errors";
+import type { components } from "@/lib/api/schema";
+import { formatPrice } from "@/lib/money";
+import { withNext } from "@/lib/next-path";
+
+export type Address = components["schemas"]["AddressOut"];
+type Country = components["schemas"]["CountryOut"];
+type Quote = components["schemas"]["Quote"];
+
+type Loaded<T> = { status: "loading" } | { status: "ready"; data: T } | { status: "error" };
+
+async function load<T>(
+  call: () => Promise<{ data?: T }>,
+): Promise<Loaded<T>> {
+  try {
+    const { data } = await call();
+    return data ? { status: "ready", data } : { status: "error" };
+  } catch {
+    return { status: "error" };
+  }
+}
+
+/** Checkout, step one: where it goes and what it costs. Payment comes next (Stripe, later in S2). */
+export function CheckoutView() {
+  const { session } = useSession();
+  const { state } = useCart();
+
+  if (session.status === "loading" || state.status === "loading") return <CheckoutSkeleton />;
+  if (state.status === "error") return <Failed what="your cart" />;
+  // Before the login prompt: "log in, your cart comes with you" means nothing for an empty cart.
+  if (state.cart.item_count === 0) {
+    return (
+      <div className="flex flex-col items-start gap-4">
+        <p className="text-muted-foreground">Your cart is empty.</p>
+        <Button asChild>
+          <Link href="/">Browse gifts</Link>
+        </Button>
+      </div>
+    );
+  }
+  if (session.status === "signed-out") return <LogInFirst />;
+  return <Checkout cart={state.cart} />;
+}
+
+function LogInFirst() {
+  return (
+    <div className="flex max-w-md flex-col items-start gap-4">
+      <p className="text-muted-foreground">
+        Log in to check out. Your cart comes with you.
+      </p>
+      <div className="flex flex-wrap gap-3">
+        <Button asChild>
+          <Link href={withNext("/login", "/checkout")}>Log in</Link>
+        </Button>
+        <Button asChild variant="outline">
+          <Link href={withNext("/signup", "/checkout")}>Create an account</Link>
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function Failed({ what }: { what: string }) {
+  return (
+    <p role="alert" className="text-muted-foreground">
+      {`We couldn't load ${what}. Please try again in a moment.`}
+    </p>
+  );
+}
+
+type QuoteState = { addressId: string; basis: Cart; quote?: Quote; error?: string };
+
+function Checkout({ cart }: { cart: Cart }) {
+  const [addresses, setAddresses] = useState<Loaded<Address[]>>({ status: "loading" });
+  const [countries, setCountries] = useState<Loaded<Country[]>>({ status: "loading" });
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [quoted, setQuoted] = useState<QuoteState | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const signal = controller.signal;
+    void load(() => api.GET("/api/addresses", { signal })).then((next) => {
+      if (!signal.aborted) setAddresses(next);
+    });
+    void load(() => api.GET("/api/countries", { signal })).then((next) => {
+      if (!signal.aborted) setCountries(next);
+    });
+    return () => controller.abort();
+  }, []);
+
+  const saved = addresses.status === "ready" ? addresses.data : [];
+  // The newest address until the customer picks one: usually the one they just used.
+  const addressId = saved.some((a) => a.id === selectedId) ? selectedId : (saved[0]?.id ?? null);
+
+  // Quote again whenever the address or the cart changes. The numbers come from the server, the
+  // same way checkout will compute them, so the page never adds up prices itself.
+  useEffect(() => {
+    if (!addressId) return;
+    const controller = new AbortController();
+    const settle = (result: Omit<QuoteState, "addressId" | "basis">) => {
+      if (!controller.signal.aborted) setQuoted({ addressId, basis: cart, ...result });
+    };
+    api
+      .POST("/api/cart/quote", { body: { address_id: addressId }, signal: controller.signal })
+      .then(({ data, error }) => settle(data ? { quote: data } : { error: errorMessage(error) }))
+      .catch(() => settle({ error: UNREACHABLE }));
+    return () => controller.abort();
+  }, [addressId, cart]);
+
+  const current =
+    quoted && quoted.addressId === addressId && quoted.basis === cart ? quoted : null;
+
+  function onSaved(address: Address) {
+    setAddresses({ status: "ready", data: [address, ...saved.filter((a) => a.id !== address.id)] });
+    setSelectedId(address.id);
+    setAdding(false);
+  }
+
+  const countryName = (code: string) =>
+    (countries.status === "ready" && countries.data.find((c) => c.code === code)?.name) || code;
+
+  return (
+    <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_22rem] lg:items-start">
+      <section className="flex min-w-0 flex-col gap-5" aria-labelledby="ship-to">
+        <h2 id="ship-to" className="text-xl font-semibold">
+          Ship to
+        </h2>
+        {addresses.status === "loading" && <AddressesSkeleton />}
+        {addresses.status === "error" && <Failed what="your addresses" />}
+        {addresses.status === "ready" && saved.length > 0 && (
+          <fieldset className="flex flex-col gap-3">
+            <legend className="sr-only">Saved addresses</legend>
+            {saved.map((address) => (
+              <label
+                key={address.id}
+                className="flex cursor-pointer gap-3 rounded-lg border p-4 transition-colors hover:bg-muted/50 has-[:checked]:border-primary has-[:checked]:bg-muted/40 has-[:focus-visible]:ring-[3px] has-[:focus-visible]:ring-ring/50"
+              >
+                <input
+                  type="radio"
+                  name="address"
+                  value={address.id}
+                  checked={address.id === addressId}
+                  onChange={() => setSelectedId(address.id)}
+                  className="mt-1 size-4 shrink-0 accent-primary"
+                />
+                <AddressLines address={address} country={countryName(address.country)} />
+              </label>
+            ))}
+          </fieldset>
+        )}
+        {addresses.status === "ready" &&
+          (adding || saved.length === 0 ? (
+            <AddressForm
+              countries={countries.status === "ready" ? countries.data : []}
+              onSaved={onSaved}
+              onCancel={saved.length > 0 ? () => setAdding(false) : undefined}
+            />
+          ) : (
+            <Button variant="outline" className="self-start" onClick={() => setAdding(true)}>
+              Add a new address
+            </Button>
+          ))}
+      </section>
+      <OrderSummary cart={cart} quoted={addressId ? current : null} waiting={!!addressId && !current} />
+    </div>
+  );
+}
+
+function AddressLines({ address, country }: { address: Address; country: string }) {
+  const street = [address.line1, address.line2].filter(Boolean).join(", ");
+  const place = [address.city, address.region, address.postal_code].filter(Boolean).join(", ");
+  return (
+    <span className="flex min-w-0 flex-col text-sm">
+      <span className="font-medium">{address.name}</span>
+      <span className="break-words text-muted-foreground">{street}</span>
+      <span className="break-words text-muted-foreground">{place}</span>
+      <span className="text-muted-foreground">{country}</span>
+    </span>
+  );
+}
+
+const FIELDS = [
+  { name: "name", label: "Full name", autoComplete: "shipping name", maxLength: 100 },
+  { name: "line1", label: "Address", autoComplete: "shipping address-line1", maxLength: 200 },
+  {
+    name: "line2",
+    label: "Apartment, suite, etc. (optional)",
+    autoComplete: "shipping address-line2",
+    maxLength: 200,
+    optional: true,
+  },
+  { name: "city", label: "City", autoComplete: "shipping address-level2", maxLength: 100 },
+  {
+    name: "region",
+    label: "State or province (optional)",
+    autoComplete: "shipping address-level1",
+    maxLength: 100,
+    optional: true,
+  },
+  { name: "postal_code", label: "Postal code", autoComplete: "shipping postal-code", maxLength: 20 },
+] as const;
+
+function AddressForm({
+  countries,
+  onSaved,
+  onCancel,
+}: {
+  countries: Country[];
+  onSaved: (address: Address) => void;
+  onCancel?: () => void;
+}) {
+  const formId = useId();
+  const errorId = useId();
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const field = (name: string) => String(form.get(name) ?? "");
+    const body = {
+      name: field("name"),
+      line1: field("line1"),
+      line2: field("line2") || null,
+      city: field("city"),
+      region: field("region") || null,
+      postal_code: field("postal_code"),
+      country: field("country") as Address["country"],
+    };
+    setPending(true);
+    setError(null);
+    try {
+      const { data, error } = await api.POST("/api/addresses", { body });
+      if (data) {
+        onSaved(data);
+        return; // this form unmounts
+      }
+      setError(errorMessage(error));
+    } catch {
+      setError(UNREACHABLE);
+    }
+    setPending(false);
+  }
+
+  return (
+    <form
+      className="flex flex-col gap-4 rounded-lg border p-4 sm:p-5"
+      onSubmit={onSubmit}
+      onInput={() => setError(null)}
+      aria-label="New address"
+      aria-describedby={error ? errorId : undefined}
+    >
+      <div className="grid gap-4 sm:grid-cols-2">
+        {FIELDS.map((f) => (
+          <div
+            key={f.name}
+            className={
+              f.name === "name" || f.name === "line1" || f.name === "line2"
+                ? "flex flex-col gap-2 sm:col-span-2"
+                : "flex flex-col gap-2"
+            }
+          >
+            <Label htmlFor={`${formId}-${f.name}`}>{f.label}</Label>
+            <Input
+              id={`${formId}-${f.name}`}
+              name={f.name}
+              autoComplete={f.autoComplete}
+              maxLength={f.maxLength}
+              required={!("optional" in f)}
+            />
+          </div>
+        ))}
+        <div className="flex flex-col gap-2">
+          <Label htmlFor={`${formId}-country`}>Country</Label>
+          <NativeSelect
+            id={`${formId}-country`}
+            name="country"
+            autoComplete="shipping country"
+            required
+            defaultValue=""
+          >
+            <option value="" disabled>
+              Choose a country
+            </option>
+            {countries.map((c) => (
+              <option key={c.code} value={c.code}>
+                {c.name}
+              </option>
+            ))}
+          </NativeSelect>
+        </div>
+      </div>
+      {error && (
+        <p id={errorId} role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      )}
+      <div className="flex flex-wrap gap-3">
+        <Button type="submit" disabled={pending}>
+          {pending ? "Saving…" : "Save address"}
+        </Button>
+        {onCancel && (
+          <Button type="button" variant="ghost" onClick={onCancel} disabled={pending}>
+            Cancel
+          </Button>
+        )}
+      </div>
+    </form>
+  );
+}
+
+function OrderSummary({
+  cart,
+  quoted,
+  waiting,
+}: {
+  cart: Cart;
+  quoted: QuoteState | null;
+  waiting: boolean;
+}) {
+  const quote = quoted?.quote;
+  // The quote's own copy of the cart when there is one, so every number comes from one answer.
+  const shown = quote?.cart ?? cart;
+  const lines = shown.lines.filter((line) => line.available);
+  const skipped = shown.lines.length - lines.length;
+
+  return (
+    <aside className="flex flex-col gap-4 rounded-xl border bg-card p-5" aria-label="Order summary">
+      <h2 className="font-semibold">Order summary</h2>
+      <ul className="flex flex-col gap-2 text-sm">
+        {lines.map((line) => (
+          <li key={line.id} className="flex items-baseline justify-between gap-4">
+            <span className="min-w-0">
+              {line.product.title}
+              <span className="text-muted-foreground">{` × ${line.quantity}`}</span>
+            </span>
+            <span className="tabular-nums">{formatPrice(line.line_total_cents)}</span>
+          </li>
+        ))}
+      </ul>
+      {skipped > 0 && (
+        <p className="text-sm text-muted-foreground">
+          {`${skipped === 1 ? "One item is" : `${skipped} items are`} no longer available and won't be ordered.`}
+        </p>
+      )}
+      <dl className="flex flex-col gap-2 border-t pt-4 text-sm">
+        <Row term="Subtotal" value={formatPrice(shown.subtotal_cents)} />
+        {shown.promo && (
+          <Row
+            term={`${shown.promo.code} (${shown.promo.percent_off}% off)`}
+            value={`−${formatPrice(shown.discount_cents)}`}
+          />
+        )}
+        <Row
+          term="Shipping"
+          value={quote ? formatPrice(quote.shipping_cents) : waiting ? "…" : "Choose an address"}
+          muted={!quote}
+        />
+        <div className="flex items-baseline justify-between gap-4 border-t pt-2">
+          <dt className="text-base font-medium">Total</dt>
+          <dd className="text-lg font-medium tabular-nums" aria-busy={waiting || undefined}>
+            {quote ? formatPrice(quote.total_cents) : "-"}
+          </dd>
+        </div>
+      </dl>
+      {quoted?.error && (
+        <p role="alert" className="text-sm text-destructive">
+          {quoted.error}
+        </p>
+      )}
+      <Button size="lg" disabled>
+        Place order
+      </Button>
+      <p className="text-sm text-muted-foreground">Payment opens soon.</p>
+    </aside>
+  );
+}
+
+function Row({ term, value, muted }: { term: string; value: string; muted?: boolean }) {
+  return (
+    <div className="flex items-baseline justify-between gap-4">
+      <dt className="min-w-0 text-muted-foreground">{term}</dt>
+      <dd className={muted ? "text-right text-muted-foreground" : "tabular-nums"}>{value}</dd>
+    </div>
+  );
+}
+
+function AddressesSkeleton() {
+  return (
+    <div className="flex flex-col gap-3" aria-hidden>
+      {[0, 1].map((i) => (
+        <div key={i} className="h-24 animate-pulse rounded-lg bg-muted" />
+      ))}
+    </div>
+  );
+}
+
+function CheckoutSkeleton() {
+  return (
+    <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_22rem]" aria-hidden>
+      <AddressesSkeleton />
+      <div className="h-64 animate-pulse rounded-xl bg-muted" />
+    </div>
+  );
+}
