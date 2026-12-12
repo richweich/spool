@@ -29,6 +29,9 @@ typecheck: ## mypy strict
 test: ## pytest
 	uv run --locked --all-packages pytest
 
+stripe-check: .env ## StripeProvider against the real Stripe sandbox (STORE_STRIPE_SECRET_KEY in .env)
+	uv run --locked --all-packages --env-file .env pytest -m stripe_sandbox apps/store_api/tests
+
 web-check: ## apps/web: generated API types current, ESLint, TypeScript, Vitest, production build
 	pnpm --dir apps/web api:check
 	pnpm --dir apps/web lint

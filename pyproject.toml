@@ -50,8 +50,12 @@ files = ["src", "tests", "apps/store_api/src", "apps/store_api/tests"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests", "apps/store_api/tests"]
-addopts = ["--strict-markers", "--strict-config", "-ra"]
-markers = ["integration: needs Docker (starts real dependencies with testcontainers)"]
+# Sandbox tests call the real Stripe API with a key from .env: opt-in, `make stripe-check`.
+addopts = ["--strict-markers", "--strict-config", "-ra", "-m", "not stripe_sandbox"]
+markers = [
+    "integration: needs Docker (starts real dependencies with testcontainers)",
+    "stripe_sandbox: calls the Stripe sandbox (needs STORE_STRIPE_SECRET_KEY in .env)",
+]
 
 [tool.uv]
 required-version = "==0.13.9"

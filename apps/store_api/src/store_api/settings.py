@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import SecretStr
+from pydantic import SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import URL
 
@@ -30,9 +30,12 @@ class Settings(BaseSettings):
     # would make the hashes reversible. Rotating it breaks joins with older rows.
     identifier_hmac_key: SecretStr
 
-    # Who takes the money: "fake" for tests and local dev without Stripe keys (S7: backfill).
-    # No default: a deployment that forgot to choose must fail to start, not accept every card.
-    payment_provider: Literal["fake"]
+    # Who takes the money: "stripe" (sandbox), or "fake" for tests and local dev without Stripe
+    # keys (S7: backfill). No default: a deployment that forgot to choose must fail to start,
+    # not accept every card.
+    payment_provider: Literal["fake", "stripe"]
+    # Sandbox keys only (sk_test_...): a live key is refused at startup.
+    stripe_secret_key: SecretStr | None = None
 
     # Rate limits (fixed windows in Redis). If Redis is unreachable, requests are allowed
     # (fail open) and counted in ratelimit_unavailable_total.
@@ -50,6 +53,17 @@ class Settings(BaseSettings):
     # load balancer in front of the web app, the rightmost entry is the client it saw. Entries
     # further left were sent by the client and can be anything.
     trusted_proxy_hops: int = 1
+
+    @model_validator(mode="after")
+    def _stripe_sandbox_only(self) -> "Settings":
+        # Empty counts as unset: Compose passes STORE_STRIPE_SECRET_KEY through even when blank.
+        key = self.stripe_secret_key.get_secret_value() if self.stripe_secret_key else None
+        key = key or None
+        if key is not None and not key.startswith("sk_test_"):
+            raise ValueError("stripe_secret_key must be a sandbox key (sk_test_...)")
+        if self.payment_provider == "stripe" and key is None:
+            raise ValueError("payment_provider=stripe needs stripe_secret_key")
+        return self
 
     def database_url(self) -> URL:
         # URL.create escapes special characters and masks the password when printed.
