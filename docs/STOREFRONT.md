@@ -252,7 +252,7 @@ dates all use it too.
 | `voice_messages` | id, user_id, object_key, duration_s, content_type, status (`uploaded`/`valid`/`rejected`) | Checked by the worker |
 | `orders` | id, user_id, cart_id, subtotal_cents, shipping_cents, discount_cents, gift_card_cents, total_cents, card_amount_cents, currency, status, is_gift, promo_code, device_id, ip, created_at | |
 | `order_items` | id, order_id, product_id, quantity, unit_price_cents, personalization, voice_message_id, shipment_id | Price snapshot |
-| `shipments` | id, order_id, recipient_name, address (snapshot), address_hash, country, is_gift, gift_message, hide_prices, delivery_date, method, status, shipped_at, delivered_at | Up to two per order |
+| `shipments` | id, order_id, recipient_name, address (snapshot), address_hash, country, is_gift, gift_message, hide_prices, delivery_date, method, status, shipped_at, delivered_at | Up to two per order. S2 has the address snapshot, `shipping_cents` and `status`; S3 adds the gift and delivery columns. Items reach their shipment by a composite FK, so a shipment always belongs to the item's own order |
 | `gift_cards` | id, code_hash, code_last4, initial_cents, balance_cents, purchaser_order_id, recipient_email_hash, send_at, status | Codes stored hashed, shown once |
 | `gift_card_ledger` | gift_card_id, order_id, amount_cents, type (`reserve`/`spend`/`release`/`void`), at | Balance = sum of ledger; never update balances in place |
 | `payments` | id, order_id, provider, provider_payment_id, status, card_brand, card_country, card_fingerprint_hash, decline_code, captured_at | No card numbers, ever |
