@@ -7,7 +7,6 @@ from the injected Clock instead (ADR-0006).
 Every signup and login attempt is recorded in login_events, with the device and IP it came from.
 """
 
-import ipaddress
 import secrets
 import uuid
 from dataclasses import dataclass
@@ -27,7 +26,7 @@ from store_api.devices import touch_device
 from store_api.errors import ApiError, ErrorResponse
 from store_api.hashing import keyed_hash, sha256_hex
 from store_api.models import LoginEvent, Session, User
-from store_api.net import client_ip
+from store_api.net import client_ip, stored_client_ip
 from store_api.passwords import hash_password, needs_rehash, verify_password
 from store_api.ratelimit import Limit, RateLimiter
 from store_api.settings import Settings
@@ -116,11 +115,7 @@ def _client_ip(request: Request) -> str:
 
 
 def _stored_ip(request: Request) -> str | None:
-    """The client IP for an INET column, or None when it isn't one (e.g. the test client)."""
-    try:
-        return str(ipaddress.ip_address(_client_ip(request)))
-    except ValueError:
-        return None
+    return stored_client_ip(request, _settings(request).trusted_proxy_hops)
 
 
 def _record_attempt(

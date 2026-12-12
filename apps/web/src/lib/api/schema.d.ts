@@ -305,6 +305,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cart/checkout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Checkout
+         * @description Create an order for the cart, shipped to one of the user's addresses, waiting for payment.
+         *
+         *     Checking out again (back button, a second tab, a changed address) replaces an order that is
+         *     still waiting for payment, so the newest attempt is the one that gets paid.
+         */
+        post: operations["checkout_api_cart_checkout_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/countries": {
         parameters: {
             query?: never;
@@ -478,6 +501,16 @@ export interface components {
             /** Blurb */
             blurb: string;
         };
+        /** CheckoutRequest */
+        CheckoutRequest: {
+            /**
+             * Address Id
+             * Format: uuid
+             */
+            address_id: string;
+            /** Expected Total Cents */
+            expected_total_cents: number;
+        };
         /** CountryOut */
         CountryOut: {
             /**
@@ -527,6 +560,45 @@ export interface components {
             email: string;
             /** Role */
             role: string;
+        };
+        /** OrderItemOut */
+        OrderItemOut: {
+            /**
+             * Product Id
+             * Format: uuid
+             */
+            product_id: string;
+            /** Title */
+            title: string;
+            /** Quantity */
+            quantity: number;
+            /** Unit Price Cents */
+            unit_price_cents: number;
+        };
+        /** OrderOut */
+        OrderOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Status */
+            status: string;
+            /** Items */
+            items: components["schemas"]["OrderItemOut"][];
+            ship_to: components["schemas"]["AddressOut"];
+            /** Subtotal Cents */
+            subtotal_cents: number;
+            /** Promo Code */
+            promo_code: string | null;
+            /** Discount Cents */
+            discount_cents: number;
+            /** Shipping Cents */
+            shipping_cents: number;
+            /** Total Cents */
+            total_cents: number;
+            /** Currency */
+            currency: string;
         };
         /** ProductDetail */
         ProductDetail: {
@@ -1301,6 +1373,68 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Quote"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationErrorResponse"];
+                };
+            };
+        };
+    };
+    checkout_api_cart_checkout_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: {
+                spool_session?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CheckoutRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrderOut"];
                 };
             };
             /** @description Unauthorized */

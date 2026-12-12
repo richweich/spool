@@ -136,7 +136,13 @@ dedupe on `event_id`.
    - flower delivery date; gift card recipient email and send date.
    The server validates countries, dates, and personalization, computes **shipping, discounts,
    and totals itself** (never from the client), and snapshots everything into an order with line
-   items and shipments, in `pending_payment`. The cart is marked `checked_out`.
+   items and shipments, in `pending_payment`. The client sends the total it was quoted; if the
+   server's differs (a price changed, a promo code ran out), checkout refuses with
+   `total_changed` instead of charging an amount the customer never saw. A promo code's use is
+   **reserved** here and given back if the order is canceled or declined.
+   The cart **stays `open`** until an order is paid (ADR-0011): each order is one attempt, and a
+   declined customer keeps their basket. Checking out again cancels a `pending_payment` order on
+   the same cart first; an order further along (`requires_action`, `in_review`) is not replaced.
 2. **Gift card redemption** (optional, before paying): `POST /orders/{id}/gift-card` applies a code.
    The balance is **reserved**, not spent, until payment succeeds. If it covers the total, no
    card payment is needed (still goes through `/decide`).
@@ -337,7 +343,7 @@ the submitted values.
 | PUT / DELETE | `/cart/promo` | `{code}` → applies it to the cart (one answer for unknown, expired, used up; failures rate-limited per IP) / removes it |
 | POST | `/uploads/voice-message` | Returns a presigned upload URL and a `voice_message_id`; max 30 s, 2 MB, audio types only |
 | POST | `/cart/quote` | Requires login. `{address_id}` → cart, shipping and total, without creating an order (S3: `{shipments, gift options}`) |
-| POST | `/cart/checkout` | Requires login. `{shipments: [{recipient, address_id or address, is_gift, gift_message, hide_prices, delivery_date, item_ids}], gift_card_deliveries: [...]}` → order in `pending_payment` |
+| POST | `/cart/checkout` | Requires login. S2: `{address_id, expected_total_cents}` → order in `pending_payment` (409 `total_changed`, `order_in_progress`, `cart_empty`). S3: `{shipments: [{recipient, address_id or address, is_gift, gift_message, hide_prices, delivery_date, item_ids}], gift_card_deliveries: [...]}` |
 | POST | `/buy-now` | `{product_id, ...}` → one-item checkout |
 
 **Payment, orders, gift cards**
