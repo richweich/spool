@@ -10,6 +10,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Identity,
     Index,
     String,
@@ -367,3 +368,69 @@ class CartItem(Base):
     personalization: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     # voice_message_id arrives with the voice_messages table (S3).
     added_at: Mapped[datetime]
+
+
+SHIPMENT_STATUSES = ("pending", "on_hold", "processing", "shipped", "delivered", "canceled")
+
+
+class Shipment(Base):
+    """One box going to one address. S2 orders have exactly one (ship to me); gifting (S3) adds a
+    second for split pairs, and recipient, gift message and delivery date columns.
+
+    The address is copied in, not referenced: the saved address can be deleted later, but where an
+    order went must not change. `address_hash` is the saved address's `normalized_hash`, so
+    "how many accounts ship to this place" is a query over shipments, the reshipper signal.
+    """
+
+    __tablename__ = "shipments"
+    __table_args__ = (
+        CheckConstraint(_in("country", COUNTRY_CODES), name="shipments_country_supported"),
+        CheckConstraint("shipping_cents >= 0", name="shipments_shipping_non_negative"),
+        CheckConstraint(_in("status", SHIPMENT_STATUSES), name="shipments_status_valid"),
+        # The target of order_items' composite foreign key: an item's shipment must belong to
+        # the item's own order, enforced by the database rather than trusted to checkout code.
+        UniqueConstraint("id", "order_id", name="shipments_id_order_id_key"),
+        Index("shipments_order_id_idx", "order_id"),
+        Index("shipments_address_hash_idx", "address_hash"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, server_default=func.gen_random_uuid())
+    # CASCADE: a shipment is part of its order. Orders themselves are never deleted.
+    order_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orders.id", ondelete="CASCADE"))
+    recipient_name: Mapped[str] = mapped_column(String(100))
+    line1: Mapped[str] = mapped_column(String(200))
+    line2: Mapped[str | None] = mapped_column(String(200))
+    city: Mapped[str] = mapped_column(String(100))
+    region: Mapped[str | None] = mapped_column(String(100))
+    postal_code: Mapped[str] = mapped_column(String(20))
+    country: Mapped[str] = mapped_column(String(2))
+    address_hash: Mapped[str] = mapped_column(String(64))
+    shipping_cents: Mapped[int]  # this shipment's flat price (ADR-0010)
+    status: Mapped[str] = mapped_column(server_default="pending")
+    created_at: Mapped[datetime]
+
+
+class OrderItem(Base):
+    """A line of an order, with the price it was sold at. Products are never deleted, but their
+    prices change: the order keeps what the customer actually paid."""
+
+    __tablename__ = "order_items"
+    __table_args__ = (
+        CheckConstraint("quantity > 0", name="order_items_quantity_positive"),
+        CheckConstraint("unit_price_cents >= 0", name="order_items_unit_price_non_negative"),
+        ForeignKeyConstraint(
+            ["shipment_id", "order_id"],
+            ["shipments.id", "shipments.order_id"],
+            name="order_items_shipment_same_order_fkey",
+        ),
+        Index("order_items_order_id_idx", "order_id"),
+        Index("order_items_shipment_id_idx", "shipment_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, server_default=func.gen_random_uuid())
+    order_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orders.id", ondelete="CASCADE"))
+    product_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("products.id", ondelete="RESTRICT"))
+    # Null only for items that don't ship: e-gift cards (S4). Every S2 item has one.
+    shipment_id: Mapped[uuid.UUID | None]
+    quantity: Mapped[int]
+    unit_price_cents: Mapped[int]
