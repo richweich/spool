@@ -24,17 +24,19 @@ from sqlalchemy import ColumnElement, delete, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from store_api.auth import OptionalUser
+from store_api.addresses_api import AddressOut
+from store_api.auth import CurrentUser, OptionalUser
 from store_api.carts import CART_COOKIE, MAX_LINE_QUANTITY, discount_cents, live_promo
 from store_api.catalog_api import ProductSummary
 from store_api.clock import Clock, get_clock
 from store_api.db import get_db
 from store_api.errors import ApiError, ErrorResponse
 from store_api.hashing import sha256_hex
-from store_api.models import Cart, CartItem, Product, User
+from store_api.models import Address, Cart, CartItem, Product, User
 from store_api.net import client_ip
 from store_api.ratelimit import Limit, RateLimiter
 from store_api.settings import Settings
+from store_api.shipping import shipping_cents
 from store_api.tokens import is_token, new_token
 
 # Long enough that a visitor coming back next week still finds their cart; refreshed on each add.
@@ -84,6 +86,19 @@ class CartOut(BaseModel):
     promo: AppliedPromo | None
     discount_cents: int
     items_total_cents: int  # subtotal minus discount; shipping comes with /cart/quote
+
+
+class QuoteRequest(BaseModel):
+    # One shipment to one saved address for now; S3 turns this into a list of shipments, each
+    # with its own recipient, items and gift options.
+    address_id: uuid.UUID
+
+
+class Quote(BaseModel):
+    cart: CartOut
+    ship_to: AddressOut
+    shipping_cents: int
+    total_cents: int  # items total plus shipping: what checkout will charge if nothing changes
 
 
 _EMPTY = CartOut(
@@ -377,3 +392,36 @@ async def remove_promo(
     now = clock.now()
     await db.execute(update(Cart).where(Cart.id == cart_id).values(promo_code=None))
     return await _touched(db, cart_id, now)
+
+
+@router.post(
+    "/quote",
+    responses={
+        401: {"model": ErrorResponse},
+        404: {"model": ErrorResponse},
+        409: {"model": ErrorResponse},
+    },
+)
+async def quote(body: QuoteRequest, db: Db, clock: ClockDep, user: CurrentUser) -> Quote:
+    """What the cart costs shipped to one of the user's addresses, without creating an order.
+
+    The browser never adds up prices: it shows these numbers, and checkout recomputes them the
+    same way, so a stale page can't decide what gets charged. POST because the body will grow
+    (S3 shipments), not because anything changes; nothing is written.
+    """
+    address = await db.scalar(
+        select(Address).where(Address.id == body.address_id, Address.user_id == user.id)
+    )
+    if address is None:  # someone else's address looks the same as one that doesn't exist
+        raise ApiError(404, "address_not_found", "We couldn't find that address.")
+    cart_id = await _find_open_cart(db, _Owner(user_id=user.id))
+    cart = await _cart_view(db, cart_id, clock.now())
+    if cart.item_count == 0:
+        raise ApiError(409, "cart_empty", "Add something to your cart first.")
+    shipping = shipping_cents(address.country)
+    return Quote(
+        cart=cart,
+        ship_to=AddressOut.model_validate(address, from_attributes=True),
+        shipping_cents=shipping,
+        total_cents=cart.items_total_cents + shipping,
+    )

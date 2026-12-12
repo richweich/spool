@@ -336,7 +336,7 @@ the submitted values.
 | DELETE | `/cart/items/{item_id}` | |
 | PUT / DELETE | `/cart/promo` | `{code}` → applies it to the cart (one answer for unknown, expired, used up; failures rate-limited per IP) / removes it |
 | POST | `/uploads/voice-message` | Returns a presigned upload URL and a `voice_message_id`; max 30 s, 2 MB, audio types only |
-| POST | `/cart/quote` | `{shipments, gift options}` → shipping and total, without creating an order |
+| POST | `/cart/quote` | Requires login. `{address_id}` → cart, shipping and total, without creating an order (S3: `{shipments, gift options}`) |
 | POST | `/cart/checkout` | Requires login. `{shipments: [{recipient, address_id or address, is_gift, gift_message, hide_prices, delivery_date, item_ids}], gift_card_deliveries: [...]}` → order in `pending_payment` |
 | POST | `/buy-now` | `{product_id, ...}` → one-item checkout |
 
