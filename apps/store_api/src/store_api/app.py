@@ -13,6 +13,7 @@ from store_api import (
     auth,
     cart_api,
     catalog_api,
+    checkout_api,
     csrf,
     devices,
     errors,
@@ -64,6 +65,7 @@ def create_app(settings: Settings | None = None, clock: Clock | None = None) -> 
     app.include_router(auth.router)
     app.include_router(catalog_api.router)
     app.include_router(cart_api.router)
+    app.include_router(checkout_api.router)
     app.include_router(addresses_api.router)
     return app
 

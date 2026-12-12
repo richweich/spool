@@ -107,7 +107,7 @@ _EMPTY = CartOut(
 
 
 @dataclass(frozen=True)
-class _Owner:
+class CartOwner:
     """Who a cart belongs to: exactly one of the two, like the carts_one_owner CHECK."""
 
     user_id: uuid.UUID | None = None
@@ -119,12 +119,12 @@ class _Owner:
         return Cart.guest_token_hash == self.guest_token_hash
 
 
-def _owner(user: User | None, cart_token: str | None) -> _Owner | None:
+def _owner(user: User | None, cart_token: str | None) -> CartOwner | None:
     """The cart owner for this request, or None for a visitor who has no cart yet."""
     if user is not None:
-        return _Owner(user_id=user.id)
+        return CartOwner(user_id=user.id)
     if is_token(cart_token):
-        return _Owner(guest_token_hash=sha256_hex(cart_token))
+        return CartOwner(guest_token_hash=sha256_hex(cart_token))
     return None
 
 
@@ -141,14 +141,14 @@ def _set_cart_cookie(request: Request, response: Response, token: str) -> None:
     )
 
 
-async def _find_open_cart(db: AsyncSession, owner: _Owner) -> uuid.UUID | None:
+async def find_open_cart(db: AsyncSession, owner: CartOwner) -> uuid.UUID | None:
     cart_id: uuid.UUID | None = await db.scalar(
         select(Cart.id).where(owner.owns(), Cart.status == "open")
     )
     return cart_id
 
 
-async def _open_cart(db: AsyncSession, owner: _Owner, now: datetime) -> uuid.UUID:
+async def _open_cart(db: AsyncSession, owner: CartOwner, now: datetime) -> uuid.UUID:
     """The owner's open cart, created if there is none. Safe under concurrent first adds: the
     loser's insert hits the partial unique index and does nothing, then both read the winner's."""
     owner_column = Cart.user_id if owner.user_id is not None else Cart.guest_token_hash
@@ -164,13 +164,15 @@ async def _open_cart(db: AsyncSession, owner: _Owner, now: datetime) -> uuid.UUI
         # only when it can see that this predicate implies the index's own WHERE clause.
         .on_conflict_do_nothing(index_elements=[owner_column], index_where=text("status = 'open'"))
     )
-    cart_id = await _find_open_cart(db, owner)
+    cart_id = await find_open_cart(db, owner)
     if cart_id is None:  # only if the cart was checked out between the two statements
         raise ApiError(409, "cart_changed", "Your cart just changed. Please try again.")
     return cart_id
 
 
-async def _cart_view(db: AsyncSession, cart_id: uuid.UUID | None, now: datetime) -> CartOut:
+async def cart_view(db: AsyncSession, cart_id: uuid.UUID | None, now: datetime) -> CartOut:
+    """The cart priced at `now`. The quote and checkout price it with this same function, so
+    what the customer is shown and what an order records can't drift apart."""
     if cart_id is None:
         return _EMPTY
     rows = (
@@ -212,8 +214,8 @@ async def get_cart(
 ) -> CartOut:
     """The current cart; empty (and never created) for a visitor who hasn't added anything."""
     owner = _owner(user, cart_token)
-    cart_id = await _find_open_cart(db, owner) if owner else None
-    return await _cart_view(db, cart_id, clock.now())
+    cart_id = await find_open_cart(db, owner) if owner else None
+    return await cart_view(db, cart_id, clock.now())
 
 
 @router.post(
@@ -235,10 +237,10 @@ async def add_item(
         raise ApiError(404, "product_not_found", "We couldn't find that product.")
 
     if user is not None:
-        owner = _Owner(user_id=user.id)
+        owner = CartOwner(user_id=user.id)
     else:
         token = cart_token if is_token(cart_token) else new_token()
-        owner = _Owner(guest_token_hash=sha256_hex(token))
+        owner = CartOwner(guest_token_hash=sha256_hex(token))
         _set_cart_cookie(request, response, token)  # a visitor's first add, or a fresh expiry
 
     now = clock.now()
@@ -280,7 +282,7 @@ async def _touched(db: AsyncSession, cart_id: uuid.UUID, now: datetime) -> CartO
     answer with the new cart."""
     await db.execute(update(Cart).where(Cart.id == cart_id).values(updated_at=now))
     await db.commit()
-    return await _cart_view(db, cart_id, now)
+    return await cart_view(db, cart_id, now)
 
 
 def _line_not_found() -> ApiError:
@@ -299,7 +301,7 @@ async def update_item(
     """Set a line's quantity; 0 removes it. Lines are looked up within the caller's own open
     cart, so another cart's line is a 404, the same as one that never existed."""
     owner = _owner(user, cart_token)
-    cart_id = await _find_open_cart(db, owner) if owner else None
+    cart_id = await find_open_cart(db, owner) if owner else None
     if cart_id is None:
         raise _line_not_found()
     if body.quantity == 0:
@@ -325,11 +327,11 @@ async def remove_item(
     """Remove a line. Idempotent: removing a line that is already gone (a double click, a retry
     after a timeout) answers with the cart as it is, not an error."""
     owner = _owner(user, cart_token)
-    cart_id = await _find_open_cart(db, owner) if owner else None
+    cart_id = await find_open_cart(db, owner) if owner else None
     if cart_id is None:
         return _EMPTY
     if not await _remove_line(db, cart_id, item_id):
-        return await _cart_view(db, cart_id, clock.now())
+        return await cart_view(db, cart_id, clock.now())
     return await _touched(db, cart_id, clock.now())
 
 
@@ -368,7 +370,7 @@ async def apply_promo(
     await ratelimiter.check(limit, ip)
 
     owner = _owner(user, cart_token)
-    cart_id = await _find_open_cart(db, owner) if owner else None
+    cart_id = await find_open_cart(db, owner) if owner else None
     if cart_id is None:
         raise ApiError(409, "cart_empty", "Add something to your cart first.")
     now = clock.now()
@@ -386,7 +388,7 @@ async def remove_promo(
 ) -> CartOut:
     """Take the promo code off the cart. Idempotent, like removing a line."""
     owner = _owner(user, cart_token)
-    cart_id = await _find_open_cart(db, owner) if owner else None
+    cart_id = await find_open_cart(db, owner) if owner else None
     if cart_id is None:
         return _EMPTY
     now = clock.now()
@@ -414,8 +416,8 @@ async def quote(body: QuoteRequest, db: Db, clock: ClockDep, user: CurrentUser) 
     )
     if address is None:  # someone else's address looks the same as one that doesn't exist
         raise ApiError(404, "address_not_found", "We couldn't find that address.")
-    cart_id = await _find_open_cart(db, _Owner(user_id=user.id))
-    cart = await _cart_view(db, cart_id, clock.now())
+    cart_id = await find_open_cart(db, CartOwner(user_id=user.id))
+    cart = await cart_view(db, cart_id, clock.now())
     if cart.item_count == 0:
         raise ApiError(409, "cart_empty", "Add something to your cart first.")
     shipping = shipping_cents(address.country)

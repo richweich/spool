@@ -80,11 +80,13 @@ idempotency keys, order state machines, price snapshots, PCI scope.
 - [ ] Stripe sandbox account; Stripe CLI forwarding webhooks locally
 - [x] Cart: guest cart by cookie, merge on login, quantities; header badge
 - [x] Promo codes on the cart (`promo_codes`, `PUT/DELETE /cart/promo`, discount in `GET /cart`); checkout reserves a use
-- [ ] Saved addresses; ship-to-me checkout; flat shipping by country; `/cart/quote`
+- [x] Saved addresses; ship-to-me checkout; flat shipping by country; `/cart/quote`
   - [x] Countries, flat shipping by zone, addresses API (#42, ADR-0010)
-  - [ ] `/cart/quote` and the checkout page: pick or add an address, show shipping and total
-- [ ] `POST /cart/checkout` (server-side totals, line-item snapshot)
-  - Fix STOREFRONT §4 first: it marks the cart `checked_out` at checkout, but ADR-0011 keeps it `open` until an order is paid (a declined customer keeps their basket). Checkout also reserves a promo use.
+  - [x] `/cart/quote` and the checkout page: pick or add an address, show shipping and total (#44, #46)
+- [x] `POST /cart/checkout` (server-side totals, line-item snapshot)
+  - [x] `order_items` and `shipments` tables (#47); STOREFRONT §4 fixed to match ADR-0011
+  - [ ] Web: "Place order" calls checkout, then the payment step (with Stripe)
+  - [ ] When `/pay` declines or cancels an order, give back its promo use (checkout already does for the order it replaces)
 - [ ] `POST /orders/{id}/pay` with ConfirmationToken and server-side confirm, behind a `PaymentProvider` interface
 - [ ] Webhooks: signature check, `webhook_events` idempotency, worker processing
 - [ ] Order state machine with tests for every transition; 3DS `requires_action` path

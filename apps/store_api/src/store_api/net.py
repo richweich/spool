@@ -1,3 +1,5 @@
+import ipaddress
+
 from fastapi import Request
 
 
@@ -15,3 +17,11 @@ def client_ip(request: Request, trusted_hops: int) -> str:
     if trusted_hops > 0 and len(forwarded) >= trusted_hops:
         return forwarded[-trusted_hops]
     return request.client.host if request.client else "unknown"
+
+
+def stored_client_ip(request: Request, trusted_hops: int) -> str | None:
+    """The client IP for an INET column, or None when it isn't one (e.g. the test client)."""
+    try:
+        return str(ipaddress.ip_address(client_ip(request, trusted_hops)))
+    except ValueError:
+        return None
