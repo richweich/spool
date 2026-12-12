@@ -1039,6 +1039,96 @@
         }
       }
     },
+    "/api/cart/quote": {
+      "post": {
+        "tags": [
+          "cart"
+        ],
+        "summary": "Quote",
+        "description": "What the cart costs shipped to one of the user's addresses, without creating an order.\n\nThe browser never adds up prices: it shows these numbers, and checkout recomputes them the\nsame way, so a stale page can't decide what gets charged. POST because the body will grow\n(S3 shipments), not because anything changes; nothing is written.",
+        "operationId": "quote_api_cart_quote_post",
+        "parameters": [
+          {
+            "name": "spool_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Spool Session"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuoteRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Quote"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/countries": {
       "get": {
         "tags": [
@@ -1874,6 +1964,46 @@
           "code"
         ],
         "title": "PromoRequest"
+      },
+      "Quote": {
+        "properties": {
+          "cart": {
+            "$ref": "#/components/schemas/CartOut"
+          },
+          "ship_to": {
+            "$ref": "#/components/schemas/AddressOut"
+          },
+          "shipping_cents": {
+            "type": "integer",
+            "title": "Shipping Cents"
+          },
+          "total_cents": {
+            "type": "integer",
+            "title": "Total Cents"
+          }
+        },
+        "type": "object",
+        "required": [
+          "cart",
+          "ship_to",
+          "shipping_cents",
+          "total_cents"
+        ],
+        "title": "Quote"
+      },
+      "QuoteRequest": {
+        "properties": {
+          "address_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Address Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "address_id"
+        ],
+        "title": "QuoteRequest"
       },
       "SessionInfo": {
         "properties": {
