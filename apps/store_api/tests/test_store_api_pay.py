@@ -1,0 +1,177 @@
+"""`POST /api/orders/{id}/pay` with the FakeProvider, against real Postgres.
+
+The fake's tokens pick the outcome: fake_visa pays, fake_declined and fake_insufficient_funds
+decline, fake_3ds asks for 3D Secure, fake_unavailable never answers.
+"""
+
+from typing import Any
+
+import pytest
+from conftest import Sql
+from fastapi.testclient import TestClient
+from test_store_api_auth import csrf_headers, signup
+from test_store_api_checkout import apply_promo, checkout, customer, save_address
+
+from store_api.payments import FakeProvider
+
+__all__ = ["customer"]  # a fixture, imported so pytest finds it here too
+pytestmark = pytest.mark.integration
+
+
+@pytest.fixture
+def order_id(customer: TestClient) -> str:
+    """An order waiting for payment: $70 of items, 25% off, shipped to the Philippines."""
+    apply_promo(customer)
+    response = checkout(customer, save_address(customer))
+    assert response.status_code == 201, response.text
+    order: str = response.json()["id"]
+    return order
+
+
+def pay(client: TestClient, order_id: str, card: str = "fake_visa") -> Any:
+    return client.post(
+        f"/api/orders/{order_id}/pay",
+        json={"confirmation_token": card},
+        headers=csrf_headers(client),
+    )
+
+
+def provider(client: TestClient) -> FakeProvider:
+    fake: FakeProvider = client.app.state.payment_provider  # type: ignore[attr-defined]
+    return fake
+
+
+def test_a_good_card_pays_the_order_and_closes_the_cart(
+    customer: TestClient, order_id: str, sql: Sql
+) -> None:
+    response = pay(customer, order_id)
+
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        "order_id": order_id,
+        "status": "paid",
+        "client_secret": None,
+        "message": "Order placed.",
+    }
+    assert sql("SELECT status FROM orders") == [("paid",)]
+    assert sql("SELECT status FROM carts") == [("checked_out",)]
+    assert customer.get("/api/cart").json()["item_count"] == 0  # a fresh cart from here on
+    assert sql("SELECT used FROM promo_codes") == [(1,)]  # the reserved use is now spent
+    [payment] = sql(
+        "SELECT provider, status, amount_cents, currency, card_brand, card_country,"
+        " card_funding, decline_code, captured_at IS NOT NULL FROM payments"
+    )
+    assert payment == ("fake", "succeeded", 7450, "USD", "visa", "US", "credit", None, True)
+
+
+def test_the_card_fingerprint_is_stored_only_as_a_keyed_hash(
+    customer: TestClient, order_id: str, sql: Sql
+) -> None:
+    pay(customer, order_id)
+    [(fingerprint_hash,)] = sql("SELECT card_fingerprint_hash FROM payments")
+    assert len(fingerprint_hash) == 64
+    assert "fp_visa" not in fingerprint_hash
+
+
+@pytest.mark.parametrize(
+    ("token", "reason"),
+    [("fake_declined", "generic_decline"), ("fake_insufficient_funds", "insufficient_funds")],
+)
+def test_a_declined_card_ends_the_order_and_keeps_the_cart(
+    customer: TestClient, order_id: str, sql: Sql, token: str, reason: str
+) -> None:
+    response = pay(customer, order_id, token)
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "declined"
+    # Same words for every reason: card testers learn nothing about which cards are real.
+    assert body["message"] == "Your card was declined. Try another card."
+    assert sql("SELECT status FROM orders") == [("declined",)]
+    assert sql("SELECT status FROM carts") == [("open",)]
+    assert customer.get("/api/cart").json()["item_count"] == 3
+    assert sql("SELECT used FROM promo_codes") == [(0,)]  # the use is given back
+    assert sql("SELECT decline_code FROM payments") == [(reason,)]  # kept for us, not shown
+
+
+def test_after_a_decline_the_customer_checks_out_again(
+    customer: TestClient, order_id: str, sql: Sql
+) -> None:
+    pay(customer, order_id, "fake_declined")
+    [(address_id,)] = sql("SELECT id::text FROM addresses")
+
+    retry = checkout(customer, address_id)
+    assert retry.status_code == 201
+    assert pay(customer, retry.json()["id"]).json()["status"] == "paid"
+    assert sorted(sql("SELECT status FROM orders")) == [("declined",), ("paid",)]
+    assert sql("SELECT used FROM promo_codes") == [(1,)]
+
+
+def test_3d_secure_leaves_the_order_waiting_for_the_bank(
+    customer: TestClient, order_id: str, sql: Sql
+) -> None:
+    response = pay(customer, order_id, "fake_3ds")
+
+    body = response.json()
+    assert (body["status"], body["message"]) == (
+        "requires_action",
+        "Your bank wants to confirm it's you.",
+    )
+    assert body["client_secret"].startswith("fake_pi_")
+    assert sql("SELECT status FROM orders") == [("requires_action",)]
+    assert sql("SELECT status, captured_at FROM payments") == [("requires_action", None)]
+    assert sql("SELECT status FROM carts") == [("open",)]
+    # The order is live while the bank decides: a new checkout can't replace it.
+    [(address_id,)] = sql("SELECT id::text FROM addresses")
+    assert checkout(customer, address_id).json()["error"]["code"] == "order_in_progress"
+
+
+def test_an_order_is_paid_only_once(customer: TestClient, order_id: str, sql: Sql) -> None:
+    assert pay(customer, order_id).status_code == 200
+
+    again = pay(customer, order_id)
+
+    assert again.status_code == 409
+    assert again.json()["error"]["code"] == "order_not_payable"
+    assert provider(customer).confirm_calls == 1
+    assert sql("SELECT count(*) FROM payments") == [(1,)]
+
+
+def test_when_the_provider_is_down_nothing_changes(
+    customer: TestClient, order_id: str, sql: Sql
+) -> None:
+    response = pay(customer, order_id, "fake_unavailable")
+
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "payment_unavailable"
+    assert sql("SELECT status FROM orders") == [("pending_payment",)]
+    assert sql("SELECT count(*) FROM payments") == [(0,)]
+    assert sql("SELECT used FROM promo_codes") == [(1,)]  # still reserved for the retry
+    assert pay(customer, order_id).json()["status"] == "paid"
+
+
+def test_an_unknown_token_asks_for_the_card_again(customer: TestClient, order_id: str) -> None:
+    response = pay(customer, order_id, "ctok_expired")
+    assert response.status_code == 400
+    assert response.json()["error"] == {
+        "code": "invalid_payment_token",
+        "message": "Your card details expired. Enter them again.",
+    }
+
+
+def test_someone_elses_order_is_not_found(customer: TestClient, order_id: str, sql: Sql) -> None:
+    sql("INSERT INTO users (email, password_hash) VALUES ('other@example.com', 'x')")
+    sql("UPDATE orders SET user_id = (SELECT id FROM users WHERE email = 'other@example.com')")
+
+    response = pay(customer, order_id)
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "order_not_found"
+    assert provider(customer).confirm_calls == 0
+
+
+def test_paying_needs_a_login_and_a_csrf_token(client: TestClient) -> None:
+    url = "/api/orders/00000000-0000-0000-0000-000000000000/pay"
+    body = {"confirmation_token": "fake_visa"}
+    assert client.post(url, json=body).status_code == 401
+    signup(client)
+    assert client.post(url, json=body).status_code == 403

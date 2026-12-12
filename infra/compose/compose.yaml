@@ -26,6 +26,7 @@ x-store-api: &store-api
     # Local Compose is plain HTTP; Secure cookies would be dropped by Safari on http://localhost.
     STORE_API_COOKIE_SECURE: "false"
     STORE_API_REDIS_URL: redis://redis:6379/0
+    STORE_API_PAYMENT_PROVIDER: ${STORE_PAYMENT_PROVIDER:?set in .env}
 
 services:
   postgres:

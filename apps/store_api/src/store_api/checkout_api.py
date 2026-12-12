@@ -13,23 +13,22 @@ attempt if it is still waiting for payment.
 """
 
 import uuid
-from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request, status
 from pydantic import BaseModel, Field
-from sqlalchemy import or_, select, update
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from store_api.addresses_api import AddressOut
 from store_api.auth import CurrentUser
 from store_api.cart_api import CartOut, CartOwner, cart_view, find_open_cart
-from store_api.carts import discount_cents, normalize_promo_code
+from store_api.carts import discount_cents, release_promo_use, reserve_promo_use
 from store_api.clock import Clock, get_clock
 from store_api.db import get_db
 from store_api.devices import touch_device
 from store_api.errors import ApiError, ErrorResponse
-from store_api.models import Address, Cart, Order, OrderItem, PromoCode, Shipment
+from store_api.models import Address, Cart, Order, OrderItem, Shipment
 from store_api.net import stored_client_ip
 from store_api.settings import Settings
 from store_api.shipping import shipping_cents
@@ -69,23 +68,6 @@ class OrderOut(BaseModel):
     currency: str
 
 
-async def _reserve_promo(db: AsyncSession, code: str, now: datetime) -> int | None:
-    """Count one use of the code if it is still live; its percent off, or None. One statement, so
-    two checkouts racing for a code's last use can't both get it."""
-    percent_off: int | None = await db.scalar(
-        update(PromoCode)
-        .where(
-            PromoCode.code == normalize_promo_code(code),
-            or_(PromoCode.valid_from.is_(None), PromoCode.valid_from <= now),
-            or_(PromoCode.valid_to.is_(None), PromoCode.valid_to > now),
-            or_(PromoCode.max_uses.is_(None), PromoCode.used < PromoCode.max_uses),
-        )
-        .values(used=PromoCode.used + 1)
-        .returning(PromoCode.percent_off)
-    )
-    return percent_off
-
-
 async def _cancel_waiting_order(db: AsyncSession, cart_id: uuid.UUID) -> None:
     """Free the cart for a new attempt: cancel its order that is still waiting for payment, and
     give back the promo use it held. An order further along (paying, in review, paid) can't be
@@ -99,10 +81,7 @@ async def _cancel_waiting_order(db: AsyncSession, cart_id: uuid.UUID) -> None:
         )
     ).all()
     for (code,) in canceled:
-        if code:
-            await db.execute(
-                update(PromoCode).where(PromoCode.code == code).values(used=PromoCode.used - 1)
-            )
+        await release_promo_use(db, code)
     live = await db.scalar(
         select(Order.id).where(
             Order.cart_id == cart_id, Order.status.not_in(("declined", "canceled"))
@@ -170,7 +149,7 @@ async def checkout(
     discount = 0
     promo_code: str | None = None
     if cart.promo is not None:
-        percent_off = await _reserve_promo(db, cart.promo.code, now)
+        percent_off = await reserve_promo_use(db, cart.promo.code, now)
         if percent_off is None:  # its last use went to someone else since the cart was read
             await db.rollback()
             raise ApiError(

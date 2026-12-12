@@ -185,3 +185,35 @@ def test_a_product_that_was_ordered_cannot_be_deleted(db: Sql, order: uuid.UUID)
     add_item(db, order, None)
     with pytest.raises(Exception, match="order_items_product_id_fkey"):
         db("DELETE FROM products")
+
+
+def add_payment(sql: Sql, order: uuid.UUID, provider_id: str, amount: int = 4800) -> None:
+    sql(
+        "INSERT INTO payments (order_id, provider, provider_payment_id, status, amount_cents,"
+        " currency, card_brand, created_at)"
+        " VALUES (:order, 'fake', :pid, 'succeeded', :amount, 'USD', 'visa', :t)",
+        {"order": order, "pid": provider_id, "amount": amount, "t": T},
+    )
+
+
+def test_an_order_is_charged_at_most_once(db: Sql, order: uuid.UUID) -> None:
+    add_payment(db, order, "pi_1")
+    with pytest.raises(Exception, match="payments_order_id_key"):
+        add_payment(db, order, "pi_2")
+
+
+def test_a_provider_payment_belongs_to_one_order(db: Sql, order: uuid.UUID) -> None:
+    add_payment(db, order, "pi_1")
+    with pytest.raises(Exception, match="payments_provider_payment_id_key"):
+        add_payment(db, new_order(db, new_cart(db)), "pi_1")
+
+
+def test_a_payment_is_for_a_positive_amount(db: Sql, order: uuid.UUID) -> None:
+    with pytest.raises(Exception, match="payments_amount_positive"):
+        add_payment(db, order, "pi_1", amount=0)
+
+
+def test_an_order_with_a_payment_cannot_be_deleted(db: Sql, order: uuid.UUID) -> None:
+    add_payment(db, order, "pi_1")
+    with pytest.raises(Exception, match="payments_order_id_fkey"):
+        db("DELETE FROM orders")
