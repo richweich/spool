@@ -50,4 +50,4 @@ and a simulator (end of Phase S7), then the M0 catch-up review.
   serializes, why the promo reservation is one `UPDATE`, the composite FK on `order_items`.
   Promo uses are a counter (reserve/give back), not a count of orders: is that the right call?
 - `?next=` open-redirect check (`safeNextPath`): which inputs would escape the site?
-- Habit: merged #44-#48 without reading them; ADR-0010 trade-off still owed.
+- Habit: ADR-0010 trade-off still owed.
