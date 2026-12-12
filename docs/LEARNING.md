@@ -217,6 +217,8 @@ Questions worth keeping, with my own short answers. Add the system-design ones t
 | `INSERT ... ON CONFLICT` against a partial unique index: what's the catch? | Postgres must prove the statement's `WHERE` implies the index predicate, so it has to be literal SQL (`status = 'open'`), not a bound parameter, or it finds "no matching constraint". | `cart_api._open_cart` |
 | Why does PATCH on a missing cart line return 404 but DELETE return 200? | Setting a quantity on nothing can't succeed, so it's an error. Removing something already gone has the desired end state, so DELETE is idempotent: a double click or a retry after a timeout must not show an error. | `cart_api.update_item`, `remove_item` |
 | Why does every bad promo code get the same error, and why rate-limit failures? | Codes are worth money: distinct answers ("expired" vs "unknown") tell a guesser which codes exist. One answer plus a per-IP failure limit turns enumeration into a slow, visible attack. | `cart_api.apply_promo` |
+| Why does an order copy the address and prices instead of referencing them? | An order is a record of what happened. A reference follows later changes: a deleted address, a new price. The snapshot (`shipments`, `order_items.unit_price_cents`) keeps what was charged and where it went; fraud features and disputes need the history as it was. | `checkout_api.py`, `models.Shipment` |
+| How do you stop checkout charging a total the customer never saw? | The server computes every number, but the client sends the total it was quoted. If they differ (price change, promo ran out), refuse with 409 and re-quote. Same pricing function for quote and checkout, so they can't drift. | `checkout_api.checkout` |
 
 ---
 

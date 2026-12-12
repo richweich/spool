@@ -3,24 +3,25 @@
 Kept short on purpose: this file is loaded into every Claude Code session. Claude updates it at the
 end of each session. History lives in git, not here.
 
-**Current phase:** S2 - Cart and checkout. The cart is done; checkout is next.
+**Current phase:** S2 - Cart and checkout. Checkout creates orders; payment (Stripe) is next.
 **Next milestone:** M0 - the Spool gift store working end to end with rules-based fraud review
 and a simulator (end of Phase S7), then the M0 catch-up review.
 
-## Last session (2026-12-10: #36-#42 merged)
-- #36 `orders.cart_id`: one live order per cart (ADR-0011). #37/#38 cart API: guest cookie, add,
-  update, remove. #39 web cart: add to cart, header badge, `/cart`; `/auth/csrf` now 200 + null
-  for visitors. #40 guest-cart merge at login (my `(you)` task, written by Claude on request).
-  #41 promo codes on the cart. #42 countries, flat shipping, saved addresses (ADR-0010).
-- Browser-checked: visitor cart, merge on login, promo codes, phone width.
+## Last session (2026-12-12: #44-#48 merged)
+- #44 `POST /cart/quote`. #46 web `/checkout`: pick or add an address, server-quoted total;
+  login/signup return via `?next=`. (#45 was closed by GitHub when its base branch was deleted.)
+- #47 `order_items` and `shipments` tables (price and address snapshots).
+- #48 `POST /cart/checkout`: order in `pending_payment`, `expected_total_cents` check, cart lock,
+  re-checkout cancels the waiting order, promo use reserved. STOREFRONT §4 matches ADR-0011.
+- `make down` verified for real: stops every profile.
 
 ## Next up
-- `/cart/quote` and the checkout page: pick or add an address, show shipping and total.
-- Then Stripe sandbox (needs me): create a Stripe account in test mode, install the Stripe CLI,
-  `stripe login`. Then `POST /cart/checkout` (fix STOREFRONT §4 first, see ROADMAP).
+- Stripe sandbox (needs me): Stripe account in test mode, install the Stripe CLI, `stripe login`.
+- Then "Place order" on `/checkout` calls checkout, and the payment step: `POST /orders/{id}/pay`
+  with ConfirmationToken behind a `PaymentProvider` interface.
 
 ## In progress / half-done
-- (nothing) `main` is clean and green. Compose `store` profile stopped.
+- (nothing) `main` is clean and green. Compose stopped, Docker Desktop running.
 
 ## My open `(you)` tasks
 - S2: `Idempotency-Key` handling on `/pay` and its test.
@@ -34,6 +35,7 @@ and a simulator (end of Phase S7), then the M0 catch-up review.
 ## Open questions and blockers
 - AWS CLI has no credentials configured locally (fine until Phase 10).
 - `~/.claude/spool-about-me.md` and `spool-how-we-work.md` are outside git: back them up.
+- Stacked PRs: deleting the base branch on merge closes the child PR. Open children against `main`.
 
 ## Review queue (for the M0 catch-up review)
 - Argon2 vs SHA-256: GPU speed, memory-hard, salt, the "id" hybrid, why 19 MiB (asked twice).
@@ -44,4 +46,8 @@ and a simulator (end of Phase S7), then the M0 catch-up review.
   Why adopt vs merge, what `FOR UPDATE` protects, why the savepoint.
 - One live order per cart: why `pending_payment` counts as live (ADR-0011).
 - Promo: why the code lives on the cart, rounding down, one error for every bad code.
-- Habit: skipped the predict-then-run step today; accepted ADR-0010 without stating a trade-off.
+- Checkout (`checkout_api.py`, Claude's): why `expected_total_cents`, what the cart lock
+  serializes, why the promo reservation is one `UPDATE`, the composite FK on `order_items`.
+  Promo uses are a counter (reserve/give back), not a count of orders: is that the right call?
+- `?next=` open-redirect check (`safeNextPath`): which inputs would escape the site?
+- Habit: merged #44-#48 without reading them; ADR-0010 trade-off still owed.
