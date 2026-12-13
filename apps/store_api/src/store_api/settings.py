@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import URL
@@ -27,6 +29,10 @@ class Settings(BaseSettings):
     # Key for HMACs of low-entropy identifiers (emails in login_events). No default: a known key
     # would make the hashes reversible. Rotating it breaks joins with older rows.
     identifier_hmac_key: SecretStr
+
+    # Who takes the money: "fake" for tests and local dev without Stripe keys (S7: backfill).
+    # No default: a deployment that forgot to choose must fail to start, not accept every card.
+    payment_provider: Literal["fake"]
 
     # Rate limits (fixed windows in Redis). If Redis is unreachable, requests are allowed
     # (fail open) and counted in ratelimit_unavailable_total.

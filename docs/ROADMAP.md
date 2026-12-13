@@ -86,8 +86,12 @@ idempotency keys, order state machines, price snapshots, PCI scope.
 - [x] `POST /cart/checkout` (server-side totals, line-item snapshot)
   - [x] `order_items` and `shipments` tables (#47); STOREFRONT §4 fixed to match ADR-0011
   - [ ] Web: "Place order" calls checkout, then the payment step (with Stripe)
-  - [ ] When `/pay` declines or cancels an order, give back its promo use (checkout already does for the order it replaces)
+  - [x] When `/pay` declines an order, give back its promo use (checkout already does for the order it replaces)
 - [ ] `POST /orders/{id}/pay` with ConfirmationToken and server-side confirm, behind a `PaymentProvider` interface
+  - [x] `payments` table, `PaymentProvider` interface, `FakeProvider`, `/pay` endpoint with order lock; a decline gives back the promo use
+  - [ ] `StripeProvider` (sandbox keys only) and a test-card run with the Stripe CLI
+  - [ ] Rate-limit `/pay` per user, device and IP (STOREFRONT §4 step 5.1)
+  - [ ] Decide: cart edits after checkout. Paying closes the cart, including lines added after the order was created
 - [ ] Webhooks: signature check, `webhook_events` idempotency, worker processing
 - [ ] Order state machine with tests for every transition; 3DS `requires_action` path
 - [x] Add `orders.cart_id` with its FK (`carts` exists since #33); NOT NULL, many attempts per cart, at most one live order (partial unique index)

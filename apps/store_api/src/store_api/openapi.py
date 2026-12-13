@@ -24,6 +24,7 @@ def render_schema() -> str:
         db_host="unused",
         db_password=SecretStr("unused"),
         identifier_hmac_key=SecretStr("unused"),
+        payment_provider="fake",
         log_level="WARNING",
     )
     schema: dict[str, Any] = create_app(settings).openapi()

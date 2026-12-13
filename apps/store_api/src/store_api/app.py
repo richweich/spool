@@ -19,16 +19,28 @@ from store_api import (
     errors,
     health,
     observability,
+    orders_api,
 )
 from store_api.clock import Clock, WallClock
 from store_api.db import create_engine, create_sessionmaker
 from store_api.log import configure_logging
 from store_api.migrate import head_revision
+from store_api.payments import FakeProvider, PaymentProvider
 from store_api.ratelimit import RateLimiter
 from store_api.settings import Settings
 
 
-def create_app(settings: Settings | None = None, clock: Clock | None = None) -> FastAPI:
+def create_payment_provider(settings: Settings) -> PaymentProvider:
+    match settings.payment_provider:
+        case "fake":
+            return FakeProvider()
+
+
+def create_app(
+    settings: Settings | None = None,
+    clock: Clock | None = None,
+    payment_provider: PaymentProvider | None = None,
+) -> FastAPI:
     settings = settings or Settings()  # type: ignore[call-arg]  # required fields come from env
     configure_logging(settings.log_level)
     # /readyz reads the schema revision through Alembic, which logs at INFO on every probe.
@@ -39,6 +51,7 @@ def create_app(settings: Settings | None = None, clock: Clock | None = None) -> 
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.settings = settings
         app.state.clock = clock or WallClock()
+        app.state.payment_provider = payment_provider or create_payment_provider(settings)
         app.state.head_revision = head_revision(settings)
         app.state.engine = create_engine(settings)
         app.state.sessionmaker = create_sessionmaker(app.state.engine)
@@ -66,6 +79,7 @@ def create_app(settings: Settings | None = None, clock: Clock | None = None) -> 
     app.include_router(catalog_api.router)
     app.include_router(cart_api.router)
     app.include_router(checkout_api.router)
+    app.include_router(orders_api.router)
     app.include_router(addresses_api.router)
     return app
 

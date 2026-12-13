@@ -45,6 +45,31 @@ async def live_promo(db: AsyncSession, code: str, now: datetime) -> PromoCode | 
     return promo
 
 
+async def reserve_promo_use(db: AsyncSession, code: str, now: datetime) -> int | None:
+    """Count one use of the code if it is still live; its percent off, or None. One statement, so
+    two checkouts racing for a code's last use can't both get it."""
+    percent_off: int | None = await db.scalar(
+        update(PromoCode)
+        .where(
+            PromoCode.code == normalize_promo_code(code),
+            or_(PromoCode.valid_from.is_(None), PromoCode.valid_from <= now),
+            or_(PromoCode.valid_to.is_(None), PromoCode.valid_to > now),
+            or_(PromoCode.max_uses.is_(None), PromoCode.used < PromoCode.max_uses),
+        )
+        .values(used=PromoCode.used + 1)
+        .returning(PromoCode.percent_off)
+    )
+    return percent_off
+
+
+async def release_promo_use(db: AsyncSession, code: str | None) -> None:
+    """Give back the use an order reserved, when that order is canceled or declined."""
+    if code:
+        await db.execute(
+            update(PromoCode).where(PromoCode.code == code).values(used=PromoCode.used - 1)
+        )
+
+
 async def merge_guest_cart(
     db: AsyncSession, cart_token: str | None, user_id: uuid.UUID, now: datetime
 ) -> None:

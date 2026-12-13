@@ -434,3 +434,53 @@ class OrderItem(Base):
     shipment_id: Mapped[uuid.UUID | None]
     quantity: Mapped[int]
     unit_price_cents: Mapped[int]
+
+
+PAYMENT_PROVIDERS = ("stripe", "fake")
+# S2: automatic capture only. Manual capture for review (S6) adds `authorized` and `canceled`;
+# refunds and disputes stay on the order (ORDER_STATUSES).
+PAYMENT_STATUSES = ("requires_action", "succeeded", "declined")
+
+
+class Payment(Base):
+    """The card part of an order, as the payment provider saw it (one PaymentIntent on Stripe).
+
+    One per order, enforced by a unique constraint: a second charge for the same order fails its
+    insert instead of reaching the customer's card statement twice. A declined order is never
+    retried; checking out again creates a new order (ADR-0011), and so a new payment.
+
+    Card details are the provider's preview of the card, never the number: brand, issuing
+    country, funding type, and a keyed hash of the provider's card fingerprint ("this card was
+    used on five accounts" without storing anything that identifies the card outside our system).
+    """
+
+    __tablename__ = "payments"
+    __table_args__ = (
+        CheckConstraint(_in("provider", PAYMENT_PROVIDERS), name="payments_provider_valid"),
+        CheckConstraint(_in("status", PAYMENT_STATUSES), name="payments_status_valid"),
+        CheckConstraint("amount_cents > 0", name="payments_amount_positive"),
+        UniqueConstraint("order_id", name="payments_order_id_key"),
+        # Webhooks (next) find the payment by the provider's ID.
+        UniqueConstraint(
+            "provider", "provider_payment_id", name="payments_provider_payment_id_key"
+        ),
+        Index("payments_card_fingerprint_hash_idx", "card_fingerprint_hash"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, server_default=func.gen_random_uuid())
+    # RESTRICT: payments are financial records, like orders.
+    order_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orders.id", ondelete="RESTRICT"))
+    provider: Mapped[str]
+    provider_payment_id: Mapped[str] = mapped_column(String(255))
+    status: Mapped[str]
+    amount_cents: Mapped[int]
+    currency: Mapped[str] = mapped_column(String(3))
+    card_brand: Mapped[str] = mapped_column(String(20))
+    card_country: Mapped[str | None] = mapped_column(String(2))
+    card_funding: Mapped[str | None] = mapped_column(String(20))
+    card_fingerprint_hash: Mapped[str | None] = mapped_column(String(64))
+    # The provider's reason (e.g. insufficient_funds). Stored for features and support, never
+    # shown to the customer: specific decline reasons help card testers sort their stolen cards.
+    decline_code: Mapped[str | None] = mapped_column(String(50))
+    created_at: Mapped[datetime]
+    captured_at: Mapped[datetime | None]

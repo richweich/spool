@@ -60,6 +60,7 @@ def db_settings(postgres: PostgresContainer, redis_container: RedisContainer) ->
         db_port=int(postgres.get_exposed_port(5432)),
         db_password=SecretStr(postgres.password),
         identifier_hmac_key=SecretStr("test-identifier-key"),
+        payment_provider="fake",
         cookie_secure=False,  # TestClient talks plain HTTP; Secure cookies would never be sent
     )
 
@@ -101,7 +102,7 @@ def clean_state(db_settings: Settings) -> Settings:
     run_sql(
         db_settings,
         "TRUNCATE users, sessions, devices, login_events, orders, products, carts, cart_items,"
-        " promo_codes, addresses CASCADE",
+        " promo_codes, addresses, payments CASCADE",
     )
     redis_client = redis.Redis.from_url(db_settings.redis_url)
     redis_client.flushdb()

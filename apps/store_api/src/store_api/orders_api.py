@@ -1,0 +1,177 @@
+"""Paying for an order: `POST /api/orders/{id}/pay`, after checkout created it in
+`pending_payment`.
+
+The browser sends a ConfirmationToken (Stripe.js made it from the card; we never see the
+number). The store asks the provider what card it is, then confirms the payment for the order's
+`card_amount_cents`, an amount computed at checkout and never sent by the browser.
+
+Paying is the order's only way out of `pending_payment` (besides being replaced by a new
+checkout), and the order row is locked while the provider is called: two concurrent `/pay`
+requests for one order can't both charge it. The second waits, then finds the order no longer
+payable. `payments.order_id` is unique as a second line of defense.
+"""
+
+import uuid
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, Depends, Request
+from pydantic import BaseModel, Field
+from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from store_api.auth import CurrentUser
+from store_api.carts import release_promo_use
+from store_api.clock import Clock, get_clock
+from store_api.db import get_db
+from store_api.errors import ApiError, ErrorResponse
+from store_api.hashing import keyed_hash
+from store_api.models import Cart, Order, Payment
+from store_api.payments import (
+    InvalidPaymentToken,
+    PaymentProvider,
+    PaymentProviderUnavailable,
+    PaymentStatus,
+)
+from store_api.settings import Settings
+
+router = APIRouter(prefix="/api/orders", tags=["orders"])
+Db = Annotated[AsyncSession, Depends(get_db)]
+ClockDep = Annotated[Clock, Depends(get_clock)]
+
+
+def get_payment_provider(request: Request) -> PaymentProvider:
+    provider: PaymentProvider = request.app.state.payment_provider
+    return provider
+
+
+Provider = Annotated[PaymentProvider, Depends(get_payment_provider)]
+
+
+class PayRequest(BaseModel):
+    confirmation_token: str = Field(min_length=1, max_length=255)
+
+
+PayStatus = Literal["paid", "requires_action", "declined"]
+
+
+class PayOut(BaseModel):
+    order_id: uuid.UUID
+    status: PayStatus
+    # Only for requires_action: the browser hands it to Stripe.js, which runs 3D Secure.
+    client_secret: str | None = None
+    message: str
+
+
+_MESSAGES: dict[PayStatus, str] = {
+    "paid": "Order placed.",
+    "requires_action": "Your bank wants to confirm it's you.",
+    # The same words for every decline reason: a specific one ("insufficient funds") tells a
+    # card tester which stolen cards are real.
+    "declined": "Your card was declined. Try another card.",
+}
+_ORDER_STATUS: dict[PaymentStatus, PayStatus] = {
+    "succeeded": "paid",
+    "requires_action": "requires_action",
+    "declined": "declined",
+}
+
+
+@router.post(
+    "/{order_id}/pay",
+    responses={
+        400: {"model": ErrorResponse},
+        401: {"model": ErrorResponse},
+        404: {"model": ErrorResponse},
+        409: {"model": ErrorResponse},
+        503: {"model": ErrorResponse},
+    },
+)
+async def pay(
+    order_id: uuid.UUID,
+    body: PayRequest,
+    request: Request,
+    db: Db,
+    clock: ClockDep,
+    user: CurrentUser,
+    provider: Provider,
+) -> PayOut:
+    """Charge the card for an order waiting for payment.
+
+    `paid` closes the cart. `declined` ends the order and gives back its promo code use; the
+    customer checks out again to retry (ADR-0011). `requires_action` means 3D Secure: the
+    browser completes it and the payment webhook finishes the order.
+    """
+    # (you) Idempotency-Key goes here: the same key replays the first response instead of
+    # answering 409 below. Until then a retried request is refused, never charged twice.
+    now = clock.now()
+    order = await db.scalar(
+        select(Order).where(Order.id == order_id, Order.user_id == user.id).with_for_update()
+    )
+    if order is None:
+        raise ApiError(404, "order_not_found", "We couldn't find that order.")
+    if order.status != "pending_payment":
+        raise ApiError(409, "order_not_payable", "This order can't be paid now. Check your orders.")
+
+    try:
+        card = await provider.card_preview(body.confirmation_token)
+        # S6: the risk decision goes here, between seeing the card and charging it.
+        result = await provider.confirm(
+            confirmation_token=body.confirmation_token,
+            amount_cents=order.card_amount_cents,
+            currency=order.currency,
+            order_id=order.id,
+            # One payment per order on the provider's side too: a retry after a timeout finds
+            # the payment the first attempt made instead of creating another.
+            idempotency_key=f"order-{order.id}",
+        )
+    except InvalidPaymentToken:
+        raise ApiError(
+            400, "invalid_payment_token", "Your card details expired. Enter them again."
+        ) from None
+    except PaymentProviderUnavailable:
+        raise ApiError(
+            503,
+            "payment_unavailable",
+            "We couldn't reach our payment provider. Try again in a moment.",
+        ) from None
+
+    settings: Settings = request.app.state.settings
+    fingerprint_hash = (
+        keyed_hash(settings.identifier_hmac_key.get_secret_value(), card.fingerprint)
+        if card.fingerprint
+        else None
+    )
+    db.add(
+        Payment(
+            order_id=order.id,
+            provider=provider.name,
+            provider_payment_id=result.provider_payment_id,
+            status=result.status,
+            amount_cents=order.card_amount_cents,
+            currency=order.currency,
+            card_brand=card.brand,
+            card_country=card.country,
+            card_funding=card.funding,
+            card_fingerprint_hash=fingerprint_hash,
+            decline_code=result.decline_code,
+            created_at=now,
+            captured_at=now if result.status == "succeeded" else None,
+        )
+    )
+    status = _ORDER_STATUS[result.status]
+    order.status = status
+    if status == "paid":
+        await db.execute(
+            update(Cart)
+            .where(Cart.id == order.cart_id)
+            .values(status="checked_out", updated_at=now)
+        )
+    elif status == "declined":
+        await release_promo_use(db, order.promo_code)
+    await db.commit()
+    return PayOut(
+        order_id=order.id,
+        status=status,
+        client_secret=result.client_secret,
+        message=_MESSAGES[status],
+    )
