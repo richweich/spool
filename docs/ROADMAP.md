@@ -77,7 +77,7 @@ password hashing, migrations, generated API types.
 ## Phase S2 — Cart and checkout (3–4 weeks)
 **Concepts:** payment intents, authorization vs capture, server-side confirmation, webhooks,
 idempotency keys, order state machines, price snapshots, PCI scope.
-- [ ] Stripe sandbox account; Stripe CLI forwarding webhooks locally
+- [ ] Stripe sandbox account; Stripe CLI forwarding webhooks locally (account, CLI and `sk_test_` key in `.env` done; forwarding comes with webhooks)
 - [x] Cart: guest cart by cookie, merge on login, quantities; header badge
 - [x] Promo codes on the cart (`promo_codes`, `PUT/DELETE /cart/promo`, discount in `GET /cart`); checkout reserves a use
 - [x] Saved addresses; ship-to-me checkout; flat shipping by country; `/cart/quote`
@@ -88,8 +88,10 @@ idempotency keys, order state machines, price snapshots, PCI scope.
   - [ ] Web: "Place order" calls checkout, then the payment step (with Stripe)
   - [x] When `/pay` declines an order, give back its promo use (checkout already does for the order it replaces)
 - [ ] `POST /orders/{id}/pay` with ConfirmationToken and server-side confirm, behind a `PaymentProvider` interface
-  - [x] `payments` table, `PaymentProvider` interface, `FakeProvider`, `/pay` endpoint with order lock; a decline gives back the promo use
-  - [ ] `StripeProvider` (sandbox keys only) and a test-card run with the Stripe CLI
+  - [x] `payments` table, `PaymentProvider` interface, `FakeProvider`, `/pay` endpoint with order lock; a decline gives back the promo use (#50)
+  - [x] `StripeProvider` (sandbox keys only), `make stripe-check` against the real sandbox: 6/6 (#51)
+  - [ ] A retry after a Stripe timeout with a *different* card reuses the key `order-{id}` with new params: Stripe answers `IdempotencyError` (today a 500). Decide: reconcile via webhook, or a key per attempt
+  - [ ] Local Compose on `STORE_PAYMENT_PROVIDER=stripe`, and the web Payment Element (needs the `pk_test_` publishable key)
   - [ ] Rate-limit `/pay` per user, device and IP (STOREFRONT §4 step 5.1)
   - [ ] Decide: cart edits after checkout. Paying closes the cart, including lines added after the order was created
 - [ ] Webhooks: signature check, `webhook_events` idempotency, worker processing
