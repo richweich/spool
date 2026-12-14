@@ -153,6 +153,122 @@ describe("CheckoutView", () => {
     expect(await screen.findByText("Your cart is empty.")).toBeTruthy();
   });
 
+  describe("paying (fake provider)", () => {
+    const ORDER_ID = "0b0b0b0b-0000-4000-8000-00000000000a";
+    const ORDER = {
+      id: ORDER_ID,
+      status: "pending_payment",
+      items: [],
+      ship_to: MANILA,
+      subtotal_cents: 3000,
+      promo_code: null,
+      discount_cents: 0,
+      shipping_cents: 2200,
+      total_cents: 5200,
+      currency: "USD",
+    };
+    const PAY = `/api/orders/${ORDER_ID}/pay`;
+
+    function shop(pay: () => Response, checkout: () => Response = () => json(ORDER, 201)) {
+      return signedIn({
+        "GET /api/addresses": () => json([MANILA]),
+        "GET /api/payments/config": () => json({ provider: "fake", publishable_key: null }),
+        "POST /api/cart/checkout": checkout,
+        [`POST ${PAY}`]: pay,
+      });
+    }
+
+    const placeOrder = async () => screen.findByRole("button", { name: "Place order · $52" });
+
+    it("checks out the quoted total, pays with the chosen card, and says thanks", async () => {
+      const server = shop(() =>
+        json({ order_id: ORDER_ID, status: "paid", client_secret: null, message: "Order placed." }),
+      );
+      const { user } = renderPage(<CheckoutView />);
+
+      await user.click(await placeOrder());
+
+      expect(
+        (await screen.findByRole("heading", { name: "Thank you, your order is placed." })),
+      ).toBeTruthy();
+      expect(screen.getByText("We charged $52 to your card.")).toBeTruthy();
+      expect(await server.to("/api/cart/checkout")[0]?.json()).toEqual({
+        address_id: MANILA.id,
+        expected_total_cents: 5200,
+      });
+      expect(await server.to(PAY)[0]?.json()).toEqual({ confirmation_token: "fake_visa" });
+      // The paid cart is closed: the header badge asks for the new, empty one.
+      expect(server.to("/api/cart").length).toBeGreaterThan(1);
+    });
+
+    it("shows the decline and keeps the form for another card", async () => {
+      const server = shop(() =>
+        json({
+          order_id: ORDER_ID,
+          status: "declined",
+          client_secret: null,
+          message: "Your card was declined. Try another card.",
+        }),
+      );
+      const { user } = renderPage(<CheckoutView />);
+      await user.selectOptions(await screen.findByLabelText("Test card"), "fake_declined");
+
+      await user.click(await placeOrder());
+
+      const form = within(screen.getByRole("form", { name: "Payment" }));
+      expect((await form.findByRole("alert")).textContent).toBe(
+        "Your card was declined. Try another card.",
+      );
+      expect(await server.to(PAY)[0]?.json()).toEqual({ confirmation_token: "fake_declined" });
+      expect(form.getByRole("button", { name: "Place order · $52" })).toHaveProperty(
+        "disabled",
+        false,
+      );
+    });
+
+    it("tells the customer when the total moved, and doesn't pay", async () => {
+      const server = shop(
+        () => json({}),
+        () =>
+          apiError(
+            409,
+            "total_changed",
+            "Your total is now $55. Check it and place your order again.",
+          ),
+      );
+      const { user } = renderPage(<CheckoutView />);
+      const quotesBefore = server.to("/api/cart/quote").length;
+
+      await user.click(await placeOrder());
+
+      expect(
+        (await screen.findByText("Your total is now $55. Check it and place your order again.")),
+      ).toBeTruthy();
+      expect(server.to(PAY)).toHaveLength(0);
+      // The cart is fetched again, and with it the quote: the new total shows before a retry.
+      await vi.waitFor(() =>
+        expect(server.to("/api/cart/quote").length).toBeGreaterThan(quotesBefore),
+      );
+    });
+
+    it("waits for the bank when the card asks for 3D Secure", async () => {
+      shop(() =>
+        json({
+          order_id: ORDER_ID,
+          status: "requires_action",
+          client_secret: "fake_pi_secret",
+          message: "Your bank wants to confirm it's you.",
+        }),
+      );
+      const { user } = renderPage(<CheckoutView />);
+      await user.selectOptions(await screen.findByLabelText("Test card"), "fake_3ds");
+      await user.click(await placeOrder());
+      expect(
+        (await screen.findByRole("heading", { name: "We're confirming your payment." })),
+      ).toBeTruthy();
+    });
+  });
+
   it("has nothing to check out with an empty cart", async () => {
     const server = signedIn({ "GET /api/cart": () => json(EMPTY), "GET /api/addresses": () => json([MANILA]) });
     renderPage(<CheckoutView />);

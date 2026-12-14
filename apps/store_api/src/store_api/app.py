@@ -85,6 +85,7 @@ def create_app(
     app.include_router(cart_api.router)
     app.include_router(checkout_api.router)
     app.include_router(orders_api.router)
+    app.include_router(orders_api.config_router)
     app.include_router(addresses_api.router)
     return app
 

@@ -34,8 +34,11 @@ class Settings(BaseSettings):
     # keys (S7: backfill). No default: a deployment that forgot to choose must fail to start,
     # not accept every card.
     payment_provider: Literal["fake", "stripe"]
-    # Sandbox keys only (sk_test_...): a live key is refused at startup.
+    # Sandbox keys only (sk_test_..., pk_test_...): a live key is refused at startup. The
+    # publishable key is public (the browser loads Stripe.js with it); the web app reads it from
+    # GET /api/payments/config at runtime, so one web build works with any Stripe account.
     stripe_secret_key: SecretStr | None = None
+    stripe_publishable_key: str | None = None
 
     # Rate limits (fixed windows in Redis). If Redis is unreachable, requests are allowed
     # (fail open) and counted in ratelimit_unavailable_total.
@@ -63,6 +66,11 @@ class Settings(BaseSettings):
             raise ValueError("stripe_secret_key must be a sandbox key (sk_test_...)")
         if self.payment_provider == "stripe" and key is None:
             raise ValueError("payment_provider=stripe needs stripe_secret_key")
+        public = self.stripe_publishable_key or None
+        if public is not None and not public.startswith("pk_test_"):
+            raise ValueError("stripe_publishable_key must be a sandbox key (pk_test_...)")
+        if self.payment_provider == "stripe" and public is None:
+            raise ValueError("payment_provider=stripe needs stripe_publishable_key")
         return self
 
     def database_url(self) -> URL:

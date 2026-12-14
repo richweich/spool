@@ -46,6 +46,25 @@ def get_payment_provider(request: Request) -> PaymentProvider:
 
 Provider = Annotated[PaymentProvider, Depends(get_payment_provider)]
 
+config_router = APIRouter(prefix="/api/payments", tags=["orders"])
+
+
+class PaymentsConfig(BaseModel):
+    provider: Literal["stripe", "fake"]
+    # Stripe's publishable key, for Stripe.js in the browser. Public by design; None for fake.
+    publishable_key: str | None
+
+
+@config_router.get("/config")
+async def payments_config(request: Request, provider: Provider) -> PaymentsConfig:
+    """How the browser collects the card: Stripe's Payment Element, or the fake provider's test
+    tokens. Read at runtime, so the web build doesn't bake in a key."""
+    settings: Settings = request.app.state.settings
+    return PaymentsConfig(
+        provider=provider.name,
+        publishable_key=settings.stripe_publishable_key if provider.name == "stripe" else None,
+    )
+
 
 class PayRequest(BaseModel):
     confirmation_token: str = Field(min_length=1, max_length=255)

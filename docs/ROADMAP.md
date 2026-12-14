@@ -85,16 +85,17 @@ idempotency keys, order state machines, price snapshots, PCI scope.
   - [x] `/cart/quote` and the checkout page: pick or add an address, show shipping and total (#44, #46)
 - [x] `POST /cart/checkout` (server-side totals, line-item snapshot)
   - [x] `order_items` and `shipments` tables (#47); STOREFRONT §4 fixed to match ADR-0011
-  - [ ] Web: "Place order" calls checkout, then the payment step (with Stripe)
+  - [x] Web: "Place order" calls checkout, then the payment step (with Stripe); browser-checked against the sandbox: paid, declined, 3DS
   - [x] When `/pay` declines an order, give back its promo use (checkout already does for the order it replaces)
 - [ ] `POST /orders/{id}/pay` with ConfirmationToken and server-side confirm, behind a `PaymentProvider` interface
   - [x] `payments` table, `PaymentProvider` interface, `FakeProvider`, `/pay` endpoint with order lock; a decline gives back the promo use (#50)
   - [x] `StripeProvider` (sandbox keys only), `make stripe-check` against the real sandbox: 6/6 (#51)
   - [ ] A retry after a Stripe timeout with a *different* card reuses the key `order-{id}` with new params: Stripe answers `IdempotencyError` (today a 500). Decide: reconcile via webhook, or a key per attempt
-  - [ ] Local Compose on `STORE_PAYMENT_PROVIDER=stripe`, and the web Payment Element (needs the `pk_test_` publishable key)
+  - [x] Local Compose on `STORE_PAYMENT_PROVIDER=stripe`, and the web Payment Element (`GET /api/payments/config`, cards only, Link off)
   - [ ] Rate-limit `/pay` per user, device and IP (STOREFRONT §4 step 5.1)
   - [ ] Decide: cart edits after checkout. Paying closes the cart, including lines added after the order was created
 - [ ] Webhooks: signature check, `webhook_events` idempotency, worker processing
+  - [ ] Until then, a 3DS-approved order stays `requires_action` (Stripe has the money) and blocks its cart: a new checkout answers `order_in_progress`
 - [ ] Order state machine with tests for every transition; 3DS `requires_action` path
 - [x] Add `orders.cart_id` with its FK (`carts` exists since #33); NOT NULL, many attempts per cart, at most one live order (partial unique index)
 - [x] (you, by hand) Write the `carts` migration yourself (design recommended by Claude and accepted by me; migration, models and constraint tests typed by Claude on request)

@@ -1,9 +1,9 @@
 """`StripeProvider`: the PaymentProvider for Stripe's sandbox (stripe-python 17, async).
 
 One API call per step. `card_preview` retrieves the ConfirmationToken the browser made, and
-`confirm` creates and confirms a PaymentIntent with it in a single request. Cards only, without
-redirects (`allow_redirects: never`): 3D Secure still works, in a Stripe.js modal driven by the
-client secret, so no `return_url` is needed.
+`confirm` creates and confirms a PaymentIntent with it in a single request. Cards only
+(`allowed_payment_method_types`), which never redirect: 3D Secure runs in a Stripe.js modal driven
+by the client secret, so no `return_url` is needed.
 
 Stripe errors are translated into the provider's three outcomes and two exceptions, so nothing
 outside this file knows Stripe's error classes.
@@ -86,7 +86,9 @@ class StripeProvider:
             "currency": currency.lower(),
             "confirm": True,
             "confirmation_token": confirmation_token,
-            "automatic_payment_methods": {"enabled": True, "allow_redirects": "never"},
+            # Cards only, like the web's Payment Element (no Link). Cards never redirect: 3D
+            # Secure runs in Stripe.js's modal. (Stripe takes this or automatic_payment_methods.)
+            "allowed_payment_method_types": ["card"],
             # The webhook (next) finds the order from the PaymentIntent.
             "metadata": {"order_id": str(order_id)},
         }

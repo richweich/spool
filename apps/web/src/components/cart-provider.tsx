@@ -33,6 +33,8 @@ const CartContext = createContext<{
   remove: (lineId: string) => Promise<string | null>;
   applyPromo: (code: string) => Promise<string | null>;
   removePromo: () => Promise<string | null>;
+  /** Fetch the cart again, after something else changed it (an order was paid). */
+  reload: () => Promise<void>;
 } | null>(null);
 
 // The cart, as a view of store-api's: every change answers with the whole cart, which replaces
@@ -98,9 +100,10 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     [apply],
   );
   const removePromo = useCallback(() => apply(() => api.DELETE("/api/cart/promo")), [apply]);
+  const reload = useCallback(async () => setState(await fetchCart()), []);
 
   return (
-    <CartContext value={{ state, add, setQuantity, remove, applyPromo, removePromo }}>
+    <CartContext value={{ state, add, setQuantity, remove, applyPromo, removePromo, reload }}>
       {children}
     </CartContext>
   );
