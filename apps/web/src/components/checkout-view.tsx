@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
+import { PaymentStep, type Placed } from "@/components/payment-step";
 import { api } from "@/lib/api/client";
 import { errorMessage, UNREACHABLE } from "@/lib/api/errors";
 import type { components } from "@/lib/api/schema";
@@ -32,11 +33,14 @@ async function load<T>(
   }
 }
 
-/** Checkout, step one: where it goes and what it costs. Payment comes next (Stripe, later in S2). */
+/** Checkout: where it goes, what it costs, and the card. Then a confirmation. */
 export function CheckoutView() {
   const { session } = useSession();
-  const { state } = useCart();
+  const { state, reload } = useCart();
+  const [placed, setPlaced] = useState<Placed | null>(null);
 
+  // First: a paid order closes the cart, and the empty cart below must not replace the thanks.
+  if (placed) return <OrderPlaced placed={placed} />;
   if (session.status === "loading" || state.status === "loading") return <CheckoutSkeleton />;
   if (state.status === "error") return <Failed what="your cart" />;
   // Before the login prompt: "log in, your cart comes with you" means nothing for an empty cart.
@@ -51,7 +55,38 @@ export function CheckoutView() {
     );
   }
   if (session.status === "signed-out") return <LogInFirst />;
-  return <Checkout cart={state.cart} />;
+  return (
+    <Checkout
+      cart={state.cart}
+      onPlaced={(order) => {
+        setPlaced(order);
+        void reload(); // the header badge: a paid order's cart is closed, a new one is empty
+      }}
+      onTotalChanged={() => void reload()} // a new cart object quotes again
+    />
+  );
+}
+
+function OrderPlaced({ placed }: { placed: Placed }) {
+  const paid = placed.status === "paid";
+  return (
+    <div className="flex max-w-lg flex-col items-start gap-4" role="status">
+      <h2 className="text-2xl font-semibold">
+        {paid ? "Thank you, your order is placed." : "We're confirming your payment."}
+      </h2>
+      <p className="text-muted-foreground">
+        {paid
+          ? `We charged ${formatPrice(placed.totalCents)} to your card.`
+          : "Your bank is checking the payment. Your order goes ahead as soon as it confirms."}
+      </p>
+      <p className="text-sm text-muted-foreground">
+        Order <span className="font-mono">{placed.orderId.slice(0, 8)}</span>
+      </p>
+      <Button asChild>
+        <Link href="/">Keep browsing</Link>
+      </Button>
+    </div>
+  );
 }
 
 function LogInFirst() {
@@ -82,7 +117,16 @@ function Failed({ what }: { what: string }) {
 
 type QuoteState = { addressId: string; basis: Cart; quote?: Quote; error?: string };
 
-function Checkout({ cart }: { cart: Cart }) {
+function Checkout({
+  cart,
+  onPlaced,
+  onTotalChanged,
+}: {
+  cart: Cart;
+  onPlaced: (placed: Placed) => void;
+  onTotalChanged: () => void;
+}) {
+  const [notice, setNotice] = useState<string | null>(null);
   const [addresses, setAddresses] = useState<Loaded<Address[]>>({ status: "loading" });
   const [countries, setCountries] = useState<Loaded<Country[]>>({ status: "loading" });
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -133,6 +177,8 @@ function Checkout({ cart }: { cart: Cart }) {
     (countries.status === "ready" && countries.data.find((c) => c.code === code)?.name) || code;
 
   return (
+    // Phones: address, summary, payment, so the total shows before the button. Wide screens:
+    // address and payment on the left, the summary beside them.
     <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_22rem] lg:items-start">
       <section className="flex min-w-0 flex-col gap-5" aria-labelledby="ship-to">
         <h2 id="ship-to" className="text-xl font-semibold">
@@ -174,7 +220,24 @@ function Checkout({ cart }: { cart: Cart }) {
             </Button>
           ))}
       </section>
-      <OrderSummary cart={cart} quoted={addressId ? current : null} waiting={!!addressId && !current} />
+      <div className="lg:col-start-2 lg:row-span-2 lg:row-start-1">
+        <OrderSummary
+          cart={cart}
+          quoted={addressId ? current : null}
+          waiting={!!addressId && !current}
+        />
+      </div>
+      <PaymentStep
+        addressId={addressId}
+        quote={current?.quote}
+        onPlaced={onPlaced}
+        onTotalChanged={(message) => {
+          setNotice(message);
+          onTotalChanged();
+        }}
+        notice={notice}
+        onAttempt={() => setNotice(null)}
+      />
     </div>
   );
 }
@@ -381,10 +444,6 @@ function OrderSummary({
           {quoted.error}
         </p>
       )}
-      <Button size="lg" disabled>
-        Place order
-      </Button>
-      <p className="text-sm text-muted-foreground">Payment opens soon.</p>
     </aside>
   );
 }

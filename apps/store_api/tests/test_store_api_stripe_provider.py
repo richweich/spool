@@ -196,10 +196,29 @@ def test_only_a_sandbox_secret_key_is_accepted(key: str) -> None:
         StripeProvider.from_secret_key(key)
 
 
-def test_the_stripe_provider_needs_a_key() -> None:
+@pytest.mark.parametrize("key", ["pk_live_abc", "sk_test_abc", "whatever"])
+def test_only_a_sandbox_publishable_key_is_accepted(key: str) -> None:
+    with pytest.raises(ValidationError, match="sandbox key"):
+        settings(payment_provider="fake", stripe_publishable_key=key)
+
+
+SANDBOX_KEYS = {
+    "stripe_secret_key": SecretStr("sk_test_abc"),
+    "stripe_publishable_key": "pk_test_abc",
+}
+
+
+def test_the_stripe_provider_needs_both_keys() -> None:
     for missing in [None, SecretStr("")]:
         with pytest.raises(ValidationError, match="needs stripe_secret_key"):
-            settings(payment_provider="stripe", stripe_secret_key=missing)
-    assert settings(payment_provider="stripe", stripe_secret_key=SecretStr("sk_test_abc"))
-    # Compose passes the variable through even when it is blank: fine for the fake provider.
-    assert settings(payment_provider="fake", stripe_secret_key=SecretStr(""))
+            settings(**{**SANDBOX_KEYS, "payment_provider": "stripe", "stripe_secret_key": missing})
+    for blank in [None, ""]:
+        with pytest.raises(ValidationError, match="needs stripe_publishable_key"):
+            settings(
+                **{**SANDBOX_KEYS, "payment_provider": "stripe", "stripe_publishable_key": blank}
+            )
+    assert settings(payment_provider="stripe", **SANDBOX_KEYS)
+    # Compose passes the variables through even when blank: fine for the fake provider.
+    assert settings(
+        payment_provider="fake", stripe_secret_key=SecretStr(""), stripe_publishable_key=""
+    )

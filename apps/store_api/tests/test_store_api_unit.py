@@ -27,6 +27,26 @@ def client() -> Iterator[TestClient]:
         yield client
 
 
+def test_payments_config_names_the_provider_and_its_public_key(client: TestClient) -> None:
+    assert client.get("/api/payments/config").json() == {
+        "provider": "fake",
+        "publishable_key": None,
+    }
+
+    stripe_settings = Settings(
+        db_host="127.0.0.1",
+        db_port=1,
+        db_password=SecretStr("pw"),
+        identifier_hmac_key=SecretStr("key"),
+        payment_provider="stripe",
+        stripe_secret_key=SecretStr("sk_test_abc"),
+        stripe_publishable_key="pk_test_abc",
+    )
+    with TestClient(create_app(stripe_settings)) as stripe_client:
+        config = stripe_client.get("/api/payments/config").json()
+    assert config == {"provider": "stripe", "publishable_key": "pk_test_abc"}  # never the secret
+
+
 def test_healthz_does_not_need_the_database(client: TestClient) -> None:
     response = client.get("/healthz")
     assert response.status_code == 200

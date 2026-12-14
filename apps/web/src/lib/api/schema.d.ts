@@ -352,6 +352,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/payments/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Payments Config
+         * @description How the browser collects the card: Stripe's Payment Element, or the fake provider's test
+         *     tokens. Read at runtime, so the web build doesn't bake in a key.
+         */
+        get: operations["payments_config_api_payments_config_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/countries": {
         parameters: {
             query?: never;
@@ -645,6 +666,16 @@ export interface components {
         PayRequest: {
             /** Confirmation Token */
             confirmation_token: string;
+        };
+        /** PaymentsConfig */
+        PaymentsConfig: {
+            /**
+             * Provider
+             * @enum {string}
+             */
+            provider: "stripe" | "fake";
+            /** Publishable Key */
+            publishable_key: string | null;
         };
         /** ProductDetail */
         ProductDetail: {
@@ -1599,6 +1630,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    payments_config_api_payments_config_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentsConfig"];
                 };
             };
         };

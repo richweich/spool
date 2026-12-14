@@ -1339,6 +1339,28 @@
         }
       }
     },
+    "/api/payments/config": {
+      "get": {
+        "tags": [
+          "orders"
+        ],
+        "summary": "Payments Config",
+        "description": "How the browser collects the card: Stripe's Payment Element, or the fake provider's test\ntokens. Read at runtime, so the web build doesn't bake in a key.",
+        "operationId": "payments_config_api_payments_config_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentsConfig"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/countries": {
       "get": {
         "tags": [
@@ -2192,6 +2214,35 @@
           "confirmation_token"
         ],
         "title": "PayRequest"
+      },
+      "PaymentsConfig": {
+        "properties": {
+          "provider": {
+            "type": "string",
+            "enum": [
+              "stripe",
+              "fake"
+            ],
+            "title": "Provider"
+          },
+          "publishable_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Publishable Key"
+          }
+        },
+        "type": "object",
+        "required": [
+          "provider",
+          "publishable_key"
+        ],
+        "title": "PaymentsConfig"
       },
       "ProductDetail": {
         "properties": {
