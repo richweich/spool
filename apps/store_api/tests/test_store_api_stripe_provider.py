@@ -101,7 +101,7 @@ def test_confirm_sends_one_card_only_confirm_call_keyed_by_the_order() -> None:
         "currency": "usd",
         "confirm": True,
         "confirmation_token": "ctoken_1",
-        "automatic_payment_methods": {"enabled": True, "allow_redirects": "never"},
+        "allowed_payment_method_types": ["card"],
         "metadata": {"order_id": str(ORDER)},
     }
     assert options == {"idempotency_key": f"order-{ORDER}"}

@@ -146,7 +146,10 @@ dedupe on `event_id`.
 2. **Gift card redemption** (optional, before paying): `POST /orders/{id}/gift-card` applies a code.
    The balance is **reserved**, not spent, until payment succeeds. If it covers the total, no
    card payment is needed (still goes through `/decide`).
-3. The browser shows the Payment Element for the remaining amount (deferred mode).
+3. The browser shows the Payment Element for the remaining amount (deferred mode), with the
+   publishable key from `GET /api/payments/config` (read at runtime, not baked into the build).
+   Cards only, Link off: the card the store records (brand, country, fingerprint) is the card
+   typed here, not a wallet's funding source.
 4. On submit, Stripe.js creates a **ConfirmationToken**. Card details go to Stripe, not to us.
 5. `POST /orders/{id}/pay {confirmation_token}` — the store API:
    1. Rate-limits by user, device, and IP.

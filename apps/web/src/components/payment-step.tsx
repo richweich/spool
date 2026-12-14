@@ -1,8 +1,11 @@
 "use client";
 
 import { Elements, PaymentElement, useElements, useStripe } from "@stripe/react-stripe-js";
-import { loadStripe, type Stripe } from "@stripe/stripe-js";
-import { useEffect, useId, useState } from "react";
+import type { Appearance, Stripe } from "@stripe/stripe-js";
+// The pure entry loads Stripe.js on the first loadStripe() call, not on import: only on a
+// Stripe-mode checkout, never in tests or on other pages.
+import { loadStripe } from "@stripe/stripe-js/pure";
+import { useEffect, useId, useMemo, useState, useSyncExternalStore } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -125,24 +128,79 @@ export function PaymentStep(props: StepProps) {
       )}
       {config !== null && config !== "error" && props.quote && props.addressId && (
         config.provider === "stripe" && config.publishable_key ? (
-          <Elements
-            stripe={stripeFor(config.publishable_key)}
-            options={{
-              mode: "payment",
-              amount: props.quote.total_cents,
-              currency: "usd",
-              // Cards only, no redirects: matches the PaymentIntent the store creates.
-              allowedPaymentMethodTypes: ["card"],
-              appearance: { theme: "stripe", variables: { borderRadius: "8px" } },
-            }}
-          >
+          <StripeElements publishableKey={config.publishable_key} amount={props.quote.total_cents}>
             <StripeCardForm {...props} addressId={props.addressId} quote={props.quote} />
-          </Elements>
+          </StripeElements>
         ) : (
           <FakeCardForm {...props} addressId={props.addressId} quote={props.quote} />
         )
       )}
     </section>
+  );
+}
+
+const DARK = "(prefers-color-scheme: dark)";
+function subscribeToScheme(onChange: () => void) {
+  const query = window.matchMedia(DARK);
+  query.addEventListener("change", onChange);
+  return () => query.removeEventListener("change", onChange);
+}
+
+/** Stripe's card fields live in its iframe, so they can't see our CSS. Hand them the site's
+ * colors (globals.css tokens, which follow the light or dark scheme) and its font. */
+function appearanceFor(dark: boolean): Appearance {
+  const token = (name: string) =>
+    getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  return {
+    theme: dark ? "night" : "stripe",
+    variables: {
+      colorPrimary: token("--primary"),
+      colorBackground: token("--background"),
+      colorText: token("--foreground"),
+      colorTextSecondary: token("--muted-foreground"),
+      colorDanger: token("--destructive"),
+      fontFamily: "Inter, system-ui, sans-serif",
+      fontSizeBase: "14px",
+      borderRadius: "10px",
+    },
+    rules: {
+      ".Input": { border: `1px solid ${token("--input")}`, boxShadow: "none" },
+      ".Input:focus": { borderColor: token("--ring"), boxShadow: `0 0 0 3px ${token("--ring")}55` },
+      ".Label": { fontWeight: "500", color: token("--foreground") },
+    },
+  };
+}
+
+function StripeElements({
+  publishableKey,
+  amount,
+  children,
+}: {
+  publishableKey: string;
+  amount: number;
+  children: React.ReactNode;
+}) {
+  const dark = useSyncExternalStore(
+    subscribeToScheme,
+    () => window.matchMedia(DARK).matches,
+    () => false,
+  );
+  const appearance = useMemo(() => appearanceFor(dark), [dark]);
+  return (
+    <Elements
+      stripe={stripeFor(publishableKey)}
+      options={{
+        mode: "payment",
+        amount,
+        currency: "usd",
+        // Cards only, no redirects: matches the PaymentIntent the store creates.
+        allowedPaymentMethodTypes: ["card"],
+        appearance,
+        fonts: [{ cssSrc: "https://fonts.googleapis.com/css2?family=Inter:wght@400;500&display=swap" }],
+      }}
+    >
+      {children}
+    </Elements>
   );
 }
 
@@ -171,6 +229,7 @@ function StripeCardForm(props: FormProps) {
   const elements = useElements();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState<"loading" | "ready" | "failed">("loading");
 
   async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -184,7 +243,9 @@ function StripeCardForm(props: FormProps) {
       ? submitted
       : await stripe.createConfirmationToken({ elements });
     if (created.error || !("confirmationToken" in created) || !created.confirmationToken) {
-      setError(created.error?.message ?? "Check your card details and try again.");
+      // A field problem is already shown under the field, inside Stripe's form: don't repeat it.
+      const inline = created.error?.type === "validation_error";
+      setError(inline ? null : (created.error?.message ?? "Check your card details and try again."));
       setPending(false);
       return;
     }
@@ -211,8 +272,29 @@ function StripeCardForm(props: FormProps) {
   }
 
   return (
-    <PayForm onSubmit={onSubmit} pending={pending} ready={!!stripe} error={error} quote={props.quote}>
-      <PaymentElement options={{ layout: "tabs" }} />
+    <PayForm
+      onSubmit={onSubmit}
+      pending={pending}
+      ready={!!stripe && loaded === "ready"}
+      error={
+        error ??
+        (loaded === "failed" ? "We couldn't load the card form. Please try again in a moment." : null)
+      }
+      quote={props.quote}
+    >
+      {loaded === "loading" && <div className="h-36 animate-pulse rounded-lg bg-muted" aria-hidden />}
+      <PaymentElement
+        options={{
+          layout: "tabs",
+          // No Link: it pays from a saved wallet (card, bank, Klarna), so the card details the
+          // store records (brand, country, fingerprint) would no longer be the card typed here.
+          wallets: { link: "never" },
+          // Billing country starts as the shipping country, not Stripe's guess from the IP.
+          defaultValues: { billingDetails: { address: { country: props.quote.ship_to.country } } },
+        }}
+        onReady={() => setLoaded("ready")}
+        onLoadError={() => setLoaded("failed")}
+      />
     </PayForm>
   );
 }
