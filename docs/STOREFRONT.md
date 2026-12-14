@@ -165,13 +165,18 @@ dedupe on `event_id`.
 | `block` | No PaymentIntent. Release the gift card reservation | Generic decline message |
 | PayGuard timeout / error | **Fallback policy** (ADR), e.g. allow under $40 with no gift cards, otherwise review | Same as the chosen path |
 
-6. 3D Secure → `requires_action`; the browser completes it; the API finalizes on the webhook.
+6. 3D Secure → `requires_action`; the browser completes it (`stripe.handleNextAction`); the
+   `payment_intent.succeeded` / `payment_failed` webhook finalizes the order.
 7. **Review:** approve → capture, release shipments, issue gift cards. Reject → cancel the
    authorization, cancel shipments. Authorizations expire after several days, so the queue has an
    SLA and an "oldest open review" panel. Flowers with a near delivery date are sorted first.
 8. Webhooks (`payment_intent.*`, `charge.dispute.created`, `charge.refunded`) are verified, stored
    by Stripe event ID (idempotent), and processed by the worker. A dispute on an order that bought
    gift cards **voids the unspent balance**.
+   `POST /webhooks/stripe` (outside `/api`) checks the signature with a 5-minute replay window,
+   stores the event in `webhook_events` (a repeat is a no-op) and answers 200 at once;
+   `store-worker` applies it (`FOR UPDATE SKIP LOCKED`, one event per transaction, backoff
+   when the payment isn't committed yet, `failed` after 10 attempts or on a contradiction).
 
 **Order states:**
 ```
