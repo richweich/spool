@@ -205,10 +205,11 @@ def test_only_a_sandbox_publishable_key_is_accepted(key: str) -> None:
 SANDBOX_KEYS = {
     "stripe_secret_key": SecretStr("sk_test_abc"),
     "stripe_publishable_key": "pk_test_abc",
+    "stripe_webhook_secret": SecretStr("whsec_abc"),
 }
 
 
-def test_the_stripe_provider_needs_both_keys() -> None:
+def test_the_stripe_provider_needs_all_three_keys() -> None:
     for missing in [None, SecretStr("")]:
         with pytest.raises(ValidationError, match="needs stripe_secret_key"):
             settings(**{**SANDBOX_KEYS, "payment_provider": "stripe", "stripe_secret_key": missing})
@@ -217,8 +218,13 @@ def test_the_stripe_provider_needs_both_keys() -> None:
             settings(
                 **{**SANDBOX_KEYS, "payment_provider": "stripe", "stripe_publishable_key": blank}
             )
+    with pytest.raises(ValidationError, match="needs stripe_webhook_secret"):
+        settings(**{**SANDBOX_KEYS, "payment_provider": "stripe", "stripe_webhook_secret": None})
     assert settings(payment_provider="stripe", **SANDBOX_KEYS)
     # Compose passes the variables through even when blank: fine for the fake provider.
     assert settings(
-        payment_provider="fake", stripe_secret_key=SecretStr(""), stripe_publishable_key=""
+        payment_provider="fake",
+        stripe_secret_key=SecretStr(""),
+        stripe_publishable_key="",
+        stripe_webhook_secret=SecretStr(""),
     )

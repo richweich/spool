@@ -77,7 +77,7 @@ password hashing, migrations, generated API types.
 ## Phase S2 — Cart and checkout (3–4 weeks)
 **Concepts:** payment intents, authorization vs capture, server-side confirmation, webhooks,
 idempotency keys, order state machines, price snapshots, PCI scope.
-- [ ] Stripe sandbox account; Stripe CLI forwarding webhooks locally (account, CLI and `sk_test_` key in `.env` done; forwarding comes with webhooks)
+- [x] Stripe sandbox account; Stripe CLI forwarding webhooks locally (`make stripe-listen`)
 - [x] Cart: guest cart by cookie, merge on login, quantities; header badge
 - [x] Promo codes on the cart (`promo_codes`, `PUT/DELETE /cart/promo`, discount in `GET /cart`); checkout reserves a use
 - [x] Saved addresses; ship-to-me checkout; flat shipping by country; `/cart/quote`
@@ -94,9 +94,10 @@ idempotency keys, order state machines, price snapshots, PCI scope.
   - [x] Local Compose on `STORE_PAYMENT_PROVIDER=stripe`, and the web Payment Element (`GET /api/payments/config`, cards only, Link off)
   - [ ] Rate-limit `/pay` per user, device and IP (STOREFRONT §4 step 5.1)
   - [ ] Decide: cart edits after checkout. Paying closes the cart, including lines added after the order was created
-- [ ] Webhooks: signature check, `webhook_events` idempotency, worker processing
-  - [ ] Until then, a 3DS-approved order stays `requires_action` (Stripe has the money) and blocks its cart: a new checkout answers `order_in_progress`
-- [ ] Order state machine with tests for every transition; 3DS `requires_action` path
+- [x] Webhooks: signature check, `webhook_events` idempotency, worker processing (`store-worker`); 3DS order paid via webhook, browser-checked
+  - [ ] The confirmation page doesn't learn the webhook's answer: `GET /orders/{id}` and poll it from "We're confirming your payment"
+  - [ ] Admin view of `failed` webhook events (contradictions, gave up after retries)
+- [ ] Order state machine with tests for every transition; 3DS `requires_action` path (`orders.settle` holds the allowed moves; per-transition tests still to write)
 - [x] Add `orders.cart_id` with its FK (`carts` exists since #33); NOT NULL, many attempts per cart, at most one live order (partial unique index)
 - [x] (you, by hand) Write the `carts` migration yourself (design recommended by Claude and accepted by me; migration, models and constraint tests typed by Claude on request)
 - [ ] Confirmation emails sent by the worker, caught by Mailpit

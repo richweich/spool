@@ -39,6 +39,9 @@ class Settings(BaseSettings):
     # GET /api/payments/config at runtime, so one web build works with any Stripe account.
     stripe_secret_key: SecretStr | None = None
     stripe_publishable_key: str | None = None
+    # Signs the events Stripe sends to POST /webhooks/stripe (whsec_...). Locally it comes from
+    # `stripe listen --print-secret`; without it the endpoint refuses every event.
+    stripe_webhook_secret: SecretStr | None = None
 
     # Rate limits (fixed windows in Redis). If Redis is unreachable, requests are allowed
     # (fail open) and counted in ratelimit_unavailable_total.
@@ -57,6 +60,10 @@ class Settings(BaseSettings):
     # further left were sent by the client and can be anything.
     trusted_proxy_hops: int = 1
 
+    # store-worker: how long to wait when there is nothing to do, and where /metrics is served.
+    worker_poll_seconds: float = 1.0
+    worker_metrics_port: int = 9101
+
     @model_validator(mode="after")
     def _stripe_sandbox_only(self) -> "Settings":
         # Empty counts as unset: Compose passes STORE_STRIPE_SECRET_KEY through even when blank.
@@ -71,6 +78,12 @@ class Settings(BaseSettings):
             raise ValueError("stripe_publishable_key must be a sandbox key (pk_test_...)")
         if self.payment_provider == "stripe" and public is None:
             raise ValueError("payment_provider=stripe needs stripe_publishable_key")
+        hook = self.stripe_webhook_secret.get_secret_value() if self.stripe_webhook_secret else None
+        hook = hook or None
+        if hook is not None and not hook.startswith("whsec_"):
+            raise ValueError("stripe_webhook_secret must start with whsec_")
+        if self.payment_provider == "stripe" and hook is None:
+            raise ValueError("payment_provider=stripe needs stripe_webhook_secret")
         return self
 
     def database_url(self) -> URL:

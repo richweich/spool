@@ -41,6 +41,7 @@ def test_payments_config_names_the_provider_and_its_public_key(client: TestClien
         payment_provider="stripe",
         stripe_secret_key=SecretStr("sk_test_abc"),
         stripe_publishable_key="pk_test_abc",
+        stripe_webhook_secret=SecretStr("whsec_abc"),
     )
     with TestClient(create_app(stripe_settings)) as stripe_client:
         config = stripe_client.get("/api/payments/config").json()

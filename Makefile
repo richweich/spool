@@ -32,6 +32,10 @@ test: ## pytest
 stripe-check: .env ## StripeProvider against the real Stripe sandbox (STORE_STRIPE_SECRET_KEY in .env)
 	uv run --locked --all-packages --env-file .env pytest -m stripe_sandbox apps/store_api/tests
 
+stripe-listen: ## Forward Stripe sandbox events to the local store-api (leave it running)
+	stripe listen --events payment_intent.succeeded,payment_intent.payment_failed \
+		--forward-to localhost:$${STORE_API_PORT:-8000}/webhooks/stripe
+
 web-check: ## apps/web: generated API types current, ESLint, TypeScript, Vitest, production build
 	pnpm --dir apps/web api:check
 	pnpm --dir apps/web lint

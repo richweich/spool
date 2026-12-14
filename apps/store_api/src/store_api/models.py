@@ -484,3 +484,46 @@ class Payment(Base):
     decline_code: Mapped[str | None] = mapped_column(String(50))
     created_at: Mapped[datetime]
     captured_at: Mapped[datetime | None]
+
+
+WEBHOOK_EVENT_STATUSES = ("pending", "processed", "failed")
+
+
+class WebhookEvent(Base):
+    """A payment provider's notification, stored when it arrives and applied later by the worker.
+
+    The endpoint only checks the signature and inserts here, so Stripe gets its 200 in
+    milliseconds and never retries because we were slow. The unique provider event ID makes a
+    second delivery of the same event a no-op (Stripe delivers at least once).
+
+    `pending` events are picked by the worker when `process_after` has passed: an event can
+    arrive before the /pay request that created its payment has committed, so it waits and tries
+    again. `failed` means it gave up after too many attempts and needs a person.
+    """
+
+    __tablename__ = "webhook_events"
+    __table_args__ = (
+        CheckConstraint(_in("provider", PAYMENT_PROVIDERS), name="webhook_events_provider_valid"),
+        CheckConstraint(_in("status", WEBHOOK_EVENT_STATUSES), name="webhook_events_status_valid"),
+        UniqueConstraint(
+            "provider", "provider_event_id", name="webhook_events_provider_event_id_key"
+        ),
+        # The worker's queue: only pending rows, in the order they can run.
+        Index(
+            "webhook_events_pending_idx",
+            "process_after",
+            postgresql_where=text("status = 'pending'"),
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, server_default=func.gen_random_uuid())
+    provider: Mapped[str]
+    provider_event_id: Mapped[str] = mapped_column(String(255))
+    type: Mapped[str] = mapped_column(String(100))
+    payload: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    status: Mapped[str] = mapped_column(server_default="pending")
+    attempts: Mapped[int] = mapped_column(server_default="0")
+    last_error: Mapped[str | None]
+    received_at: Mapped[datetime]
+    process_after: Mapped[datetime]
+    processed_at: Mapped[datetime | None]
