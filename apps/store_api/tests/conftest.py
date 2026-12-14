@@ -61,6 +61,7 @@ def db_settings(postgres: PostgresContainer, redis_container: RedisContainer) ->
         db_password=SecretStr(postgres.password),
         identifier_hmac_key=SecretStr("test-identifier-key"),
         payment_provider="fake",
+        stripe_webhook_secret=SecretStr("whsec_test"),  # webhook tests sign with it
         cookie_secure=False,  # TestClient talks plain HTTP; Secure cookies would never be sent
     )
 
@@ -102,7 +103,7 @@ def clean_state(db_settings: Settings) -> Settings:
     run_sql(
         db_settings,
         "TRUNCATE users, sessions, devices, login_events, orders, products, carts, cart_items,"
-        " promo_codes, addresses, payments CASCADE",
+        " promo_codes, addresses, payments, webhook_events CASCADE",
     )
     redis_client = redis.Redis.from_url(db_settings.redis_url)
     redis_client.flushdb()

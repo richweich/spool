@@ -20,6 +20,7 @@ from store_api import (
     health,
     observability,
     orders_api,
+    webhooks_api,
 )
 from store_api.clock import Clock, WallClock
 from store_api.db import create_engine, create_sessionmaker
@@ -86,6 +87,7 @@ def create_app(
     app.include_router(checkout_api.router)
     app.include_router(orders_api.router)
     app.include_router(orders_api.config_router)
+    app.include_router(webhooks_api.router)
     app.include_router(addresses_api.router)
     return app
 

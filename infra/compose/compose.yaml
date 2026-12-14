@@ -29,6 +29,7 @@ x-store-api: &store-api
     STORE_API_PAYMENT_PROVIDER: ${STORE_PAYMENT_PROVIDER:?set in .env}
     STORE_API_STRIPE_SECRET_KEY: ${STORE_STRIPE_SECRET_KEY:-}
     STORE_API_STRIPE_PUBLISHABLE_KEY: ${STORE_STRIPE_PUBLISHABLE_KEY:-}
+    STORE_API_STRIPE_WEBHOOK_SECRET: ${STORE_STRIPE_WEBHOOK_SECRET:-}
 
 services:
   postgres:
@@ -238,6 +239,27 @@ services:
       resources:
         limits:
           memory: 256m
+
+  # Background work (stored webhook events now; emails and the outbox later). Same image as
+  # store-api, its own process. Healthy when its /metrics answers.
+  store-worker:
+    <<: *store-api
+    profiles: [store]
+    command: [store-worker]
+    depends_on:
+      store-api-seed:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:9101/metrics')"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+    deploy:
+      resources:
+        limits:
+          memory: 128m
 
   # Rate-limit counters now; online features later. No persistence: every key has a TTL, and
   # losing counters on restart is harmless (store-api fails open while Redis is down).

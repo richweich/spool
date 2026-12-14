@@ -16,16 +16,16 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import select, update
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from store_api.auth import CurrentUser
-from store_api.carts import release_promo_use
 from store_api.clock import Clock, get_clock
 from store_api.db import get_db
 from store_api.errors import ApiError, ErrorResponse
 from store_api.hashing import keyed_hash
-from store_api.models import Cart, Order, Payment
+from store_api.models import Order, Payment
+from store_api.orders import settle
 from store_api.payments import (
     InvalidPaymentToken,
     PaymentProvider,
@@ -178,15 +178,7 @@ async def pay(
         )
     )
     status = _ORDER_STATUS[result.status]
-    order.status = status
-    if status == "paid":
-        await db.execute(
-            update(Cart)
-            .where(Cart.id == order.cart_id)
-            .values(status="checked_out", updated_at=now)
-        )
-    elif status == "declined":
-        await release_promo_use(db, order.promo_code)
+    await settle(db, order, status, now)  # pending_payment is checked above, so always allowed
     await db.commit()
     return PayOut(
         order_id=order.id,
