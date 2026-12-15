@@ -12,12 +12,12 @@ payable. `payments.order_id` is unique as a second line of defense.
 """
 
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Header, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from store_api.auth import CurrentUser
@@ -25,8 +25,17 @@ from store_api.checkout_api import OrderItemOut
 from store_api.clock import Clock, get_clock
 from store_api.db import get_db
 from store_api.errors import ApiError, ErrorResponse
-from store_api.hashing import keyed_hash
-from store_api.models import Order, OrderItem, Payment, Product, Shipment
+from store_api.hashing import keyed_hash, sha256_hex
+from store_api.models import (
+    IDEMPOTENCY_KEY_MAX_LENGTH,
+    IDEMPOTENCY_KEY_TTL_HOURS,
+    IdempotencyKey,
+    Order,
+    OrderItem,
+    Payment,
+    Product,
+    Shipment,
+)
 from store_api.orders import settle
 from store_api.payments import (
     InvalidPaymentToken,
@@ -191,6 +200,7 @@ async def pay(
     clock: ClockDep,
     user: CurrentUser,
     provider: Provider,
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ) -> PayOut:
     """Charge the card for an order waiting for payment.
 
@@ -198,14 +208,43 @@ async def pay(
     customer checks out again to retry (ADR-0011). `requires_action` means 3D Secure: the
     browser completes it and the payment webhook finishes the order.
     """
-    # (you) Idempotency-Key goes here: the same key replays the first response instead of
-    # answering 409 below. Until then a retried request is refused, never charged twice.
+    # Idempotency-Key: a retry with the same key gets the first answer back instead of a 409
+    # (the app resends when a response is lost). The parsed body is hashed, not the raw bytes,
+    # so the same JSON with different spacing is the same request.
+    if idempotency_key is not None and not (
+        1 <= len(idempotency_key) <= IDEMPOTENCY_KEY_MAX_LENGTH
+    ):
+        raise ApiError(
+            400,
+            "invalid_idempotency_key",
+            f"Idempotency-Key must be 1 to {IDEMPOTENCY_KEY_MAX_LENGTH} characters.",
+        )
+    request_hash = sha256_hex("\n".join([request.method, request.url.path, body.model_dump_json()]))
     now = clock.now()
     order = await db.scalar(
         select(Order).where(Order.id == order_id, Order.user_id == user.id).with_for_update()
     )
     if order is None:
         raise ApiError(404, "order_not_found", "We couldn't find that order.")
+    # Before the status check: by the time a retry holds the order lock, the first request has
+    # committed, so its order is no longer pending_payment and only the saved answer is right.
+    if idempotency_key is not None:
+        fresh_after = now - timedelta(hours=IDEMPOTENCY_KEY_TTL_HOURS)
+        saved = await db.scalar(
+            select(IdempotencyKey).where(
+                IdempotencyKey.user_id == user.id,
+                IdempotencyKey.key == idempotency_key,
+                IdempotencyKey.created_at > fresh_after,
+            )
+        )
+        if saved is not None:
+            if saved.request_hash != request_hash:
+                raise ApiError(
+                    409,
+                    "idempotency_key_reused",
+                    "This Idempotency-Key was already used for a different request.",
+                )
+            return PayOut.model_validate(saved.response_body)  # the first answer, as it was
     if order.status != "pending_payment":
         raise ApiError(409, "order_not_payable", "This order can't be paid now. Check your orders.")
 
@@ -257,10 +296,28 @@ async def pay(
     )
     status = _ORDER_STATUS[result.status]
     await settle(db, order, status, now)  # pending_payment is checked above, so always allowed
-    await db.commit()
-    return PayOut(
+    response = PayOut(
         order_id=order.id,
         status=status,
         client_secret=result.client_secret,
         message=_MESSAGES[status],
     )
+    if idempotency_key is not None:
+        # An expired row with this key would block the insert (unique per user and key).
+        await db.execute(
+            delete(IdempotencyKey).where(
+                IdempotencyKey.user_id == user.id, IdempotencyKey.key == idempotency_key
+            )
+        )
+        db.add(
+            IdempotencyKey(
+                user_id=user.id,
+                key=idempotency_key,
+                request_hash=request_hash,
+                response_status=200,
+                response_body=response.model_dump(mode="json"),
+                created_at=now,
+            )
+        )
+    await db.commit()
+    return response
