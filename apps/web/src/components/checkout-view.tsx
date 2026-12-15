@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 
 import { type Cart, useCart } from "@/components/cart-provider";
 import { useSession } from "@/components/session-provider";
@@ -38,9 +38,18 @@ export function CheckoutView() {
   const { session } = useSession();
   const { state, reload } = useCart();
   const [placed, setPlaced] = useState<Placed | null>(null);
+  const reloadCart = useCallback(() => void reload(), [reload]);
 
   // First: a paid order closes the cart, and the empty cart below must not replace the thanks.
-  if (placed) return <OrderPlaced placed={placed} />;
+  if (placed) {
+    return (
+      <OrderPlaced
+        placed={placed}
+        onPaid={reloadCart} // paid after 3D Secure: the cart closed, so the badge empties
+        onRetry={() => setPlaced(null)} // declined by the bank: the cart is still open
+      />
+    );
+  }
   if (session.status === "loading" || state.status === "loading") return <CheckoutSkeleton />;
   if (state.status === "error") return <Failed what="your cart" />;
   // Before the login prompt: "log in, your cart comes with you" means nothing for an empty cart.
@@ -67,24 +76,103 @@ export function CheckoutView() {
   );
 }
 
-function OrderPlaced({ placed }: { placed: Placed }) {
-  const paid = placed.status === "paid";
+// After 3D Secure the order waits for Stripe's webhook (worker.py). Ask the store every couple of
+// seconds, for a minute at most: the bank's answer usually lands within seconds.
+export const POLL_EVERY_MS = 2000;
+export const POLL_FOR_MS = 60_000;
+
+type Shown = Placed["status"] | "declined" | "slow";
+
+/** The order's status as the customer should see it, checked again while the bank decides. */
+function useSettledStatus(placed: Placed, onPaid: () => void): Shown {
+  const [shown, setShown] = useState<Shown>(placed.status);
+
+  useEffect(() => {
+    if (placed.status !== "requires_action") return;
+    const controller = new AbortController();
+    const started = Date.now();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const check = async () => {
+      try {
+        const { data } = await api.GET("/api/orders/{order_id}", {
+          params: { path: { order_id: placed.orderId } },
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted) return;
+        if (data?.status === "paid") {
+          setShown("paid");
+          onPaid();
+          return;
+        }
+        if (data?.status === "declined") {
+          setShown("declined");
+          return;
+        }
+      } catch {
+        if (controller.signal.aborted) return; // left the page
+        // A failed check (network blip) just waits for the next one.
+      }
+      if (Date.now() - started >= POLL_FOR_MS) {
+        setShown("slow");
+        return;
+      }
+      timer = setTimeout(() => void check(), POLL_EVERY_MS);
+    };
+    timer = setTimeout(() => void check(), POLL_EVERY_MS);
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [placed, onPaid]);
+
+  return shown;
+}
+
+const PLACED_COPY: Record<Shown, { title: string; body: (total: string) => string }> = {
+  paid: {
+    title: "Thank you, your order is placed.",
+    body: (total) => `We charged ${total} to your card.`,
+  },
+  requires_action: {
+    title: "We're confirming your payment.",
+    body: () => "Your bank is checking the payment. This page updates as soon as it answers.",
+  },
+  slow: {
+    title: "We're confirming your payment.",
+    body: () =>
+      "Your bank is taking longer than usual. Your order goes ahead as soon as it confirms.",
+  },
+  declined: {
+    title: "Your bank didn't confirm the payment.",
+    body: () => "Nothing was charged, and your cart is still here. Try again or use another card.",
+  },
+};
+
+function OrderPlaced({
+  placed,
+  onPaid,
+  onRetry,
+}: {
+  placed: Placed;
+  onPaid: () => void;
+  onRetry: () => void;
+}) {
+  const shown = useSettledStatus(placed, onPaid);
+  const copy = PLACED_COPY[shown];
   return (
     <div className="flex max-w-lg flex-col items-start gap-4" role="status">
-      <h2 className="text-2xl font-semibold">
-        {paid ? "Thank you, your order is placed." : "We're confirming your payment."}
-      </h2>
-      <p className="text-muted-foreground">
-        {paid
-          ? `We charged ${formatPrice(placed.totalCents)} to your card.`
-          : "Your bank is checking the payment. Your order goes ahead as soon as it confirms."}
-      </p>
+      <h2 className="text-2xl font-semibold">{copy.title}</h2>
+      <p className="text-muted-foreground">{copy.body(formatPrice(placed.totalCents))}</p>
       <p className="text-sm text-muted-foreground">
         Order <span className="font-mono">{placed.orderId.slice(0, 8)}</span>
       </p>
-      <Button asChild>
-        <Link href="/">Keep browsing</Link>
-      </Button>
+      {shown === "declined" ? (
+        <Button onClick={onRetry}>Back to checkout</Button>
+      ) : (
+        <Button asChild>
+          <Link href="/">Keep browsing</Link>
+        </Button>
+      )}
     </div>
   );
 }

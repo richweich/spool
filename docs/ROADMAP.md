@@ -95,7 +95,7 @@ idempotency keys, order state machines, price snapshots, PCI scope.
   - [ ] Rate-limit `/pay` per user, device and IP (STOREFRONT §4 step 5.1)
   - [ ] Decide: cart edits after checkout. Paying closes the cart, including lines added after the order was created
 - [x] Webhooks: signature check, `webhook_events` idempotency, worker processing (`store-worker`); 3DS order paid via webhook, browser-checked
-  - [ ] The confirmation page doesn't learn the webhook's answer: `GET /orders/{id}` and poll it from "We're confirming your payment"
+  - [x] The confirmation page learns the webhook's answer: `GET /api/orders/{id}`, polled every 2 s for up to a minute (paid, declined, or "your bank is slow")
   - [ ] Admin view of `failed` webhook events (contradictions, gave up after retries)
 - [ ] Order state machine with tests for every transition; 3DS `requires_action` path (`orders.settle` holds the allowed moves; per-transition tests still to write)
 - [x] Add `orders.cart_id` with its FK (`carts` exists since #33); NOT NULL, many attempts per cart, at most one live order (partial unique index)

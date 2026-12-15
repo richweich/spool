@@ -1,8 +1,13 @@
 import { screen, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Cart } from "@/components/cart-provider";
-import { type Address, CheckoutView } from "@/components/checkout-view";
+import {
+  type Address,
+  CheckoutView,
+  POLL_EVERY_MS,
+  POLL_FOR_MS,
+} from "@/components/checkout-view";
 import { apiError, fakeStoreApi, json } from "@/test/fake-store-api";
 import { ALEX, renderPage, router } from "@/test/render";
 
@@ -251,21 +256,72 @@ describe("CheckoutView", () => {
       );
     });
 
-    it("waits for the bank when the card asks for 3D Secure", async () => {
-      shop(() =>
+    describe("after 3D Secure", () => {
+      // Fake timers that still move with real time, so user-event works; the tests jump ahead
+      // to the next poll with advanceTimersByTimeAsync.
+      beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }));
+      afterEach(() => vi.useRealTimers());
+
+      const ORDER_URL = `GET /api/orders/${ORDER_ID}`;
+      const waitingForBank = () =>
         json({
           order_id: ORDER_ID,
           status: "requires_action",
           client_secret: "fake_pi_secret",
           message: "Your bank wants to confirm it's you.",
-        }),
-      );
-      const { user } = renderPage(<CheckoutView />);
-      await user.selectOptions(await screen.findByLabelText("Test card"), "fake_3ds");
-      await user.click(await placeOrder());
-      expect(
-        (await screen.findByRole("heading", { name: "We're confirming your payment." })),
-      ).toBeTruthy();
+        });
+      const orderIn = (status: string) => json({ ...ORDER, status, created_at: "2026-12-15T10:00:00Z", shipments: [] });
+
+      async function payWith3ds(statuses: string[]) {
+        const answers = [...statuses];
+        const server = shop(waitingForBank);
+        server.routes[ORDER_URL] = () => orderIn(answers.length > 1 ? answers.shift()! : answers[0]!);
+        const view = renderPage(<CheckoutView />);
+        await view.user.selectOptions(await screen.findByLabelText("Test card"), "fake_3ds");
+        await view.user.click(await placeOrder());
+        await screen.findByRole("heading", { name: "We're confirming your payment." });
+        return server;
+      }
+
+      it("turns into the thanks once the webhook has paid the order", async () => {
+        const server = await payWith3ds(["requires_action", "paid"]);
+
+        await vi.advanceTimersByTimeAsync(POLL_EVERY_MS); // still waiting for the bank
+        expect(screen.getByRole("heading", { name: "We're confirming your payment." })).toBeTruthy();
+        const cartLoads = server.to("/api/cart").length;
+
+        await vi.advanceTimersByTimeAsync(POLL_EVERY_MS);
+        expect(
+          await screen.findByRole("heading", { name: "Thank you, your order is placed." }),
+        ).toBeTruthy();
+        expect(server.to("/api/cart").length).toBeGreaterThan(cartLoads); // the badge empties
+
+        const polls = server.to(`/api/orders/${ORDER_ID}`).length;
+        await vi.advanceTimersByTimeAsync(POLL_EVERY_MS * 3);
+        expect(server.to(`/api/orders/${ORDER_ID}`)).toHaveLength(polls); // polling stopped
+      });
+
+      it("offers checkout again when the bank declines", async () => {
+        await payWith3ds(["declined"]);
+        await vi.advanceTimersByTimeAsync(POLL_EVERY_MS);
+
+        expect(
+          await screen.findByRole("heading", { name: "Your bank didn't confirm the payment." }),
+        ).toBeTruthy();
+        screen.getByRole("button", { name: "Back to checkout" }).click();
+        expect(await placeOrder()).toBeTruthy();
+      });
+
+      it("says the bank is slow after a minute, and stops asking", async () => {
+        const server = await payWith3ds(["requires_action"]);
+        await vi.advanceTimersByTimeAsync(POLL_FOR_MS + POLL_EVERY_MS);
+
+        expect(await screen.findByText(/taking longer than usual/)).toBeTruthy();
+        const polls = server.to(`/api/orders/${ORDER_ID}`).length;
+        expect(polls).toBeLessThanOrEqual(POLL_FOR_MS / POLL_EVERY_MS + 1);
+        await vi.advanceTimersByTimeAsync(POLL_EVERY_MS * 3);
+        expect(server.to(`/api/orders/${ORDER_ID}`)).toHaveLength(polls);
+      });
     });
   });
 

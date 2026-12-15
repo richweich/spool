@@ -12,6 +12,7 @@ payable. `payments.order_id` is unique as a second line of defense.
 """
 
 import uuid
+from datetime import datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Request
@@ -20,11 +21,12 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from store_api.auth import CurrentUser
+from store_api.checkout_api import OrderItemOut
 from store_api.clock import Clock, get_clock
 from store_api.db import get_db
 from store_api.errors import ApiError, ErrorResponse
 from store_api.hashing import keyed_hash
-from store_api.models import Order, Payment
+from store_api.models import Order, OrderItem, Payment, Product, Shipment
 from store_api.orders import settle
 from store_api.payments import (
     InvalidPaymentToken,
@@ -93,6 +95,82 @@ _ORDER_STATUS: dict[PaymentStatus, PayStatus] = {
     "requires_action": "requires_action",
     "declined": "declined",
 }
+
+
+class ShipmentOut(BaseModel):
+    """Where one box goes, as copied at checkout (the saved address may have changed since)."""
+
+    id: uuid.UUID
+    status: str
+    recipient_name: str
+    line1: str
+    line2: str | None
+    city: str
+    region: str | None
+    postal_code: str
+    country: str
+    shipping_cents: int
+
+
+class OrderDetailOut(BaseModel):
+    id: uuid.UUID
+    status: str
+    created_at: datetime
+    items: list[OrderItemOut]
+    shipments: list[ShipmentOut]  # one in S2; two for split gifts in S3
+    subtotal_cents: int
+    promo_code: str | None
+    discount_cents: int
+    shipping_cents: int
+    total_cents: int
+    currency: str
+
+
+@router.get("/{order_id}", responses={401: {"model": ErrorResponse}, 404: {"model": ErrorResponse}})
+async def get_order(order_id: uuid.UUID, db: Db, user: CurrentUser) -> OrderDetailOut:
+    """One of the customer's orders, as it was sold: snapshot prices and address, current status.
+
+    The checkout page polls this after 3D Secure, until the webhook has settled the order.
+    Someone else's order is "not found", the same answer as a missing one: an order ID tells
+    nobody whether it exists.
+    """
+    order = await db.scalar(select(Order).where(Order.id == order_id, Order.user_id == user.id))
+    if order is None:
+        raise ApiError(404, "order_not_found", "We couldn't find that order.")
+    items = (
+        await db.execute(
+            select(OrderItem, Product.title)
+            .join(Product, Product.id == OrderItem.product_id)
+            .where(OrderItem.order_id == order.id)
+            .order_by(Product.title)
+        )
+    ).all()
+    shipments = (
+        await db.scalars(
+            select(Shipment).where(Shipment.order_id == order.id).order_by(Shipment.created_at)
+        )
+    ).all()
+    return OrderDetailOut(
+        id=order.id,
+        status=order.status,
+        created_at=order.created_at,
+        items=[
+            OrderItemOut(
+                product_id=item.product_id,
+                title=title,
+                quantity=item.quantity,
+                unit_price_cents=item.unit_price_cents,
+            )
+            for item, title in items
+        ],
+        shipments=[ShipmentOut.model_validate(s, from_attributes=True) for s in shipments],
+        subtotal_cents=order.subtotal_cents,
+        promo_code=order.promo_code,
+        discount_cents=order.discount_cents,
+        shipping_cents=order.shipping_cents,
+        total_cents=order.total_cents,
+        currency=order.currency,
+    )
 
 
 @router.post(

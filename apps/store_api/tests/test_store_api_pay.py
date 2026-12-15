@@ -175,3 +175,56 @@ def test_paying_needs_a_login_and_a_csrf_token(client: TestClient) -> None:
     assert client.post(url, json=body).status_code == 401
     signup(client)
     assert client.post(url, json=body).status_code == 403
+
+
+def get_order(client: TestClient, order_id: str) -> Any:
+    return client.get(f"/api/orders/{order_id}")
+
+
+def test_the_customer_sees_the_order_as_it_was_sold(
+    customer: TestClient, order_id: str, sql: Sql
+) -> None:
+    sql("UPDATE products SET price_cents = price_cents * 2")  # prices change after the sale
+
+    response = get_order(customer, order_id)
+
+    assert response.status_code == 200
+    order = response.json()
+    assert (order["status"], order["total_cents"], order["currency"]) == (
+        "pending_payment",
+        7450,
+        "USD",
+    )
+    assert [(i["title"], i["quantity"], i["unit_price_cents"]) for i in order["items"]] == [
+        ("lamp", 1, 4000),
+        ("mug", 2, 1500),
+    ]
+    [shipment] = order["shipments"]
+    assert (shipment["recipient_name"], shipment["country"], shipment["shipping_cents"]) == (
+        "Sam Rivera",
+        "PH",
+        2200,
+    )
+
+
+def test_the_status_follows_the_payment(customer: TestClient, order_id: str, sql: Sql) -> None:
+    pay(customer, order_id, "fake_3ds")
+    assert get_order(customer, order_id).json()["status"] == "requires_action"
+    sql("UPDATE orders SET status = 'paid'")  # what the webhook worker does after 3D Secure
+    assert get_order(customer, order_id).json()["status"] == "paid"
+
+
+def test_an_order_is_only_visible_to_its_customer(
+    customer: TestClient, order_id: str, sql: Sql
+) -> None:
+    sql("INSERT INTO users (email, password_hash) VALUES ('other@example.com', 'x')")
+    sql("UPDATE orders SET user_id = (SELECT id FROM users WHERE email = 'other@example.com')")
+    response = get_order(customer, order_id)
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "order_not_found"
+    # The same answer as an order that doesn't exist at all.
+    assert get_order(customer, "00000000-0000-0000-0000-000000000000").status_code == 404
+
+
+def test_reading_an_order_needs_a_login(client: TestClient) -> None:
+    assert get_order(client, "00000000-0000-0000-0000-000000000000").status_code == 401
