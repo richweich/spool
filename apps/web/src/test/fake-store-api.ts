@@ -26,5 +26,6 @@ export function fakeStoreApi(routes: Record<string, Handler>) {
   });
   vi.stubGlobal("fetch", fetch);
   const to = (path: string) => requests.filter((r) => new URL(r.url).pathname === path);
-  return { fetch, requests, to };
+  // `routes` is live: a test can add or change a handler after setup.
+  return { fetch, requests, to, routes };
 }

@@ -328,6 +328,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/orders/{order_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Order
+         * @description One of the customer's orders, as it was sold: snapshot prices and address, current status.
+         *
+         *     The checkout page polls this after 3D Secure, until the webhook has settled the order.
+         *     Someone else's order is "not found", the same answer as a missing one: an order ID tells
+         *     nobody whether it exists.
+         */
+        get: operations["get_order_api_orders__order_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/orders/{order_id}/pay": {
         parameters: {
             query?: never;
@@ -606,6 +630,37 @@ export interface components {
             /** Role */
             role: string;
         };
+        /** OrderDetailOut */
+        OrderDetailOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Status */
+            status: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Items */
+            items: components["schemas"]["OrderItemOut"][];
+            /** Shipments */
+            shipments: components["schemas"]["ShipmentOut"][];
+            /** Subtotal Cents */
+            subtotal_cents: number;
+            /** Promo Code */
+            promo_code: string | null;
+            /** Discount Cents */
+            discount_cents: number;
+            /** Shipping Cents */
+            shipping_cents: number;
+            /** Total Cents */
+            total_cents: number;
+            /** Currency */
+            currency: string;
+        };
         /** OrderItemOut */
         OrderItemOut: {
             /**
@@ -765,6 +820,35 @@ export interface components {
         /** SessionInfo */
         SessionInfo: {
             user: components["schemas"]["Me"] | null;
+        };
+        /**
+         * ShipmentOut
+         * @description Where one box goes, as copied at checkout (the saved address may have changed since).
+         */
+        ShipmentOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Status */
+            status: string;
+            /** Recipient Name */
+            recipient_name: string;
+            /** Line1 */
+            line1: string;
+            /** Line2 */
+            line2: string | null;
+            /** City */
+            city: string;
+            /** Region */
+            region: string | null;
+            /** Postal Code */
+            postal_code: string;
+            /** Country */
+            country: string;
+            /** Shipping Cents */
+            shipping_cents: number;
         };
         /** SignupRequest */
         SignupRequest: {
@@ -1534,6 +1618,57 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationErrorResponse"];
+                };
+            };
+        };
+    };
+    get_order_api_orders__order_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                order_id: string;
+            };
+            cookie?: {
+                spool_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrderDetailOut"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
