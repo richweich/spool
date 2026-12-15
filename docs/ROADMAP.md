@@ -104,8 +104,8 @@ idempotency keys, order state machines, price snapshots, PCI scope.
 - [ ] Playwright end-to-end: success card and declined card (the 3DS path is covered by the state-machine tests)
 - [x] Web client test: a 403 drops the cached CSRF token (needs the first non-session unsafe endpoint)
 - [x] (you) Write the guest-cart merge logic and its tests (what if both carts have the same item?) (written by Claude on request; read `carts.py` and its tests for the M0 review)
-- [ ] (you) Implement `Idempotency-Key` handling on `/pay` and its test
-- [ ] **Drill:** call `/pay` twice with the same key: one charge. Send the same webhook twice: processed once.
+- [x] (you) Implement `Idempotency-Key` handling on `/pay` and its test (design and `pay()` draft mine; model, fixes and tests by Claude on request)
+- [x] **Drill:** call `/pay` twice with the same key: one charge. Send the same webhook twice: processed once.
 **Done when:** I fill a cart, pay with a test card, and get a confirmation email.
 
 ## Phase S3 — Gifting (2 weeks)

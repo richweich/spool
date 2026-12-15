@@ -527,3 +527,39 @@ class WebhookEvent(Base):
     received_at: Mapped[datetime]
     process_after: Mapped[datetime]
     processed_at: Mapped[datetime | None]
+
+
+IDEMPOTENCY_KEY_MAX_LENGTH = 255
+# Like Stripe: after a day, a key counts as new again.
+IDEMPOTENCY_KEY_TTL_HOURS = 24
+
+
+class IdempotencyKey(Base):
+    """The first answer to a request sent with an `Idempotency-Key` header, so a retry with the
+    same key gets the same answer instead of being run again (e.g. /pay after a lost response).
+
+    Scoped to the user: one customer's key can't collide with, or read, another's saved answer.
+    `request_hash` is the SHA-256 of what the request asked for (path and body); the same key
+    with a different request is refused, not replayed. Written in the same transaction as the
+    work it describes, so a saved answer always matches what was committed. Only successful
+    (200) answers are saved: an error stays retryable.
+    """
+
+    __tablename__ = "idempotency_keys"
+    __table_args__ = (
+        UniqueConstraint("user_id", "key", name="idempotency_keys_user_id_key_key"),
+        CheckConstraint(
+            "response_status BETWEEN 100 AND 599", name="idempotency_keys_status_valid"
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, server_default=func.gen_random_uuid())
+    # CASCADE: a saved answer is a convenience for retries, not a record; it has no reason to
+    # outlive its user (orders, which are records, use RESTRICT).
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    key: Mapped[str] = mapped_column(String(IDEMPOTENCY_KEY_MAX_LENGTH))
+    request_hash: Mapped[str] = mapped_column(String(64))  # SHA-256 hex
+    response_status: Mapped[int]
+    response_body: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    # From the Clock (ADR-0006), like every other event time; expiry is judged against it.
+    created_at: Mapped[datetime]

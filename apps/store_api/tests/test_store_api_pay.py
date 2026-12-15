@@ -28,11 +28,12 @@ def order_id(customer: TestClient) -> str:
     return order
 
 
-def pay(client: TestClient, order_id: str, card: str = "fake_visa") -> Any:
+def pay(client: TestClient, order_id: str, card: str = "fake_visa", key: str | None = None) -> Any:
+    headers = csrf_headers(client)
+    if key is not None:
+        headers["Idempotency-Key"] = key
     return client.post(
-        f"/api/orders/{order_id}/pay",
-        json={"confirmation_token": card},
-        headers=csrf_headers(client),
+        f"/api/orders/{order_id}/pay", json={"confirmation_token": card}, headers=headers
     )
 
 
@@ -228,3 +229,92 @@ def test_an_order_is_only_visible_to_its_customer(
 
 def test_reading_an_order_needs_a_login(client: TestClient) -> None:
     assert get_order(client, "00000000-0000-0000-0000-000000000000").status_code == 401
+
+
+# Idempotency-Key: a retry after a lost response gets the first answer, never a second charge.
+
+
+def test_the_same_key_twice_charges_once_and_answers_the_same(
+    customer: TestClient, order_id: str, sql: Sql
+) -> None:
+    first = pay(customer, order_id, key="k-1")
+    retry = pay(customer, order_id, key="k-1")  # the app resends: the first response was lost
+
+    assert first.status_code == retry.status_code == 200
+    assert retry.json() == first.json()  # the saved answer, not "order_not_payable"
+    assert first.json()["status"] == "paid"
+    assert provider(customer).confirm_calls == 1
+    assert sql("SELECT count(*) FROM payments") == [(1,)]
+    assert sql("SELECT key, response_status FROM idempotency_keys") == [("k-1", 200)]
+
+
+def test_a_decline_is_replayed_too(customer: TestClient, order_id: str) -> None:
+    first = pay(customer, order_id, "fake_declined", key="k-1")
+    retry = pay(customer, order_id, "fake_declined", key="k-1")
+    assert retry.json() == first.json()
+    assert retry.json()["status"] == "declined"
+    assert provider(customer).confirm_calls == 1
+
+
+def test_a_key_reused_for_a_different_request_is_refused(
+    customer: TestClient, order_id: str, sql: Sql
+) -> None:
+    pay(customer, order_id, "fake_declined", key="k-1")
+
+    other_card = pay(customer, order_id, "fake_visa", key="k-1")
+
+    assert other_card.status_code == 409
+    assert other_card.json()["error"]["code"] == "idempotency_key_reused"
+    assert provider(customer).confirm_calls == 1
+    assert sql("SELECT status FROM orders") == [("declined",)]
+
+
+def test_without_a_key_a_retry_is_refused_as_before(customer: TestClient, order_id: str) -> None:
+    assert pay(customer, order_id).status_code == 200
+    assert pay(customer, order_id).json()["error"]["code"] == "order_not_payable"
+
+
+def test_errors_are_not_saved_so_the_retry_really_retries(
+    customer: TestClient, order_id: str, sql: Sql
+) -> None:
+    # Stripe was down: nothing happened, so the retry with the same key must try again.
+    assert pay(customer, order_id, "fake_unavailable", key="k-1").status_code == 503
+    assert sql("SELECT count(*) FROM idempotency_keys") == [(0,)]
+    assert pay(customer, order_id, "fake_unavailable", key="k-1").status_code == 503
+
+
+def test_keys_belong_to_one_customer(customer: TestClient, order_id: str, sql: Sql) -> None:
+    # Another customer already used "k-1"; its saved answer must never reach this customer.
+    sql("INSERT INTO users (email, password_hash) VALUES ('other@example.com', 'x')")
+    sql(
+        "INSERT INTO idempotency_keys (user_id, key, request_hash, response_status,"
+        " response_body, created_at) SELECT id, 'k-1', 'h', 200, '{\"secret\": true}', now()"
+        " FROM users WHERE email = 'other@example.com'"
+    )
+
+    response = pay(customer, order_id, key="k-1")
+
+    assert response.json()["status"] == "paid"  # this customer's own payment, run for real
+    assert provider(customer).confirm_calls == 1
+    assert sql("SELECT count(*) FROM idempotency_keys") == [(2,)]
+
+
+def test_an_expired_key_counts_as_new(customer: TestClient, order_id: str, sql: Sql) -> None:
+    pay(customer, order_id, "fake_declined", key="k-1")
+    sql("UPDATE idempotency_keys SET created_at = created_at - interval '25 hours'")
+    [(address_id,)] = sql("SELECT id::text FROM addresses")
+    retry_order = checkout(customer, address_id).json()["id"]
+
+    response = pay(customer, retry_order, key="k-1")  # same key, a day later, a new order
+
+    assert response.json()["status"] == "paid"
+    assert provider(customer).confirm_calls == 2
+    assert sql("SELECT count(*) FROM idempotency_keys") == [(1,)]  # replaced, not duplicated
+
+
+@pytest.mark.parametrize("key", ["", "k" * 256])
+def test_a_key_must_be_1_to_255_characters(customer: TestClient, order_id: str, key: str) -> None:
+    response = pay(customer, order_id, key=key)
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "invalid_idempotency_key"
+    assert provider(customer).confirm_calls == 0

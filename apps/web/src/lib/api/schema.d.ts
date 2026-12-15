@@ -1690,7 +1690,9 @@ export interface operations {
     pay_api_orders__order_id__pay_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "Idempotency-Key"?: string | null;
+            };
             path: {
                 order_id: string;
             };
