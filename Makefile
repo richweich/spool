@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help install lint format typecheck test check py-check web-install web-check api-client up down ps logs clean compose-check
+.PHONY: help install lint format typecheck test check py-check web-install web-check api-client up down ps logs clean compose-check e2e-up e2e
 
 PROFILE ?= core
 COMPOSE_ALL := docker compose --env-file .env -f infra/compose/compose.yaml
@@ -35,6 +35,15 @@ stripe-check: .env ## StripeProvider against the real Stripe sandbox (STORE_STRI
 stripe-listen: ## Forward Stripe sandbox events to the local store-api (leave it running)
 	stripe listen --events payment_intent.succeeded,payment_intent.payment_failed \
 		--forward-to localhost:$${STORE_API_PORT:-8000}/webhooks/stripe
+
+# End-to-end tests (ADR-0014): the store with fake payments, so no Stripe keys and the same
+# result every run, and a signup limit that fits a test run's many new customers from one IP.
+# Shell variables beat .env, so this works whatever .env says. `make up PROFILE=store` goes back.
+e2e-up: .env ## Start the store for end-to-end tests (fake payments, signup limit raised)
+	STORE_PAYMENT_PROVIDER=fake STORE_SIGNUPS_PER_IP=1000 $(MAKE) up PROFILE=store
+
+e2e: ## Playwright end-to-end tests against the running store (start it with `make e2e-up`)
+	pnpm --dir apps/web exec playwright test
 
 web-check: ## apps/web: generated API types current, ESLint, TypeScript, Vitest, production build
 	pnpm --dir apps/web api:check

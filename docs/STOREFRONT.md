@@ -82,7 +82,7 @@ holidays change legit behavior sharply every year.
 | Files | Object store (SeaweedFS → S3), presigned upload/download URLs | Voice messages, product images |
 | Email | **Mailpit** locally (catches all mail in a web UI) | Order confirmations, gift card emails, shipping updates; nothing is really sent |
 | Audio | Browser `MediaRecorder` to record; `ffprobe` in the worker to check length and format | Voice messages |
-| Tests | pytest, Vitest, **Playwright** (end-to-end with Stripe test cards) | |
+| Tests | pytest, Vitest, **Playwright** (end to end on the fake payment provider, ADR-0014; Stripe covered by `make stripe-check`) | |
 | Local dev | Compose profile `store`; Stripe CLI forwards webhooks | |
 
 **Rule: Next.js is the frontend only.** No database access, business logic, or payment calls in
