@@ -32,11 +32,10 @@ and a simulator (end of Phase S7), then the M0 catch-up review.
 - Pace and scope: ADR-0009 (light sessions, store cuts, exit questions at M0).
 - Countries and shipping: ADR-0010 (Claude's call; I still owe the trade-off statement).
 - Stripe: sandbox keys only (all three in `.env`), cards only, no Link; `make stripe-check` opt-in.
-- E2E on the fake provider (ADR-0014). `make e2e-up` leaves the store on fake payments;
-  `make up PROFILE=store` goes back to Stripe.
+- E2E on the fake provider (ADR-0014), a required check on `main` (5 checks). `make e2e-up`
+  leaves the store on fake payments; `make up PROFILE=store` goes back to Stripe.
 
 ## Open questions and blockers
-- Make `e2e` a required check on `main`? (repo ruleset; Claude can do it with my yes)
 - Running the store myself: `make up PROFILE=store`, `make stripe-listen` for 3DS, `make down`.
 - Docker Desktop keeps coming back "manually paused"; `docker desktop restart` clears it.
 - `~/.claude/spool-about-me.md` and `spool-how-we-work.md` are outside git: back them up.
