@@ -97,7 +97,7 @@ idempotency keys, order state machines, price snapshots, PCI scope.
 - [x] Webhooks: signature check, `webhook_events` idempotency, worker processing (`store-worker`); 3DS order paid via webhook, browser-checked
   - [x] The confirmation page learns the webhook's answer: `GET /api/orders/{id}`, polled every 2 s for up to a minute (paid, declined, or "your bank is slow")
   - [ ] Admin view of `failed` webhook events (contradictions, gave up after retries) and `failed` emails
-- [ ] Order state machine with tests for every transition; 3DS `requires_action` path (`orders.settle` holds the allowed moves; per-transition tests still to write)
+- [x] Order state machine with tests for every transition; 3DS `requires_action` path (`orders.settle`; 27 moves in `test_store_api_order_states.py`)
 - [x] Add `orders.cart_id` with its FK (`carts` exists since #33); NOT NULL, many attempts per cart, at most one live order (partial unique index)
 - [x] (you, by hand) Write the `carts` migration yourself (design recommended by Claude and accepted by me; migration, models and constraint tests typed by Claude on request)
 - [x] Confirmation emails sent by the worker, caught by Mailpit (ADR-0013); browser-checked: paid with 4242, email in Mailpit
