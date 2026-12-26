@@ -90,7 +90,7 @@ idempotency keys, order state machines, price snapshots, PCI scope.
 - [ ] `POST /orders/{id}/pay` with ConfirmationToken and server-side confirm, behind a `PaymentProvider` interface
   - [x] `payments` table, `PaymentProvider` interface, `FakeProvider`, `/pay` endpoint with order lock; a decline gives back the promo use (#50)
   - [x] `StripeProvider` (sandbox keys only), `make stripe-check` against the real sandbox: 6/6 (#51)
-  - [ ] A retry after a Stripe timeout with a *different* card reuses the key `order-{id}` with new params: Stripe answers `IdempotencyError` (today a 500). Decided (ADR-0015): create the order's one PaymentIntent first, save it in `payments`, then confirm it with the token; a retry confirms the same intent
+  - [x] A retry after a Stripe timeout with a *different* card: was a 500 (`IdempotencyError`). Now (ADR-0015) the order's one PaymentIntent is created and saved as `pending` first, then confirmed; a retry confirms the same intent. Checked against the sandbox (`make stripe-check`, 10/10)
   - [x] Local Compose on `STORE_PAYMENT_PROVIDER=stripe`, and the web Payment Element (`GET /api/payments/config`, cards only, Link off)
   - [ ] Rate-limit `/pay` per user, device and IP (STOREFRONT §4 step 5.1). Decide first: fail open or closed when Redis is down (card testing targets this endpoint)
   - [ ] Decide: cart edits after checkout. Paying closes the cart, including lines added after the order was created

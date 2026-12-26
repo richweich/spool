@@ -1,6 +1,6 @@
 # ADR-0015: One PaymentIntent per order, created and saved before it is confirmed
 
-Date: 2026-12-26. Status: accepted, not yet built (next session).
+Date: 2026-12-26. Status: accepted, built the same day.
 
 ## Context
 Today `/pay` creates and confirms the PaymentIntent in one Stripe call, with the idempotency key
@@ -36,3 +36,15 @@ Split the call in two:
   reader of `payments` must allow it. The unique `order_id` stays: still one payment per order.
 - The webhook can always find the payment, since the row exists before money moves.
 - The fake provider needs the same two steps, so tests keep matching Stripe's behavior.
+
+## What the sandbox showed (2026-12-26, `make stripe-check`)
+- Confirming an intent that already succeeded, with another card: refused with
+  `payment_intent_unexpected_state`. We fetch the intent and report the earlier attempt; the
+  second card is not charged (`amount_received` stays the order's amount).
+- After a decline, the same intent accepts another card and succeeds.
+- While 3D Secure is unfinished, another card **replaces** it and is charged; the abandoned
+  attempt never is. One charge either way, so `/pay` treats it like any new attempt. The fake
+  provider was changed to match.
+- One idempotency key with different parameters (e.g. other metadata) is refused, even for a
+  create without a card: the key `payment-{order_id}` must always come with the same amount,
+  currency and metadata, which an order guarantees.

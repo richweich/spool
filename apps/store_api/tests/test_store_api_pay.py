@@ -1,7 +1,9 @@
 """`POST /api/orders/{id}/pay` with the FakeProvider, against real Postgres.
 
 The fake's tokens pick the outcome: fake_visa pays, fake_declined and fake_insufficient_funds
-decline, fake_3ds asks for 3D Secure, fake_unavailable never answers.
+decline, fake_3ds asks for 3D Secure, fake_unavailable never answers, fake_lost_answer charges
+the card but the answer never arrives (a timeout after the charge), fake_3ds_lost_answer the same
+for a 3D Secure attempt.
 """
 
 from typing import Any
@@ -138,7 +140,7 @@ def test_an_order_is_paid_only_once(customer: TestClient, order_id: str, sql: Sq
     assert sql("SELECT count(*) FROM payments") == [(1,)]
 
 
-def test_when_the_provider_is_down_nothing_changes(
+def test_when_the_provider_is_down_the_order_waits_with_its_payment(
     customer: TestClient, order_id: str, sql: Sql
 ) -> None:
     response = pay(customer, order_id, "fake_unavailable")
@@ -146,9 +148,49 @@ def test_when_the_provider_is_down_nothing_changes(
     assert response.status_code == 503
     assert response.json()["error"]["code"] == "payment_unavailable"
     assert sql("SELECT status FROM orders") == [("pending_payment",)]
-    assert sql("SELECT count(*) FROM payments") == [(0,)]
+    # Saved before any card was charged (ADR-0015): a webhook could find it.
+    [(payment_id, status)] = sql("SELECT provider_payment_id, status FROM payments")
+    assert status == "pending"
     assert sql("SELECT used FROM promo_codes") == [(1,)]  # still reserved for the retry
+
     assert pay(customer, order_id).json()["status"] == "paid"
+    assert sql("SELECT provider_payment_id, status FROM payments") == [(payment_id, "succeeded")]
+
+
+def test_a_lost_answer_then_another_card_charges_once(
+    customer: TestClient, order_id: str, sql: Sql
+) -> None:
+    # The first card is charged but the answer is lost; the customer tries another card.
+    assert pay(customer, order_id, "fake_lost_answer").status_code == 503
+    assert sql("SELECT status FROM orders") == [("pending_payment",)]
+
+    retry = pay(customer, order_id, "fake_declined")
+
+    assert retry.status_code == 200
+    assert retry.json()["status"] == "paid"  # the first card's payment, not this card's decline
+    assert provider(customer).confirm_calls == 1
+    # The payment describes the card that was charged, not the one tried second.
+    assert sql("SELECT status, card_brand, card_funding FROM payments") == [
+        ("succeeded", "visa", "credit")
+    ]
+    assert sql("SELECT status FROM carts") == [("checked_out",)]
+    assert sql("SELECT count(*) FROM emails") == [(1,)]
+
+
+def test_a_lost_answer_then_the_same_card_charges_once(customer: TestClient, order_id: str) -> None:
+    assert pay(customer, order_id, "fake_lost_answer").status_code == 503
+    assert pay(customer, order_id, "fake_lost_answer").json()["status"] == "paid"
+    assert provider(customer).confirm_calls == 1
+
+
+def test_a_lost_answer_on_3d_secure_lets_another_card_replace_it(
+    customer: TestClient, order_id: str, sql: Sql
+) -> None:
+    # Like Stripe: an unfinished 3D Secure attempt is replaced by the new card. The first card
+    # was never charged (3D Secure didn't finish), so this is still one charge.
+    assert pay(customer, order_id, "fake_3ds_lost_answer").status_code == 503
+    assert pay(customer, order_id, "fake_visa").json()["status"] == "paid"
+    assert sql("SELECT status, card_country FROM payments") == [("succeeded", "US")]
 
 
 def test_an_unknown_token_asks_for_the_card_again(customer: TestClient, order_id: str) -> None:

@@ -28,27 +28,36 @@ ORDER = uuid.UUID("00000000-0000-0000-0000-0000000000a1")
 
 
 class _Stub:
-    """Stands in for StripeClient: `v1.payment_intents.create_async` and
-    `v1.confirmation_tokens.retrieve_async` return or raise what the test says."""
+    """Stands in for StripeClient: every `v1.payment_intents.*_async` and
+    `v1.confirmation_tokens.retrieve_async` call takes the next answer and returns or raises it.
+    One answer is reused for every call."""
 
-    def __init__(self, answer: Any) -> None:
-        self.answer = answer
-        self.calls: list[tuple[Any, Any]] = []
+    def __init__(self, *answers: Any) -> None:
+        self.answers = list(answers)
+        self.calls: list[tuple[str, tuple[Any, ...], dict[str, Any]]] = []
         self.v1 = self
         self.payment_intents = self
         self.confirmation_tokens = self
 
-    async def _respond(self, params: Any, options: Any = None) -> Any:
-        self.calls.append((params, options))
-        if isinstance(self.answer, Exception):
-            raise self.answer
-        return self.answer
+    def _call(self, name: str, args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
+        self.calls.append((name, args, kwargs))
+        answer = self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
 
-    create_async = retrieve_async = _respond
+    async def create_async(self, *args: Any, **kwargs: Any) -> Any:
+        return self._call("create", args, kwargs)
+
+    async def confirm_async(self, *args: Any, **kwargs: Any) -> Any:
+        return self._call("confirm", args, kwargs)
+
+    async def retrieve_async(self, *args: Any, **kwargs: Any) -> Any:
+        return self._call("retrieve", args, kwargs)
 
 
-def provider(answer: Any) -> tuple[StripeProvider, _Stub]:
-    stub = _Stub(answer)
+def provider(*answers: Any) -> tuple[StripeProvider, _Stub]:
+    stub = _Stub(*answers)
     return StripeProvider(cast(stripe.StripeClient, stub)), stub
 
 
@@ -64,7 +73,7 @@ def card_error(decline_code: str | None) -> Exception:
             "type": "card_error",
             "code": "card_declined",
             "decline_code": decline_code,
-            "payment_intent": {"id": "pi_declined", "object": "payment_intent"},
+            "payment_intent": {"id": "pi_1", "object": "payment_intent"},
         }
     }
     error: Exception = errors.CardError(
@@ -80,31 +89,44 @@ def missing_token() -> Exception:
     return error
 
 
-async def confirm(stripe_provider: StripeProvider) -> PaymentResult:
-    return await stripe_provider.confirm(
-        confirmation_token="ctoken_1",
-        amount_cents=7450,
-        currency="USD",
-        order_id=ORDER,
-        idempotency_key=f"order-{ORDER}",
+def unexpected_state() -> Exception:
+    error: Exception = errors.InvalidRequestError(
+        "This PaymentIntent's state is incompatible", None, code="payment_intent_unexpected_state"
     )
+    return error
 
 
-def test_confirm_sends_one_card_only_confirm_call_keyed_by_the_order() -> None:
+async def confirm(stripe_provider: StripeProvider, card: str = "ctoken_1") -> PaymentResult:
+    return await stripe_provider.confirm(provider_payment_id="pi_1", confirmation_token=card)
+
+
+def test_create_makes_a_card_only_intent_without_a_card_keyed_by_the_order() -> None:
+    stripe_provider, stub = provider(intent("requires_payment_method"))
+    created = stripe_provider.create_payment(
+        amount_cents=7450, currency="USD", order_id=ORDER, idempotency_key=f"payment-{ORDER}"
+    )
+    assert asyncio.run(created) == "pi_1"
+    [(name, args, kwargs)] = stub.calls
+    assert name == "create"
+    assert args == (
+        {
+            "amount": 7450,
+            "currency": "usd",
+            "allowed_payment_method_types": ["card"],
+            "metadata": {"order_id": str(ORDER)},
+        },
+    )
+    assert kwargs == {"options": {"idempotency_key": f"payment-{ORDER}"}}
+
+
+def test_confirm_charges_the_token_on_the_intent_keyed_by_both() -> None:
     stripe_provider, stub = provider(intent("succeeded"))
 
     assert asyncio.run(confirm(stripe_provider)) == PaymentResult("succeeded", "pi_1")
 
-    [(params, options)] = stub.calls
-    assert params == {
-        "amount": 7450,
-        "currency": "usd",
-        "confirm": True,
-        "confirmation_token": "ctoken_1",
-        "allowed_payment_method_types": ["card"],
-        "metadata": {"order_id": str(ORDER)},
-    }
-    assert options == {"idempotency_key": f"order-{ORDER}"}
+    [(name, args, kwargs)] = stub.calls
+    assert (name, args) == ("confirm", ("pi_1", {"confirmation_token": "ctoken_1"}))
+    assert kwargs == {"options": {"idempotency_key": "confirm-pi_1-ctoken_1"}}
 
 
 def test_3d_secure_returns_the_client_secret() -> None:
@@ -121,8 +143,29 @@ def test_3d_secure_returns_the_client_secret() -> None:
 def test_a_card_error_is_a_decline_with_its_reason(decline_code: str | None, stored: str) -> None:
     stripe_provider, _ = provider(card_error(decline_code))
     assert asyncio.run(confirm(stripe_provider)) == PaymentResult(
-        "declined", "pi_declined", decline_code=stored
+        "declined", "pi_1", decline_code=stored
     )
+
+
+@pytest.mark.parametrize(
+    ("now", "expected"),
+    [
+        (intent("succeeded"), PaymentResult("succeeded", "pi_1", earlier_attempt=True)),
+        (
+            intent("requires_action", client_secret="pi_1_secret_x"),
+            PaymentResult(
+                "requires_action", "pi_1", client_secret="pi_1_secret_x", earlier_attempt=True
+            ),
+        ),
+    ],
+)
+def test_an_intent_past_confirmation_reports_the_earlier_attempt(
+    now: stripe.PaymentIntent, expected: PaymentResult
+) -> None:
+    # Another card after a lost answer: Stripe refuses to confirm again; we say what happened.
+    stripe_provider, stub = provider(unexpected_state(), now)
+    assert asyncio.run(confirm(stripe_provider, "ctoken_2")) == expected
+    assert [name for name, _, _ in stub.calls] == ["confirm", "retrieve"]
 
 
 @pytest.mark.parametrize(
@@ -139,6 +182,12 @@ def test_stripe_not_answering_is_unavailable(error: Exception) -> None:
         asyncio.run(confirm(stripe_provider))
     with pytest.raises(PaymentProviderUnavailable):
         asyncio.run(stripe_provider.card_preview("ctoken_1"))
+    with pytest.raises(PaymentProviderUnavailable):
+        asyncio.run(
+            stripe_provider.create_payment(
+                amount_cents=1, currency="USD", order_id=ORDER, idempotency_key="k"
+            )
+        )
 
 
 def test_an_unknown_token_is_invalid() -> None:

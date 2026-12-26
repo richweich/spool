@@ -25,34 +25,51 @@ def _key() -> str:
     return key
 
 
-async def _pay(payment_method: str, pay_twice: bool = False) -> tuple[CardPreview, PaymentResult]:
-    key = _key()
-    helper = stripe.StripeClient(key, http_client=stripe.HTTPXClient())
+def _provider() -> StripeProvider:
+    return StripeProvider.from_secret_key(_key())
+
+
+async def _token(payment_method: str) -> str:
+    helper = stripe.StripeClient(_key(), http_client=stripe.HTTPXClient())
     token = await helper.v1.test_helpers.confirmation_tokens.create_async(
         params={"payment_method": payment_method}
     )
-    provider = StripeProvider.from_secret_key(key)
-    preview = await provider.card_preview(token.id)
-    order_id = uuid.uuid4()
-    results = [
-        await provider.confirm(
-            confirmation_token=token.id,
-            amount_cents=4500,
-            currency="USD",
-            order_id=order_id,
-            idempotency_key=f"order-{order_id}",
-        )
-        for _ in range(2 if pay_twice else 1)
+    return token.id
+
+
+async def _new_payment(provider: StripeProvider, order_id: uuid.UUID | None = None) -> str:
+    order_id = order_id or uuid.uuid4()
+    return await provider.create_payment(
+        amount_cents=4500, currency="USD", order_id=order_id, idempotency_key=f"payment-{order_id}"
+    )
+
+
+async def _pay(*payment_methods: str) -> list[PaymentResult]:
+    """One payment, confirmed with each card in turn (a retry with another card)."""
+    provider = _provider()
+    payment_id = await _new_payment(provider)
+    return [
+        await provider.confirm(provider_payment_id=payment_id, confirmation_token=await _token(pm))
+        for pm in payment_methods
     ]
-    assert len(set(results)) == 1, "the same idempotency key must give the same payment"
-    return preview, results[0]
+
+
+async def _received(payment_id: str) -> int:
+    client = stripe.StripeClient(_key(), http_client=stripe.HTTPXClient())
+    intent = await client.v1.payment_intents.retrieve_async(payment_id)
+    return intent.amount_received or 0
 
 
 def test_a_good_card_succeeds() -> None:
-    preview, result = asyncio.run(_pay("pm_card_visa"))
+    async def run() -> tuple[CardPreview, list[PaymentResult]]:
+        return await _provider().card_preview(await _token("pm_card_visa")), await _pay(
+            "pm_card_visa"
+        )
+
+    preview, [result] = asyncio.run(run())
     assert (preview.brand, preview.country, preview.funding) == ("visa", "US", "credit")
     assert preview.fingerprint
-    assert result.status == "succeeded"
+    assert (result.status, result.earlier_attempt) == ("succeeded", False)
     assert result.provider_payment_id.startswith("pi_")
 
 
@@ -64,22 +81,72 @@ def test_a_good_card_succeeds() -> None:
     ],
 )
 def test_a_declined_card_is_a_decline_with_its_reason(payment_method: str, reason: str) -> None:
-    _, result = asyncio.run(_pay(payment_method))
+    [result] = asyncio.run(_pay(payment_method))
     assert (result.status, result.decline_code) == ("declined", reason)
     assert result.provider_payment_id.startswith("pi_")
 
 
 def test_3d_secure_needs_the_browser() -> None:
-    _, result = asyncio.run(_pay("pm_card_threeDSecure2Required"))
+    [result] = asyncio.run(_pay("pm_card_threeDSecure2Required"))
     assert result.status == "requires_action"
     assert result.client_secret and result.client_secret.startswith(result.provider_payment_id)
 
 
-def test_paying_twice_with_one_key_charges_once() -> None:
-    _, result = asyncio.run(_pay("pm_card_visa", pay_twice=True))
-    assert result.status == "succeeded"
+def test_one_key_creates_one_payment() -> None:
+    async def run() -> tuple[str, str]:
+        # Same order, same request (Stripe refuses one key with different parameters).
+        provider, order_id = _provider(), uuid.uuid4()
+        return await _new_payment(provider, order_id), await _new_payment(provider, order_id)
+
+    first, again = asyncio.run(run())
+    assert first == again
+
+
+def test_the_same_card_twice_is_one_charge() -> None:
+    async def run() -> tuple[PaymentResult, PaymentResult, int]:
+        provider = _provider()
+        payment_id, token = await _new_payment(provider), await _token("pm_card_visa")
+        first = await provider.confirm(provider_payment_id=payment_id, confirmation_token=token)
+        again = await provider.confirm(provider_payment_id=payment_id, confirmation_token=token)
+        return first, again, await _received(payment_id)
+
+    first, again, received = asyncio.run(run())
+    assert first == again  # the same request, answered again
+    assert received == 4500
+
+
+def test_after_a_decline_another_card_pays_the_same_payment() -> None:
+    declined, paid = asyncio.run(_pay("pm_card_visa_chargeDeclined", "pm_card_visa"))
+    assert (declined.status, paid.status) == ("declined", "succeeded")
+    assert paid.provider_payment_id == declined.provider_payment_id
+    assert not paid.earlier_attempt
+
+
+def test_after_a_success_another_card_is_not_charged() -> None:
+    # The lost-answer case (ADR-0015): the first card went through, the customer retries.
+    async def run() -> tuple[list[PaymentResult], int]:
+        results = await _pay("pm_card_visa", "pm_card_mastercard")
+        return results, await _received(results[0].provider_payment_id)
+
+    [first, retry], received = asyncio.run(run())
+    assert first.status == "succeeded"
+    assert (retry.status, retry.earlier_attempt) == ("succeeded", True)
+    assert received == 4500  # charged once
+
+
+def test_while_3d_secure_waits_another_card_replaces_it() -> None:
+    # Stripe lets a new card replace an unfinished 3D Secure attempt (checked 2026-12-26): the
+    # new card is charged, the abandoned one never is. One charge either way.
+    async def run() -> tuple[list[PaymentResult], int]:
+        results = await _pay("pm_card_threeDSecure2Required", "pm_card_visa")
+        return results, await _received(results[0].provider_payment_id)
+
+    [waiting, retry], received = asyncio.run(run())
+    assert waiting.status == "requires_action"
+    assert (retry.status, retry.earlier_attempt) == ("succeeded", False)
+    assert received == 4500
 
 
 def test_an_unknown_token_is_invalid() -> None:
     with pytest.raises(InvalidPaymentToken):
-        asyncio.run(StripeProvider.from_secret_key(_key()).card_preview("ctoken_doesnotexist"))
+        asyncio.run(_provider().card_preview("ctoken_doesnotexist"))

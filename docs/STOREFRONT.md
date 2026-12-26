@@ -165,6 +165,11 @@ dedupe on `event_id`.
 | `block` | No PaymentIntent. Release the gift card reservation | Generic decline message |
 | PayGuard timeout / error | **Fallback policy** (ADR), e.g. allow under $40 with no gift cards, otherwise review | Same as the chosen path |
 
+Confirming is two Stripe calls (ADR-0015): the order's one PaymentIntent is created and saved
+(`payments.status = pending`) after the decision, then confirmed with the token. A retry, with
+the same card or another, confirms the same intent. `review` passes `capture_method=manual` on
+the confirm call; a `block` on a retry cancels the intent an earlier attempt created.
+
 6. 3D Secure → `requires_action`; the browser completes it (`stripe.handleNextAction`); the
    `payment_intent.succeeded` / `payment_failed` webhook finalizes the order.
 7. **Review:** approve → capture, release shipments, issue gift cards. Reject → cancel the

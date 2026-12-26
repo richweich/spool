@@ -1,9 +1,13 @@
 """`StripeProvider`: the PaymentProvider for Stripe's sandbox (stripe-python 17, async).
 
-One API call per step. `card_preview` retrieves the ConfirmationToken the browser made, and
-`confirm` creates and confirms a PaymentIntent with it in a single request. Cards only
-(`allowed_payment_method_types`), which never redirect: 3D Secure runs in a Stripe.js modal driven
-by the client secret, so no `return_url` is needed.
+One API call per step (ADR-0015). `card_preview` retrieves the ConfirmationToken the browser
+made; `create_payment` creates the order's PaymentIntent with no card; `confirm` confirms it with
+the token. Cards only (`allowed_payment_method_types`), which never redirect: 3D Secure runs in a
+Stripe.js modal driven by the client secret, so no `return_url` is needed.
+
+A PaymentIntent that a decline sent back to `requires_payment_method` can be confirmed again
+with another card. One that already succeeded (or waits for 3D Secure) can't: Stripe answers
+`payment_intent_unexpected_state`, and we report what the intent already says.
 
 Stripe errors are translated into the provider's three outcomes and two exceptions, so nothing
 outside this file knows Stripe's error classes.
@@ -13,7 +17,7 @@ import uuid
 from typing import Literal
 
 import stripe
-from stripe.params import PaymentIntentCreateParams
+from stripe.params import PaymentIntentConfirmParams, PaymentIntentCreateParams
 
 from store_api.payments import (
     CardPreview,
@@ -72,64 +76,86 @@ class StripeProvider:
             fingerprint=card.fingerprint,
         )
 
-    async def confirm(
-        self,
-        *,
-        confirmation_token: str,
-        amount_cents: int,
-        currency: str,
-        order_id: uuid.UUID,
-        idempotency_key: str,
-    ) -> PaymentResult:
+    async def create_payment(
+        self, *, amount_cents: int, currency: str, order_id: uuid.UUID, idempotency_key: str
+    ) -> str:
         params: PaymentIntentCreateParams = {
             "amount": amount_cents,
             "currency": currency.lower(),
-            "confirm": True,
-            "confirmation_token": confirmation_token,
             # Cards only, like the web's Payment Element (no Link). Cards never redirect: 3D
             # Secure runs in Stripe.js's modal. (Stripe takes this or automatic_payment_methods.)
             "allowed_payment_method_types": ["card"],
-            # The webhook (next) finds the order from the PaymentIntent.
+            # Webhooks find the payment by its ID; the order ID helps a person in the Dashboard.
             "metadata": {"order_id": str(order_id)},
         }
         try:
             intent = await self._client.v1.payment_intents.create_async(
                 params, options={"idempotency_key": idempotency_key}
             )
+        except _UNAVAILABLE as error:
+            raise PaymentProviderUnavailable(str(error)) from error
+        return intent.id
+
+    async def confirm(self, *, provider_payment_id: str, confirmation_token: str) -> PaymentResult:
+        params: PaymentIntentConfirmParams = {"confirmation_token": confirmation_token}
+        try:
+            intent = await self._client.v1.payment_intents.confirm_async(
+                provider_payment_id,
+                params,
+                # The same token on the same intent is the same request: a retry after a
+                # timeout gets the first answer. Another token is a new attempt.
+                options={"idempotency_key": f"confirm-{provider_payment_id}-{confirmation_token}"},
+            )
         except stripe.CardError as error:
-            declined = error.error.payment_intent if error.error is not None else None
-            if declined is None:
-                raise  # a card error without its PaymentIntent: nothing to record, so a 500
             return PaymentResult(
                 status="declined",
-                provider_payment_id=declined.id,
+                provider_payment_id=provider_payment_id,
                 decline_code=(error.error.decline_code if error.error else None) or error.code,
             )
         except stripe.InvalidRequestError as error:
+            if error.code == "payment_intent_unexpected_state":
+                return await self._earlier_attempt(provider_payment_id)
             if _is_bad_token(error):
                 raise InvalidPaymentToken(confirmation_token) from error
             raise
         except _UNAVAILABLE as error:
             raise PaymentProviderUnavailable(str(error)) from error
+        return _result(intent)
 
-        match intent.status:
-            case "succeeded":
-                return PaymentResult(status="succeeded", provider_payment_id=intent.id)
-            case "requires_action":
-                return PaymentResult(
-                    status="requires_action",
-                    provider_payment_id=intent.id,
-                    client_secret=intent.client_secret,
-                )
-            case "requires_payment_method":  # declined without raising (rare on create)
-                last_error = intent.last_payment_error
-                return PaymentResult(
-                    status="declined",
-                    provider_payment_id=intent.id,
-                    decline_code=(last_error.decline_code or last_error.code)
-                    if last_error
-                    else None,
-                )
-            case other:
-                # processing, requires_capture...: not possible for cards with automatic capture.
-                raise RuntimeError(f"PaymentIntent {intent.id} has unexpected status {other}")
+    async def _earlier_attempt(self, provider_payment_id: str) -> PaymentResult:
+        """The intent can't be confirmed again: an earlier attempt already succeeded, or is
+        waiting for 3D Secure. Report that attempt; this token was not charged."""
+        try:
+            intent = await self._client.v1.payment_intents.retrieve_async(provider_payment_id)
+        except _UNAVAILABLE as error:
+            raise PaymentProviderUnavailable(str(error)) from error
+        result = _result(intent)
+        return PaymentResult(
+            status=result.status,
+            provider_payment_id=result.provider_payment_id,
+            client_secret=result.client_secret,
+            decline_code=result.decline_code,
+            earlier_attempt=True,
+        )
+
+
+def _result(intent: stripe.PaymentIntent) -> PaymentResult:
+    match intent.status:
+        case "succeeded":
+            return PaymentResult(status="succeeded", provider_payment_id=intent.id)
+        case "requires_action":
+            return PaymentResult(
+                status="requires_action",
+                provider_payment_id=intent.id,
+                client_secret=intent.client_secret,
+            )
+        case "requires_payment_method":  # declined without raising (rare)
+            last_error = intent.last_payment_error
+            return PaymentResult(
+                status="declined",
+                provider_payment_id=intent.id,
+                decline_code=(last_error.decline_code or last_error.code) if last_error else None,
+            )
+        case other:
+            # processing, requires_capture...: not possible for cards with automatic capture.
+            raise RuntimeError(f"PaymentIntent {intent.id} has unexpected status {other}")
