@@ -101,7 +101,7 @@ idempotency keys, order state machines, price snapshots, PCI scope.
 - [x] Add `orders.cart_id` with its FK (`carts` exists since #33); NOT NULL, many attempts per cart, at most one live order (partial unique index)
 - [x] (you, by hand) Write the `carts` migration yourself (design recommended by Claude and accepted by me; migration, models and constraint tests typed by Claude on request)
 - [x] Confirmation emails sent by the worker, caught by Mailpit (ADR-0013); browser-checked: paid with 4242, email in Mailpit
-- [ ] Playwright end-to-end: success card and declined card (the 3DS path is covered by the state-machine tests)
+- [x] Playwright end-to-end: success card and declined card, confirmation email checked in Mailpit; CI job `e2e` (ADR-0014: fake provider)
 - [x] Web client test: a 403 drops the cached CSRF token (needs the first non-session unsafe endpoint)
 - [x] (you) Write the guest-cart merge logic and its tests (what if both carts have the same item?) (written by Claude on request; read `carts.py` and its tests for the M0 review)
 - [x] (you) Implement `Idempotency-Key` handling on `/pay` and its test (design and `pay()` draft mine; model, fixes and tests by Claude on request)

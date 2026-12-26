@@ -5,3 +5,8 @@ Dockerfile
 .dockerignore
 *.tsbuildinfo
 next-env.d.ts
+# End-to-end tests run from the host against the running stack; the image doesn't need them.
+e2e
+playwright.config.ts
+test-results
+playwright-report
