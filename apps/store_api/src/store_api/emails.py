@@ -1,0 +1,215 @@
+"""Customer emails: what each one says, and how it leaves (SMTP). Queued by `orders.settle`,
+sent by store-worker (ADR-0013).
+
+A message is built when it is sent, from the order's snapshot: items at the prices they sold
+for, the address as copied at checkout. Nothing it shows can change between queuing and
+sending. Everything a customer typed (names, address lines) is HTML-escaped: an address line
+is text, not markup.
+
+Locally every message goes to Mailpit, which catches it and sends nothing on.
+"""
+
+import asyncio
+import smtplib
+import uuid
+from datetime import datetime
+from email.message import EmailMessage
+from email.utils import format_datetime
+from html import escape
+from typing import Protocol
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from store_api.models import Order, OrderItem, Product, Shipment, User
+from store_api.shipping import COUNTRIES
+
+TAGLINE = "However far apart, still on the same thread."
+_COUNTRY_NAMES: dict[str, str] = {country.code: country.name for country in COUNTRIES}
+# The web app's light theme (globals.css) and its wordmark (logo.tsx: lowercase, semibold).
+# Inline styles only: most mail clients drop <style>.
+_INK, _MUTED, _PAPER, _CARD, _LINE = "#2b2523", "#6b5f59", "#fbf6ef", "#fffdf9", "#e6dacb"
+_SANS = "-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif"
+_SERIF = "Georgia, 'Times New Roman', serif"
+
+
+class Mailer(Protocol):
+    async def send(self, message: EmailMessage) -> None: ...
+
+
+class SmtpMailer:
+    """Plain SMTP, one connection per message. Fine for Mailpit and for our volume; a real
+    deployment would add TLS and credentials for its relay."""
+
+    def __init__(self, host: str, port: int, timeout: float) -> None:
+        self.host, self.port, self.timeout = host, port, timeout
+
+    async def send(self, message: EmailMessage) -> None:
+        await asyncio.to_thread(self._send, message)  # smtplib blocks; keep the event loop free
+
+    def _send(self, message: EmailMessage) -> None:
+        with smtplib.SMTP(self.host, self.port, timeout=self.timeout) as smtp:
+            smtp.send_message(message)
+
+
+def order_number(order_id: uuid.UUID) -> str:
+    """What the customer sees: the same 8 characters as the thank-you page."""
+    return str(order_id)[:8]
+
+
+def money(cents: int) -> str:
+    return f"${cents // 100:,}.{cents % 100:02d}"  # integers only: no float rounding
+
+
+async def order_confirmation(
+    db: AsyncSession, order_id: uuid.UUID, *, sender: str, now: datetime
+) -> EmailMessage:
+    order, to = (
+        await db.execute(
+            select(Order, User.email)
+            .join(User, User.id == Order.user_id)
+            .where(Order.id == order_id)
+        )
+    ).one()
+    items = (
+        await db.execute(
+            select(OrderItem.quantity, OrderItem.unit_price_cents, Product.title)
+            .join(Product, Product.id == OrderItem.product_id)
+            .where(OrderItem.order_id == order_id)
+            .order_by(Product.title)
+        )
+    ).all()
+    shipments = (
+        await db.scalars(
+            select(Shipment).where(Shipment.order_id == order_id).order_by(Shipment.created_at)
+        )
+    ).all()
+
+    number = order_number(order.id)
+    placed = f"{order.created_at:%B} {order.created_at.day}, {order.created_at.year}"
+    lines = [(f"{quantity} x {title}", money(quantity * price)) for quantity, price, title in items]
+    totals = [("Subtotal", money(order.subtotal_cents))]
+    if order.discount_cents:
+        totals.append((f"Discount ({order.promo_code})", "-" + money(order.discount_cents)))
+    totals.append(("Shipping", money(order.shipping_cents)))
+    total = ("Total", money(order.total_cents))
+    addresses = [_address_lines(shipment) for shipment in shipments]
+
+    message = EmailMessage()
+    message["Subject"] = f"Your Spool order {number} is confirmed"
+    message["From"] = sender
+    message["To"] = to
+    message["Date"] = format_datetime(now)
+    # The same ID on every attempt: a resend after a worker crash is the same message, and
+    # clients that de-duplicate by Message-ID (Gmail does) show it once.
+    message["Message-ID"] = f"<order-confirmation-{order.id}@spool.test>"
+    message.set_content(_text(number, placed, lines, totals, total, addresses))
+    message.add_alternative(_html(number, placed, lines, totals, total, addresses), subtype="html")
+    return message
+
+
+def _address_lines(shipment: Shipment) -> list[str]:
+    city = " ".join(
+        part for part in (f"{shipment.city},", shipment.region, shipment.postal_code) if part
+    )
+    lines = [shipment.recipient_name, shipment.line1, shipment.line2, city]
+    lines.append(_COUNTRY_NAMES.get(shipment.country, shipment.country))
+    return [line for line in lines if line]
+
+
+Row = tuple[str, str]
+
+
+def _text(
+    number: str,
+    placed: str,
+    lines: list[Row],
+    totals: list[Row],
+    total: Row,
+    addresses: list[list[str]],
+) -> str:
+    width = max(len(label) for label, _ in [*lines, *totals, total]) + 4
+
+    def row(label: str, amount: str) -> str:
+        return f"{label:<{width}}{amount:>10}"
+
+    parts = [
+        "Thank you for your order.",
+        "",
+        f"Order {number}, placed {placed}.",
+        "",
+        *(row(*line) for line in lines),
+        "",
+        *(row(*line) for line in totals),
+        row(*total),
+    ]
+    for address in addresses:
+        parts += ["", "Shipping to:", *address]
+    parts += ["", TAGLINE, "Spool"]
+    return "\n".join(parts) + "\n"
+
+
+def _html(
+    number: str,
+    placed: str,
+    lines: list[Row],
+    totals: list[Row],
+    total: Row,
+    addresses: list[list[str]],
+) -> str:
+    def row(label: str, amount: str, *, muted: bool = False, strong: bool = False) -> str:
+        color = _MUTED if muted else _INK
+        weight = "600" if strong else "400"
+        pad = "12px 0 0" if strong else "4px 0"
+        border = f"border-top:1px solid {_LINE};" if strong else ""
+        cell = f"padding:{pad};{border}color:{color};font-weight:{weight};"
+        return (
+            f'<tr><td style="{cell}">{escape(label)}</td>'
+            f'<td style="{cell}text-align:right;white-space:nowrap;">{escape(amount)}</td></tr>'
+        )
+
+    shipping = "".join(
+        f'<p style="margin:24px 0 4px;color:{_MUTED};font-size:13px;">Shipping to</p>'
+        f'<p style="margin:0;line-height:1.5;">{"<br>".join(escape(line) for line in address)}</p>'
+        for address in addresses
+    )
+    return f"""\
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Your Spool order {escape(number)}</title>
+</head>
+<body style="margin:0;padding:0;background:{_PAPER};">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0"
+  style="background:{_PAPER};">
+<tr><td align="center" style="padding:32px 16px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0"
+  style="max-width:520px;font-family:{_SANS};font-size:15px;color:{_INK};">
+<tr><td style="padding:0 0 20px;font-family:{_SERIF};font-size:24px;font-weight:600;
+  letter-spacing:-0.01em;color:{_INK};">spool</td></tr>
+<tr><td style="background:{_CARD};border:1px solid {_LINE};border-radius:12px;padding:28px;">
+<h1 style="margin:0 0 6px;font-family:{_SERIF};font-size:24px;font-weight:600;">
+Thank you for your order.</h1>
+<p style="margin:0 0 24px;color:{_MUTED};font-size:14px;">
+Order <span style="font-family:Menlo, Consolas, monospace;">{escape(number)}</span>,
+placed {escape(placed)}</p>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="font-size:15px;">
+{"".join(row(*line) for line in lines)}
+<tr><td colspan="2" style="padding:8px 0 0;"></td></tr>
+{"".join(row(*line, muted=True) for line in totals)}
+<tr><td colspan="2" style="padding:6px 0 0;"></td></tr>
+{row(*total, strong=True)}
+</table>
+{shipping}
+</td></tr>
+<tr><td style="padding:20px 4px 0;color:{_MUTED};font-size:13px;font-family:{_SERIF};
+  font-style:italic;">{escape(TAGLINE)}</td></tr>
+</table>
+</td></tr>
+</table>
+</body>
+</html>
+"""

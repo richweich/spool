@@ -1,4 +1,4 @@
-"""store-worker: background work for the store, starting with stored webhook events.
+"""store-worker: background work for the store: stored webhook events, then customer emails.
 
 Same codebase and image as store-api, a separate process (`store-worker`). It takes one pending
 event at a time, `FOR UPDATE SKIP LOCKED`: two workers never take the same event, and neither
@@ -8,6 +8,11 @@ back the rest.
 Retries: an event whose payment isn't in the database yet, or that fails unexpectedly, waits
 with exponential backoff and tries again. After MAX_ATTEMPTS it is marked `failed` for a
 person to look at; so is an event that contradicts the order (money for a declined order).
+
+Emails (ADR-0013) use the same queue mechanics: one due email at a time, skip-locked, built
+from the order and handed to SMTP, then marked `sent`. A send that fails (Mailpit down) waits
+with the same backoff. Delivery is at least once: a crash after SMTP accepted the message but
+before the commit sends it again on restart.
 """
 
 import asyncio
@@ -22,8 +27,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from store_api.clock import Clock, WallClock
 from store_api.db import create_engine, create_sessionmaker
+from store_api.emails import Mailer, SmtpMailer, order_confirmation
 from store_api.log import configure_logging
-from store_api.models import WebhookEvent
+from store_api.models import Email, WebhookEvent
 from store_api.payment_events import PaymentNotFound, apply_event
 from store_api.settings import Settings
 
@@ -33,6 +39,7 @@ MAX_ATTEMPTS = 10
 EVENTS = Counter(
     "store_worker_webhook_events_total", "Webhook events handled by the worker.", ["outcome"]
 )
+EMAILS = Counter("store_worker_emails_total", "Emails handled by the worker.", ["kind", "outcome"])
 
 
 def backoff(attempts: int) -> timedelta:
@@ -94,14 +101,73 @@ def _retry_later(event: WebhookEvent, now: datetime, error: str) -> str:
     return "retry"
 
 
-async def run(settings: Settings, clock: Clock, stop: asyncio.Event) -> None:
+async def send_next_email(
+    sessionmaker: async_sessionmaker[AsyncSession], clock: Clock, mailer: Mailer, sender: str
+) -> bool:
+    """Send the next due email, if any. Returns whether there was one.
+
+    The row stays locked while SMTP is called (seconds at most, with the timeout), so a second
+    worker skips it instead of sending it too.
+    """
+    now = clock.now()
+    async with sessionmaker() as db:
+        email = await db.scalar(
+            select(Email)
+            .where(Email.status == "pending", Email.send_after <= now)
+            .order_by(Email.send_after)
+            .limit(1)
+            .with_for_update(skip_locked=True)
+        )
+        if email is None:
+            return False
+        email.attempts += 1
+        try:
+            message = await order_confirmation(db, email.order_id, sender=sender, now=now)
+            await mailer.send(message)
+        except Exception as exc:
+            # No address in the log: it's personal data, and the email ID finds it if needed.
+            log.warning("email_send_failed", email_id=str(email.id), error=type(exc).__name__)
+            email.last_error = f"{type(exc).__name__}: {exc}"
+            if email.attempts >= MAX_ATTEMPTS:
+                email.status = "failed"
+                outcome = "gave_up"
+            else:
+                email.send_after = now + backoff(email.attempts)
+                outcome = "retry"
+        else:
+            email.status = "sent"
+            email.sent_at = now
+            email.last_error = None
+            outcome = "sent"
+        await db.commit()
+    EMAILS.labels(kind=email.kind, outcome=outcome).inc()
+    log.info(
+        "email_handled",
+        email_id=str(email.id),
+        order_id=str(email.order_id),
+        kind=email.kind,
+        outcome=outcome,
+        attempts=email.attempts,
+    )
+    return True
+
+
+async def run(
+    settings: Settings, clock: Clock, stop: asyncio.Event, mailer: Mailer | None = None
+) -> None:
     engine = create_engine(settings)
     sessionmaker = create_sessionmaker(engine)
+    mailer = mailer or SmtpMailer(
+        settings.smtp_host, settings.smtp_port, settings.smtp_timeout_seconds
+    )
     log.info("worker_started")
     try:
         while not stop.is_set():
             try:
-                busy = await process_next(sessionmaker, clock)
+                # Payments first: an email can wait a second, a paid order shouldn't.
+                handled_event = await process_next(sessionmaker, clock)
+                sent_email = await send_next_email(sessionmaker, clock, mailer, settings.mail_from)
+                busy = handled_event or sent_email
             except Exception:
                 # Database down, for example: keep the process up and try again shortly.
                 log.exception("worker_iteration_failed")

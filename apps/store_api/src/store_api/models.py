@@ -563,3 +563,42 @@ class IdempotencyKey(Base):
     response_body: Mapped[dict[str, Any]] = mapped_column(JSONB)
     # From the Clock (ADR-0006), like every other event time; expiry is judged against it.
     created_at: Mapped[datetime]
+
+
+EMAIL_KINDS = ("order_confirmation",)  # S3: shipped and delivered; S4: gift card delivery
+EMAIL_STATUSES = ("pending", "sent", "failed")
+
+
+class Email(Base):
+    """An email the store owes a customer, queued in the same transaction as the change it
+    announces and sent later by store-worker (ADR-0013).
+
+    Queuing instead of sending inline: if the mail server is down, the order still commits and
+    the email waits here; if the transaction rolls back, there is nothing to send. The address
+    and body are not stored: the worker builds the message from the order when it sends, so
+    customer details aren't copied into another table.
+
+    One email of each kind per order (a unique constraint): a repeated webhook, or /pay and the
+    webhook both reporting the payment, can never queue a second confirmation. Delivery is at
+    least once: a worker that crashes after sending but before committing sends it again.
+    """
+
+    __tablename__ = "emails"
+    __table_args__ = (
+        CheckConstraint(_in("kind", EMAIL_KINDS), name="emails_kind_valid"),
+        CheckConstraint(_in("status", EMAIL_STATUSES), name="emails_status_valid"),
+        UniqueConstraint("order_id", "kind", name="emails_order_id_kind_key"),
+        # The worker's queue: only pending rows, in the order they can be sent.
+        Index("emails_pending_idx", "send_after", postgresql_where=text("status = 'pending'")),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, server_default=func.gen_random_uuid())
+    # CASCADE: an email is part of its order, like a shipment. Orders themselves are never deleted.
+    order_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orders.id", ondelete="CASCADE"))
+    kind: Mapped[str] = mapped_column(String(50))
+    status: Mapped[str] = mapped_column(server_default="pending")
+    attempts: Mapped[int] = mapped_column(server_default="0")
+    last_error: Mapped[str | None]
+    created_at: Mapped[datetime]
+    send_after: Mapped[datetime]  # moved forward by the worker's backoff after a failed send
+    sent_at: Mapped[datetime | None]

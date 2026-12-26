@@ -64,6 +64,13 @@ class Settings(BaseSettings):
     worker_poll_seconds: float = 1.0
     worker_metrics_port: int = 9101
 
+    # Outgoing email (store-worker only). Defaults fit Mailpit on this machine; Compose points
+    # the worker at the mailpit service. A real relay would also need TLS and credentials.
+    smtp_host: str = "localhost"
+    smtp_port: int = 1025
+    smtp_timeout_seconds: float = 10.0
+    mail_from: str = "Spool <orders@spool.test>"
+
     @model_validator(mode="after")
     def _stripe_sandbox_only(self) -> "Settings":
         # Empty counts as unset: Compose passes STORE_STRIPE_SECRET_KEY through even when blank.
