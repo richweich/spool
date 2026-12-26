@@ -437,9 +437,10 @@ class OrderItem(Base):
 
 
 PAYMENT_PROVIDERS = ("stripe", "fake")
-# S2: automatic capture only. Manual capture for review (S6) adds `authorized` and `canceled`;
+# S2: automatic capture only. `pending`: created on the provider's side and saved, no card
+# charged yet (ADR-0015). Manual capture for review (S6) adds `authorized` and `canceled`;
 # refunds and disputes stay on the order (ORDER_STATUSES).
-PAYMENT_STATUSES = ("requires_action", "succeeded", "declined")
+PAYMENT_STATUSES = ("pending", "requires_action", "succeeded", "declined")
 
 
 class Payment(Base):
@@ -448,6 +449,10 @@ class Payment(Base):
     One per order, enforced by a unique constraint: a second charge for the same order fails its
     insert instead of reaching the customer's card statement twice. A declined order is never
     retried; checking out again creates a new order (ADR-0011), and so a new payment.
+
+    The row is saved before any card is charged, as `pending` (ADR-0015): if the charge's answer
+    is lost, the webhook still finds the payment, and a retry confirms the same one. The card
+    columns describe the card that was charged (or last tried).
 
     Card details are the provider's preview of the card, never the number: brand, issuing
     country, funding type, and a keyed hash of the provider's card fingerprint ("this card was

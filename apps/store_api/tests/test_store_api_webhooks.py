@@ -179,6 +179,25 @@ def test_a_late_failure_does_not_undo_a_payment(
     ]
 
 
+def test_a_lost_answer_is_settled_by_the_webhook(
+    customer: TestClient, sql: Sql, db_settings: Settings
+) -> None:
+    # The card was charged but /pay never heard back, and the customer doesn't retry. The
+    # payment was saved before the charge (ADR-0015), so Stripe's event finds it.
+    order_id = checkout(customer, save_address(customer)).json()["id"]
+    assert pay(customer, order_id, "fake_lost_answer").status_code == 503
+    sql("UPDATE payments SET provider = 'stripe'")
+    [(intent_id, status)] = sql("SELECT provider_payment_id, status FROM payments")
+    assert status == "pending"
+
+    send(customer, intent_event("evt_late", "succeeded", intent_id))
+    assert work(db_settings) == 1
+
+    assert sql("SELECT status FROM orders") == [("paid",)]
+    assert sql("SELECT status, captured_at IS NOT NULL FROM payments") == [("succeeded", True)]
+    assert sql("SELECT count(*) FROM emails") == [(1,)]
+
+
 def test_an_event_ahead_of_its_payment_waits_and_retries(
     client: TestClient, sql: Sql, db_settings: Settings
 ) -> None:
