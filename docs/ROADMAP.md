@@ -116,7 +116,7 @@ clock, presigned uploads, validating untrusted files.
 - [ ] Fulfillment simulator in the worker: per-country transit times on the injected `Clock`
 - [ ] Engraving personalization with validation
 - [ ] Web: disable "Place order" while the chosen flower day is closed (the server already refuses it with the reason)
-- [ ] (you) Write the shipment state machine and its tests
+- [x] (you) Write the shipment state machine and its tests (design and first draft mine; fixes and tests by Claude on request) (`shipments.py`: 8 moves, pure)
 **Done when:** I send flowers to another country for a chosen date and the shipment reaches
 `delivered` on the sim clock.
 
