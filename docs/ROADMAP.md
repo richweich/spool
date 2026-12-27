@@ -114,7 +114,7 @@ clock, presigned uploads, validating untrusted files.
 - [x] "Who is this for?" checkout step: me / someone else; recipient, gift message, hide prices (recipient from the address book; message cleaned by `text.clean_text`; shown in the confirmation email)
 - [x] `shipments` table; order items assigned to shipments; flower delivery dates with country rules (orders split into a parcel and a dated flower delivery, shipping per delivery, ADR-0019)
 - [x] Fulfillment simulator in the worker: per-country transit times on the injected `Clock` (`fulfillment.py`; moves stamped with the time they were due; declined and replaced orders cancel their shipments)
-- [ ] Engraving personalization with validation
+- [x] Engraving personalization with validation (`text.clean_engraving`; part of the cart line, copied into the order and shown in the email)
 - [ ] Web: disable "Place order" while the chosen flower day is closed (the server already refuses it with the reason)
 - [x] (you) Write the shipment state machine and its tests (design and first draft mine; fixes and tests by Claude on request) (`shipments.py`: 8 moves, pure)
 **Done when:** I send flowers to another country for a chosen date and the shipment reaches

@@ -25,7 +25,16 @@ const MUG = {
   fulfillment: "ship" as const,
 };
 const CART: Cart = {
-  lines: [{ id: "line-mug", product: MUG, quantity: 2, line_total_cents: 3000, available: true }],
+  lines: [
+    {
+      id: "line-mug",
+      product: MUG,
+      engraving: null,
+      quantity: 2,
+      line_total_cents: 3000,
+      available: true,
+    },
+  ],
   item_count: 2,
   subtotal_cents: 3000,
   promo: null,

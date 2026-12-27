@@ -218,3 +218,45 @@ test("flowers arrive on the day the customer picks", async ({ page, request }) =
   const raw = await (await request.get(`${MAILPIT}/view/${message?.ID}.txt`)).text();
   expect(raw.replaceAll("\r\n", "\n")).toContain(`Flowers arrive on ${spelled}.`);
 });
+
+test("two engravings of one bracelet stay two lines, from the product page to the email", async ({
+  page,
+  request,
+}) => {
+  const email = await signUp(page);
+  await page.goto("/p/coordinates-bracelet"); // $64
+  // By role, which skips hidden elements: while the page streams in, the server's copy of the
+  // field can still be in the DOM, hidden, next to the one the browser rendered.
+  const engraving = page.getByRole("textbox", { name: "Engraving (optional)" });
+  const added = page.getByRole("form", { name: "Add to cart" }).getByRole("status");
+  await engraving.fill("Us 🌙");
+  await page.getByRole("button", { name: "Add to cart" }).click();
+  await expect(added).toContainText("not emoji or symbols");
+  for (const [text, badge] of [
+    ["52.52° N, 13.40° E", "Cart, 1 item"],
+    ["14.59° N, 120.98° E", "Cart, 2 items"],
+  ] as const) {
+    await engraving.fill(text);
+    await page.getByRole("button", { name: "Add to cart" }).click();
+    await expect(page.getByRole("link", { name: badge })).toBeVisible();
+  }
+
+  await page.goto("/checkout");
+  await page.getByLabel("Full name").fill("Robin Weber");
+  await page.getByLabel("Address", { exact: true }).fill("Torstrasse 12");
+  await page.getByLabel("City").fill("Berlin");
+  await page.getByLabel("Postal code").fill("10119");
+  await page.getByLabel("Country").selectOption({ label: "Germany" });
+  await page.getByRole("button", { name: "Save address" }).click();
+  await expect(page.getByText("Engraved: 14.59° N, 120.98° E")).toBeVisible();
+  await page.getByRole("button", { name: "Place order · $146" }).click(); // 2 x $64 + $18
+  await expect(page.getByRole("main").getByRole("status").getByRole("heading")).toHaveText(
+    "Thank you, your order is placed.",
+  );
+
+  await expect.poll(async () => (await emailsTo(request, email)).length, { timeout: 15_000 }).toBe(1);
+  const [message] = await emailsTo(request, email);
+  const text = await (await request.get(`${MAILPIT}/view/${message?.ID}.txt`)).text();
+  expect(text).toContain("Engraved: 52.52° N, 13.40° E");
+  expect(text).toContain("Engraved: 14.59° N, 120.98° E");
+});

@@ -1,5 +1,5 @@
-"""Free text from customers that the store keeps and shows again: gift messages now, engraving
-(S3) next. It ends up on packing slips, in emails and in the admin pages, so it is cleaned once,
+"""Free text from customers that the store keeps and shows again: gift messages and engravings.
+It ends up on packing slips, in emails and in the admin pages, so it is cleaned once,
 on the way in, and stored clean.
 
 - **NFC normalization:** "é" typed as one code point or as "e" plus an accent is the same text,
@@ -51,3 +51,23 @@ def clean_text(value: str, *, max_length: int, max_lines: int) -> str | None:
     if text.count("\n") + 1 > max_lines:
         raise UnsafeText(f"Keep it to {max_lines} lines.")
     return text
+
+
+ENGRAVING_MAX = 30
+_VARIATION_SELECTORS = str.maketrans("", "", "\ufe0e\ufe0f")  # what phones add after a symbol
+_ENGRAVABLE_SYMBOLS = frozenset("+=°♥")
+
+
+def clean_engraving(value: str) -> str | None:
+    """One line an engraver can cut: letters of any language, digits, punctuation and a few
+    symbols, but no emoji. Runs of spaces become one, so the same words are the same engraving.
+    None if nothing is left. Raises UnsafeText."""
+    text = " ".join(value.translate(_VARIATION_SELECTORS).split())
+    cleaned = clean_text(text, max_length=ENGRAVING_MAX, max_lines=1)
+    for char in cleaned or "":
+        # Letters, marks (accents, vowel signs), numbers, punctuation.
+        if unicodedata.category(char)[0] not in "LMNP" and char not in _ENGRAVABLE_SYMBOLS | {" "}:
+            raise UnsafeText(
+                "We can engrave letters, numbers and punctuation, not emoji or symbols."
+            )
+    return cleaned

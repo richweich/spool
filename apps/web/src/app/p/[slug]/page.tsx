@@ -27,12 +27,6 @@ export default function ProductPage({ params }: Props) {
   );
 }
 
-const PERSONALIZATION = {
-  none: null,
-  engraving: "Add an engraving at checkout.",
-  voice: "Record a message of up to 30 seconds at checkout.",
-} as const;
-
 const FULFILLMENT = {
   ship: "Ships to anywhere we deliver, with an optional gift message.",
   flowers: "Delivered by a local florist on the date you choose.",
@@ -77,12 +71,13 @@ async function ProductDetails({ params }: Pick<Props, "params">) {
         <p className="text-muted-foreground">{product.description}</p>
         <ul className="flex flex-col gap-1 text-sm text-muted-foreground">
           {product.is_pair && <li>One for you, one for them.</li>}
-          {PERSONALIZATION[product.personalization] && (
-            <li>{PERSONALIZATION[product.personalization]}</li>
-          )}
           <li>{FULFILLMENT[product.fulfillment]}</li>
         </ul>
-        <AddToCart productId={product.id} />
+        <AddToCart
+          productId={product.id}
+          engravable={product.personalization === "engraving"}
+          isPair={product.is_pair}
+        />
       </div>
     </div>
   );
