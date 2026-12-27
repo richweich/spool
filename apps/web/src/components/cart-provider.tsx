@@ -27,6 +27,9 @@ async function fetchCart(signal?: AbortSignal): Promise<CartState> {
 
 const CartContext = createContext<{
   state: CartState;
+  /** About the whole cart rather than one line: its order turned out paid, so the store closed
+   * it instead of making the change. Cleared by the next change that goes through. */
+  notice: string | null;
   /** Each returns null on success, or the message to show. */
   add: (productId: string, quantity?: number) => Promise<string | null>;
   setQuantity: (lineId: string, quantity: number) => Promise<string | null>;
@@ -44,6 +47,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   const { session } = useSession();
   const userId = session.status === "signed-in" ? session.user.id : null;
   const [state, setState] = useState<CartState>({ status: "loading" });
+  const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -59,10 +63,17 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         const { data, error, response } = await call();
         if (data) {
           setState({ status: "ready", cart: data });
+          setNotice(null);
           return null;
         }
         // A line or product that is gone (removed in another tab): show the cart as it is now.
         if (response.status === 404) setState(await fetchCart());
+        // The cart's order turned out paid, so the store closed the cart (ADR-0017): show the
+        // new, empty one, and say why, above it (the line that was changed is gone).
+        if ((error as { error?: { code?: string } } | undefined)?.error?.code === "order_paid") {
+          setState(await fetchCart());
+          setNotice(errorMessage(error));
+        }
         return errorMessage(error);
       } catch {
         return UNREACHABLE;
@@ -103,7 +114,9 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   const reload = useCallback(async () => setState(await fetchCart()), []);
 
   return (
-    <CartContext value={{ state, add, setQuantity, remove, applyPromo, removePromo, reload }}>
+    <CartContext
+      value={{ state, notice, add, setQuantity, remove, applyPromo, removePromo, reload }}
+    >
       {children}
     </CartContext>
   );

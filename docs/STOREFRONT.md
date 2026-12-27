@@ -149,6 +149,8 @@ dedupe on `event_id`.
    paid and checkout answers `409 order_paid` (the web shows that order's thank-you page)
    instead of charging a second card. If Stripe doesn't answer, checkout is a 503 and nothing
    is replaced.
+   Changing the cart (lines, quantities, promo code) cancels an unpaid order the same way, so
+   a live order always matches its cart (ADR-0018); an order in review refuses the change.
 2. **Gift card redemption** (optional, before paying): `POST /orders/{id}/gift-card` applies a code.
    The balance is **reserved**, not spent, until payment succeeds. If it covers the total, no
    card payment is needed (still goes through `/decide`).

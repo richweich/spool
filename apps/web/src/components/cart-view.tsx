@@ -12,7 +12,7 @@ import { Label } from "@/components/ui/label";
 import { formatPrice } from "@/lib/money";
 
 export function CartView() {
-  const { state } = useCart();
+  const { state, notice } = useCart();
 
   if (state.status === "loading") return <CartSkeleton />;
   if (state.status === "error") {
@@ -24,9 +24,15 @@ export function CartView() {
   }
 
   const { cart } = state;
+  const shown = notice && (
+    <p role="status" className="rounded-lg border bg-muted/50 p-3 text-sm">
+      {notice}
+    </p>
+  );
   if (cart.lines.length === 0) {
     return (
       <div className="flex flex-col items-start gap-4">
+        {shown}
         <p className="text-muted-foreground">Your cart is empty.</p>
         <Button asChild>
           <Link href="/">Browse gifts</Link>
@@ -36,13 +42,16 @@ export function CartView() {
   }
 
   return (
-    <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-start">
-      <ul className="flex flex-col divide-y border-y">
-        {cart.lines.map((line) => (
-          <CartLineRow key={line.id} line={line} />
-        ))}
-      </ul>
-      <Summary cart={cart} />
+    <div className="flex flex-col gap-6">
+      {shown}
+      <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-start">
+        <ul className="flex flex-col divide-y border-y">
+          {cart.lines.map((line) => (
+            <CartLineRow key={line.id} line={line} />
+          ))}
+        </ul>
+        <Summary cart={cart} />
+      </div>
     </div>
   );
 }
