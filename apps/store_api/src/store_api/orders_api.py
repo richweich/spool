@@ -17,9 +17,7 @@ requests for one order can't both charge it. The second waits, then finds the or
 payable. `payments.order_id` is unique as a second line of defense.
 """
 
-import contextlib
 import uuid
-from collections.abc import Iterator
 from datetime import datetime, timedelta
 from typing import Annotated, Literal
 
@@ -46,14 +44,8 @@ from store_api.models import (
     Shipment,
 )
 from store_api.net import client_ip
-from store_api.orders import settle
-from store_api.payments import (
-    CardPreview,
-    InvalidPaymentToken,
-    PaymentProvider,
-    PaymentProviderUnavailable,
-    PaymentStatus,
-)
+from store_api.orders import lock_cart_and_order, provider_errors, settle
+from store_api.payments import CardPreview, PaymentStatus, Provider
 from store_api.ratelimit import Limit, RateLimiter
 from store_api.settings import Settings
 
@@ -61,13 +53,6 @@ router = APIRouter(prefix="/api/orders", tags=["orders"])
 Db = Annotated[AsyncSession, Depends(get_db)]
 ClockDep = Annotated[Clock, Depends(get_clock)]
 
-
-def get_payment_provider(request: Request) -> PaymentProvider:
-    provider: PaymentProvider = request.app.state.payment_provider
-    return provider
-
-
-Provider = Annotated[PaymentProvider, Depends(get_payment_provider)]
 
 config_router = APIRouter(prefix="/api/payments", tags=["orders"])
 
@@ -241,7 +226,7 @@ async def pay(
     if isinstance(locked, PayOut):
         return locked
     order = locked
-    with _provider_errors():
+    with provider_errors():
         card = await provider.card_preview(token)
     # S6: the risk decision goes here, between seeing the card and charging it.
 
@@ -250,7 +235,7 @@ async def pay(
         # Step 1: the order's one payment on the provider's side, saved before any card is
         # charged. The same key always returns the same payment, so a retry after a failure
         # here finds it again.
-        with _provider_errors():
+        with provider_errors():
             provider_payment_id = await provider.create_payment(
                 amount_cents=order.card_amount_cents,
                 currency=order.currency,
@@ -278,7 +263,7 @@ async def pay(
         await db.refresh(payment)
 
     # Step 2: charge the card on that payment, holding the order lock.
-    with _provider_errors():
+    with provider_errors():
         result = await provider.confirm(
             provider_payment_id=payment.provider_payment_id, confirmation_token=token
         )
@@ -349,9 +334,7 @@ async def _payable_order(
 ) -> Order | PayOut:
     """Lock the customer's order and check it can be paid. A retry whose Idempotency-Key was
     already answered gets that answer back instead."""
-    order = await db.scalar(
-        select(Order).where(Order.id == order_id, Order.user_id == user_id).with_for_update()
-    )
+    order = await lock_cart_and_order(db, order_id, user_id)
     if order is None:
         raise ApiError(404, "order_not_found", "We couldn't find that order.")
     # Before the status check: by the time a retry holds the order lock, the first request has
@@ -373,26 +356,15 @@ async def _payable_order(
                     "This Idempotency-Key was already used for a different request.",
                 )
             return PayOut.model_validate(saved.response_body)  # the first answer, as it was
+    if order.status == "canceled":
+        raise ApiError(
+            409,
+            "order_canceled",
+            "This order was replaced by a newer one. Check your cart and place your order again.",
+        )
     if order.status != "pending_payment":
         raise ApiError(409, "order_not_payable", "This order can't be paid now. Check your orders.")
     return order
-
-
-@contextlib.contextmanager
-def _provider_errors() -> Iterator[None]:
-    """The provider's two exceptions, as the customer's answers."""
-    try:
-        yield
-    except InvalidPaymentToken:
-        raise ApiError(
-            400, "invalid_payment_token", "Your card details expired. Enter them again."
-        ) from None
-    except PaymentProviderUnavailable:
-        raise ApiError(
-            503,
-            "payment_unavailable",
-            "We couldn't reach our payment provider. Try again in a moment.",
-        ) from None
 
 
 def _card_columns(card: CardPreview, request: Request) -> dict[str, str | None]:

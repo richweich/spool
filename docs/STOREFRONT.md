@@ -141,8 +141,14 @@ dedupe on `event_id`.
    `total_changed` instead of charging an amount the customer never saw. A promo code's use is
    **reserved** here and given back if the order is canceled or declined.
    The cart **stays `open`** until an order is paid (ADR-0011): each order is one attempt, and a
-   declined customer keeps their basket. Checking out again cancels a `pending_payment` order on
-   the same cart first; an order further along (`requires_action`, `in_review`) is not replaced.
+   declined customer keeps their basket. Checking out again cancels the cart's order that isn't
+   paid yet (`pending_payment`, or `requires_action` for an abandoned 3D Secure) first; an order
+   in review or paid is not replaced. If that order has a PaymentIntent, it is **canceled at
+   Stripe first** (ADR-0017): its answer may have been lost after the card was charged. Once
+   canceled it can never be charged; if Stripe says it already succeeded, the order is marked
+   paid and checkout answers `409 order_paid` (the web shows that order's thank-you page)
+   instead of charging a second card. If Stripe doesn't answer, checkout is a 503 and nothing
+   is replaced.
 2. **Gift card redemption** (optional, before paying): `POST /orders/{id}/gift-card` applies a code.
    The balance is **reserved**, not spent, until payment succeeds. If it covers the total, no
    card payment is needed (still goes through `/decide`).
@@ -191,6 +197,7 @@ pending_payment ─► requires_action ─► paid
        ├────► in_review ─┼─► paid (approved, captured)
        │                 └─► canceled (rejected)
        ├────► declined (blocked, or card declined)
+       └────► canceled (replaced by a new checkout; also from requires_action, ADR-0017)
 paid ─► partially_refunded | refunded | disputed
 ```
 **Shipment states:** `pending` → `on_hold` (in review) → `processing` → `shipped` → `delivered`,

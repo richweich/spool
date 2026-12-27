@@ -1135,7 +1135,7 @@
           "checkout"
         ],
         "summary": "Checkout",
-        "description": "Create an order for the cart, shipped to one of the user's addresses, waiting for payment.\n\nChecking out again (back button, a second tab, a changed address) replaces an order that is\nstill waiting for payment, so the newest attempt is the one that gets paid.",
+        "description": "Create an order for the cart, shipped to one of the user's addresses, waiting for payment.\n\nChecking out again (back button, a second tab, a changed address, \"Place order\" after an\nerror) replaces an order that isn't paid yet, so the newest attempt is the one that gets\npaid. If the one it replaces turns out to be paid already, checkout says so instead (409).",
         "operationId": "checkout_api_cart_checkout_post",
         "parameters": [
           {

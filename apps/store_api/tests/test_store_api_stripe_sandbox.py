@@ -46,7 +46,10 @@ async def _new_payment(provider: StripeProvider, order_id: uuid.UUID | None = No
 
 async def _pay(*payment_methods: str) -> list[PaymentResult]:
     """One payment, confirmed with each card in turn (a retry with another card)."""
-    provider = _provider()
+    return await _pay_on(_provider(), *payment_methods)
+
+
+async def _pay_on(provider: StripeProvider, *payment_methods: str) -> list[PaymentResult]:
     payment_id = await _new_payment(provider)
     return [
         await provider.confirm(provider_payment_id=payment_id, confirmation_token=await _token(pm))
@@ -150,3 +153,45 @@ def test_while_3d_secure_waits_another_card_replaces_it() -> None:
 def test_an_unknown_token_is_invalid() -> None:
     with pytest.raises(InvalidPaymentToken):
         asyncio.run(_provider().card_preview("ctoken_doesnotexist"))
+
+
+def test_a_payment_canceled_before_any_card_can_never_be_charged() -> None:
+    # Checkout replacing an order whose /pay failed before confirming (ADR-0017).
+    async def run() -> tuple[str, str, int]:
+        provider = _provider()
+        payment_id = await _new_payment(provider)
+        outcome = await provider.cancel(provider_payment_id=payment_id)
+        again = await provider.cancel(provider_payment_id=payment_id)  # a lost answer, retried
+        with pytest.raises(RuntimeError, match="canceled"):
+            # Stripe refuses the confirm; we look the intent up and find it canceled.
+            await provider.confirm(
+                provider_payment_id=payment_id, confirmation_token=await _token("pm_card_visa")
+            )
+        return outcome, again, await _received(payment_id)
+
+    outcome, again, received = asyncio.run(run())
+    assert (outcome, again, received) == ("canceled", "canceled", 0)
+
+
+def test_canceling_a_payment_that_succeeded_reports_the_success() -> None:
+    # The lost-answer case: the first card went through, the customer checks out again.
+    async def run() -> tuple[str, int]:
+        provider = _provider()
+        [paid] = await _pay_on(provider, "pm_card_visa")
+        outcome = await provider.cancel(provider_payment_id=paid.provider_payment_id)
+        return outcome, await _received(paid.provider_payment_id)
+
+    assert asyncio.run(run()) == ("succeeded", 4500)  # still charged once, and we know it
+
+
+@pytest.mark.parametrize(
+    "payment_method", ["pm_card_visa_chargeDeclined", "pm_card_threeDSecure2Required"]
+)
+def test_a_declined_or_waiting_payment_can_be_canceled(payment_method: str) -> None:
+    async def run() -> tuple[str, int]:
+        provider = _provider()
+        [attempt] = await _pay_on(provider, payment_method)
+        outcome = await provider.cancel(provider_payment_id=attempt.provider_payment_id)
+        return outcome, await _received(attempt.provider_payment_id)
+
+    assert asyncio.run(run()) == ("canceled", 0)

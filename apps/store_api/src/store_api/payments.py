@@ -9,13 +9,21 @@ Stripe.js, and the API passes that token on. Paying is three calls (ADR-0015):
 3. `confirm`: charge a card on that payment. A retry, with the same card or another, confirms the
    same payment: if an earlier attempt already went through, the provider says so instead of
    charging again.
+
+And `cancel` (ADR-0017): before an order that may have been charged is replaced, its payment is
+canceled on the provider's side. Once canceled it can never be charged; if it already was, the
+provider says so and the order is paid instead.
 """
 
 import uuid
 from dataclasses import dataclass
-from typing import Literal, Protocol
+from typing import Annotated, Literal, Protocol
+
+from fastapi import Depends, Request
 
 PaymentStatus = Literal["succeeded", "requires_action", "declined"]
+# What a payment ended as after `cancel`: canceled for good, or already charged.
+CancelOutcome = Literal["canceled", "succeeded"]
 
 
 @dataclass(frozen=True)
@@ -70,6 +78,20 @@ class PaymentProvider(Protocol):
         reported with `earlier_attempt=True` and never charged again."""
         ...
 
+    async def cancel(self, *, provider_payment_id: str) -> CancelOutcome:
+        """Make sure this payment is never charged: "canceled" from then on, whatever arrives
+        later. "succeeded" if it already was (say, a confirm whose answer was lost). Canceling
+        twice answers the same."""
+        ...
+
+
+def get_payment_provider(request: Request) -> PaymentProvider:
+    provider: PaymentProvider = request.app.state.payment_provider
+    return provider
+
+
+Provider = Annotated[PaymentProvider, Depends(get_payment_provider)]
+
 
 @dataclass(frozen=True)
 class _FakeCard:
@@ -105,14 +127,15 @@ FAKE_TOKENS = {
 @dataclass
 class _FakePayment:
     id: str
-    status: Literal["requires_payment_method", "succeeded", "requires_action"]
+    status: Literal["requires_payment_method", "succeeded", "requires_action", "canceled"]
 
 
 class FakeProvider:
     """In-process provider: tests and local dev now, backfill at simulator speed later (S7).
     The token picks the outcome (`FAKE_TOKENS`). Like Stripe (checked against the sandbox), it
     keeps one payment per idempotency key, repeats the answer for a repeated confirm, never
-    charges a payment that succeeded, and lets a new card replace an unfinished 3D Secure."""
+    charges a payment that succeeded, lets a new card replace an unfinished 3D Secure, and
+    cancels anything that hasn't succeeded."""
 
     name: Literal["fake"] = "fake"
 
@@ -121,6 +144,7 @@ class FakeProvider:
         self._by_id: dict[str, _FakePayment] = {}
         self._confirmed: dict[tuple[str, str], PaymentResult] = {}
         self.confirm_calls = 0  # for tests: how many times the "card network" was reached
+        self.down = False  # for tests: every call fails as if the provider didn't answer
 
     def _card(self, token: str) -> _FakeCard:
         card = FAKE_TOKENS.get(token)
@@ -128,12 +152,18 @@ class FakeProvider:
             raise InvalidPaymentToken(token)
         return card
 
+    def _check_up(self) -> None:
+        if self.down:
+            raise PaymentProviderUnavailable("fake provider is down")
+
     async def card_preview(self, confirmation_token: str) -> CardPreview:
+        self._check_up()
         return self._card(confirmation_token).preview
 
     async def create_payment(
         self, *, amount_cents: int, currency: str, order_id: uuid.UUID, idempotency_key: str
     ) -> str:
+        self._check_up()
         payment = self._by_key.get(idempotency_key)
         if payment is None:
             payment = _FakePayment(f"fake_pi_{uuid.uuid4().hex}", "requires_payment_method")
@@ -141,8 +171,11 @@ class FakeProvider:
         return payment.id
 
     async def confirm(self, *, provider_payment_id: str, confirmation_token: str) -> PaymentResult:
+        self._check_up()
         card = self._card(confirmation_token)
         payment = self._by_id[provider_payment_id]
+        if payment.status == "canceled":  # Stripe refuses any operation on a canceled payment
+            raise RuntimeError(f"payment {payment.id} was canceled")
         repeated = self._confirmed.get((payment.id, confirmation_token))
         if repeated is not None:
             return repeated
@@ -158,6 +191,21 @@ class FakeProvider:
         if card.answer_lost:
             raise PaymentProviderUnavailable("fake provider acted, then timed out")
         return result
+
+    async def cancel(self, *, provider_payment_id: str) -> CancelOutcome:
+        self._check_up()
+        payment = self._by_id[provider_payment_id]
+        if payment.status != "succeeded":
+            payment.status = "canceled"
+        return "succeeded" if payment.status == "succeeded" else "canceled"
+
+    def finish_3d_secure(self, provider_payment_id: str) -> None:
+        """The customer passes their bank's check (the browser's part, in tests and the
+        simulator): the payment succeeds, and only the webhook would tell the store."""
+        payment = self._by_id[provider_payment_id]
+        if payment.status != "requires_action":
+            raise RuntimeError(f"payment {payment.id} isn't waiting for 3D Secure")
+        payment.status = "succeeded"
 
     @staticmethod
     def _result(
