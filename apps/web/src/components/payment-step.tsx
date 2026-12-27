@@ -124,6 +124,8 @@ type StepProps = {
   gift: Gift | null;
   /** The flowers' day (YYYY-MM-DD), when the cart has flowers. */
   deliveryDate: string | null;
+  /** Something above has to be fixed first; the page says what. */
+  blocked: boolean;
   onPlaced: (placed: Placed) => void;
   /** The server's total moved since the quote: show the new one before trying again. The
    * message is kept by the page, since the form unmounts while the new quote loads. */
@@ -321,7 +323,7 @@ function StripeCardForm(props: FormProps) {
     <PayForm
       onSubmit={onSubmit}
       pending={pending}
-      ready={!!stripe && loaded === "ready"}
+      ready={!!stripe && loaded === "ready" && !props.blocked}
       error={
         error ??
         (loaded === "failed" ? "We couldn't load the card form. Please try again in a moment." : null)
@@ -377,7 +379,13 @@ function FakeCardForm(props: FormProps) {
   }
 
   return (
-    <PayForm onSubmit={onSubmit} pending={pending} ready error={error} quote={props.quote}>
+    <PayForm
+      onSubmit={onSubmit}
+      pending={pending}
+      ready={!props.blocked}
+      error={error}
+      quote={props.quote}
+    >
       <div className="flex flex-col gap-2">
         <Label htmlFor={id}>Test card</Label>
         <NativeSelect id={id} name="card" defaultValue="fake_visa">
