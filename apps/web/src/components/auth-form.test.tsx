@@ -47,13 +47,18 @@ describe("AuthForm", () => {
       "GET /api/auth/session": signedOut,
       "POST /api/auth/login": () => json(ALEX),
     });
-    const { user } = renderPage(<AuthForm mode="login" next="/checkout" />);
-    const signup = screen.getByRole("link", { name: "Create an account" });
-    expect(signup.getAttribute("href")).toBe("/signup?next=%2Fcheckout");
+    window.history.replaceState(null, "", "/login?next=%2Fcheckout");
+    try {
+      const { user } = renderPage(<AuthForm mode="login" />);
+      const signup = screen.getByRole("link", { name: "Create an account" });
+      expect(signup.getAttribute("href")).toBe("/signup?next=%2Fcheckout");
 
-    await fillAndSubmit(user, "Log in");
-    await within(screen.getByRole("banner")).findByText(ALEX.email);
-    expect(router.push).toHaveBeenCalledWith("/checkout");
+      await fillAndSubmit(user, "Log in");
+      await within(screen.getByRole("banner")).findByText(ALEX.email);
+      expect(router.push).toHaveBeenCalledWith("/checkout");
+    } finally {
+      window.history.replaceState(null, "", "/");
+    }
   });
 
   it("shows the server's message on wrong credentials and stays put", async () => {
