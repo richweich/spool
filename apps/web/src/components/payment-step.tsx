@@ -5,7 +5,7 @@ import type { Appearance, Stripe } from "@stripe/stripe-js";
 // The pure entry loads Stripe.js on the first loadStripe() call, not on import: only on a
 // Stripe-mode checkout, never in tests or on other pages.
 import { loadStripe } from "@stripe/stripe-js/pure";
-import { useEffect, useId, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -26,12 +26,16 @@ type Outcome =
   | { kind: "action"; orderId: string; clientSecret: string }
   | { kind: "failed"; message: string; totalChanged?: boolean };
 
+/** The order the last "Place order" created, in case its answer was lost but it got paid. */
+type Attempt = { orderId: string; totalCents: number };
+
 // The fake provider's tokens (store-api payments.FAKE_TOKENS): local dev and tests, no Stripe.
 const FAKE_CARDS = [
   { token: "fake_visa", label: "Visa - pays" },
   { token: "fake_declined", label: "Mastercard - declined" },
   { token: "fake_insufficient_funds", label: "Visa - insufficient funds" },
   { token: "fake_3ds", label: "Visa - asks for 3D Secure" },
+  { token: "fake_lost_answer", label: "Visa - pays, but the answer is lost" },
 ] as const;
 
 // One Stripe.js instance per key, created outside render (Stripe's advice): recreating it on
@@ -48,19 +52,32 @@ function stripeFor(key: string) {
 
 /** Checkout, then pay. The card was already turned into a token by Stripe.js (or is a fake
  * token), so the store never sees it. Checkout sends the total the customer was shown; the
- * server refuses if it moved. Pay may answer paid, declined, or "ask the bank" (3D Secure). */
-async function placeOrder(addressId: string, quote: Quote, token: string): Promise<Outcome> {
+ * server refuses if it moved. Pay may answer paid, declined, or "ask the bank" (3D Secure).
+ *
+ * Every attempt is a new checkout, which replaces the previous attempt's order. If that one
+ * was paid after all (its answer was lost), checkout says `order_paid` instead of charging
+ * again (ADR-0017), and the customer gets that order's thank-you page. */
+async function placeOrder(
+  addressId: string,
+  quote: Quote,
+  token: string,
+  attempt: { current: Attempt | null },
+): Promise<Outcome> {
   try {
     const checkout = await api.POST("/api/cart/checkout", {
       body: { address_id: addressId, expected_total_cents: quote.total_cents },
     });
     if (!checkout.data) {
-      const totalChanged =
-        (checkout.error as { error?: { code?: string } } | undefined)?.error?.code ===
-        "total_changed";
+      const code = (checkout.error as { error?: { code?: string } } | undefined)?.error?.code;
+      if (code === "order_paid" && attempt.current) {
+        const { orderId, totalCents } = attempt.current;
+        return { kind: "placed", placed: { orderId, status: "paid", totalCents } };
+      }
+      const totalChanged = code === "total_changed";
       return { kind: "failed", message: errorMessage(checkout.error), totalChanged };
     }
     const order = checkout.data;
+    attempt.current = { orderId: order.id, totalCents: order.total_cents };
     const { data, error } = await api.POST("/api/orders/{order_id}/pay", {
       params: { path: { order_id: order.id } },
       body: { confirmation_token: token },
@@ -227,6 +244,7 @@ function waitingForBank(orderId: string, quote: Quote): Placed {
 function StripeCardForm(props: FormProps) {
   const stripe = useStripe();
   const elements = useElements();
+  const attempt = useRef<Attempt | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState<"loading" | "ready" | "failed">("loading");
@@ -249,7 +267,12 @@ function StripeCardForm(props: FormProps) {
       setPending(false);
       return;
     }
-    const outcome = await placeOrder(props.addressId, props.quote, created.confirmationToken.id);
+    const outcome = await placeOrder(
+      props.addressId,
+      props.quote,
+      created.confirmationToken.id,
+      attempt,
+    );
     if (outcome.kind === "action") {
       // 3D Secure: Stripe shows the bank's check in a modal. The order stays requires_action
       // until Stripe's webhook tells the store how it ended.
@@ -301,6 +324,7 @@ function StripeCardForm(props: FormProps) {
 
 function FakeCardForm(props: FormProps) {
   const id = useId();
+  const attempt = useRef<Attempt | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -310,7 +334,7 @@ function FakeCardForm(props: FormProps) {
     setPending(true);
     setError(null);
     props.onAttempt();
-    const outcome = await placeOrder(props.addressId, props.quote, token);
+    const outcome = await placeOrder(props.addressId, props.quote, token, attempt);
     if (outcome.kind === "action") {
       // No bank to ask in fake mode: the order waits in requires_action like a real 3DS one.
       props.onPlaced(waitingForBank(outcome.orderId, props.quote));

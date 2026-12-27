@@ -98,3 +98,38 @@ test("a declined card keeps the cart, and another card can pay", async ({ page, 
     .poll(async () => (await emailsTo(request, email)).map((m) => m.Subject), { timeout: 15_000 })
     .toEqual([`Your Spool order ${number} is confirmed`]);
 });
+
+test("after a lost answer, trying again finds the order paid and charges nothing more", async ({
+  page,
+  request,
+}) => {
+  const email = await signUp(page);
+  await addToCartAndCheckOut(page);
+  const payments: string[] = [];
+  page.on("request", (sent) => {
+    if (sent.method() === "POST" && sent.url().endsWith("/pay")) payments.push(sent.url());
+  });
+  // The card is charged, but the store never hears back: the customer is told to try again.
+  const firstCheckout = page.waitForResponse("**/api/cart/checkout");
+  await pay(page, "Visa - pays, but the answer is lost");
+  const firstOrder = ((await (await firstCheckout).json()) as { id: string }).id;
+  const form = page.getByRole("form", { name: "Payment" });
+  await expect(form.getByRole("alert")).toHaveText(
+    "We couldn't reach our payment provider. Try again in a moment.",
+  );
+
+  // Before ADR-0017 this checked out a second order and charged the second card too.
+  await pay(page, "Visa - pays");
+  const placed = page.getByRole("main").getByRole("status");
+  await expect(placed.getByRole("heading")).toHaveText("Thank you, your order is placed.");
+  await expect(placed).toContainText("We charged $40 to your card.");
+  await expect(page.getByRole("link", { name: "Cart, 0 items" })).toBeVisible();
+  const number = (await placed.locator(".font-mono").textContent()) ?? "";
+  expect(number).toBe(firstOrder.slice(0, 8)); // the order that was charged, not a new one
+  expect(payments).toHaveLength(1); // the retry charged no card
+
+  // One paid order, so one email.
+  await expect
+    .poll(async () => (await emailsTo(request, email)).map((m) => m.Subject), { timeout: 15_000 })
+    .toEqual([`Your Spool order ${number} is confirmed`]);
+});

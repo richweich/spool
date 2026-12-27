@@ -256,6 +256,34 @@ describe("CheckoutView", () => {
       );
     });
 
+    it("after a lost answer, a retry that finds the order paid says thanks, not charged twice", async () => {
+      // First "Place order": the store charged the card, but the answer never arrived (503).
+      // Second: checkout finds the first order paid and refuses to replace it (ADR-0017).
+      let checkouts = 0;
+      const server = shop(
+        () => apiError(503, "payment_unavailable", "We couldn't reach our payment provider."),
+        () =>
+          ++checkouts === 1
+            ? json(ORDER, 201)
+            : apiError(409, "order_paid", "Your earlier payment went through."),
+      );
+      const { user } = renderPage(<CheckoutView />);
+
+      await user.click(await placeOrder());
+      const form = within(screen.getByRole("form", { name: "Payment" }));
+      expect((await form.findByRole("alert")).textContent).toBe(
+        "We couldn't reach our payment provider.",
+      );
+      await user.click(await placeOrder());
+
+      expect(
+        (await screen.findByRole("heading", { name: "Thank you, your order is placed." })),
+      ).toBeTruthy();
+      expect(screen.getByText("We charged $52 to your card.")).toBeTruthy();
+      expect(screen.getByText(ORDER_ID.slice(0, 8))).toBeTruthy(); // the first order's number
+      expect(server.to(PAY)).toHaveLength(1); // the retry paid nothing
+    });
+
     describe("after 3D Secure", () => {
       // Fake timers that still move with real time, so user-event works; the tests jump ahead
       // to the next poll with advanceTimersByTimeAsync.

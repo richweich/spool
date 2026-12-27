@@ -318,8 +318,9 @@ export interface paths {
          * Checkout
          * @description Create an order for the cart, shipped to one of the user's addresses, waiting for payment.
          *
-         *     Checking out again (back button, a second tab, a changed address) replaces an order that is
-         *     still waiting for payment, so the newest attempt is the one that gets paid.
+         *     Checking out again (back button, a second tab, a changed address, "Place order" after an
+         *     error) replaces an order that isn't paid yet, so the newest attempt is the one that gets
+         *     paid. If the one it replaces turns out to be paid already, checkout says so instead (409).
          */
         post: operations["checkout_api_cart_checkout_post"];
         delete?: never;
