@@ -115,6 +115,7 @@ clock, presigned uploads, validating untrusted files.
 - [x] `shipments` table; order items assigned to shipments; flower delivery dates with country rules (orders split into a parcel and a dated flower delivery, shipping per delivery, ADR-0019)
 - [ ] Fulfillment simulator in the worker: per-country transit times on the injected `Clock`
 - [ ] Engraving personalization with validation
+- [ ] Web: disable "Place order" while the chosen flower day is closed (the server already refuses it with the reason)
 - [ ] (you) Write the shipment state machine and its tests
 **Done when:** I send flowers to another country for a chosen date and the shipment reaches
 `delivered` on the sim clock.
