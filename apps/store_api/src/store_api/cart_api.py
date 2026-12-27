@@ -15,8 +15,8 @@ token applies once there is a session, as on every other unsafe endpoint.
 
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timedelta
-from typing import Annotated
+from datetime import date, datetime, timedelta
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Cookie, Depends, Request, Response
 from pydantic import BaseModel, Field
@@ -38,7 +38,7 @@ from store_api.orders import cancel_unpaid_order
 from store_api.payments import PaymentProvider, Provider
 from store_api.ratelimit import Limit, RateLimiter
 from store_api.settings import Settings
-from store_api.shipping import shipping_cents
+from store_api.shipping import flower_window, shipping_cents
 from store_api.tokens import is_token, new_token
 
 # Long enough that a visitor coming back next week still finds their cart; refreshed on each add.
@@ -91,16 +91,51 @@ class CartOut(BaseModel):
 
 
 class QuoteRequest(BaseModel):
-    # One shipment to one saved address for now; S3 turns this into a list of shipments, each
-    # with its own recipient, items and gift options.
+    # Everything goes to one saved address (split pairs, two addresses, were cut: ADR-0009).
     address_id: uuid.UUID
+
+
+class FlowerWindowOut(BaseModel):
+    """The days the flowers can arrive at this address; checkout checks the chosen one again."""
+
+    earliest: date
+    latest: date
+    delivers_on_sundays: bool
 
 
 class Quote(BaseModel):
     cart: CartOut
     ship_to: AddressOut
+    # How many deliveries the order splits into (ADR-0019); shipping_cents covers all of them.
+    deliveries: int
     shipping_cents: int
     total_cents: int  # items total plus shipping: what checkout will charge if nothing changes
+    # Only when the cart has flowers: the customer picks a date inside it.
+    flower_window: FlowerWindowOut | None
+
+
+@dataclass(frozen=True)
+class Delivery:
+    """One shipment the order will have: its items and its flat price (ADR-0010)."""
+
+    kind: Literal["parcel", "flowers"]
+    lines: list[CartLine]
+    shipping_cents: int
+
+
+def plan_deliveries(cart: CartOut, country_code: str) -> list[Delivery]:
+    """Split the cart by how its items travel (ADR-0019): a parcel, and the flowers on their
+    own, each at the flat price. The quote and checkout both use this, so they can't disagree."""
+    available = [line for line in cart.lines if line.available]
+    fee = shipping_cents(country_code)
+    flowers = [line for line in available if line.product.fulfillment == "flowers"]
+    parcel = [line for line in available if line.product.fulfillment != "flowers"]
+    deliveries = []
+    if parcel:
+        deliveries.append(Delivery("parcel", parcel, fee))
+    if flowers:
+        deliveries.append(Delivery("flowers", flowers, fee))
+    return deliveries
 
 
 _EMPTY = CartOut(
@@ -474,10 +509,21 @@ async def quote(body: QuoteRequest, db: Db, clock: ClockDep, user: CurrentUser) 
     cart = await cart_view(db, cart_id, clock.now())
     if cart.item_count == 0:
         raise ApiError(409, "cart_empty", "Add something to your cart first.")
-    shipping = shipping_cents(address.country)
+    deliveries = plan_deliveries(cart, address.country)
+    shipping = sum(delivery.shipping_cents for delivery in deliveries)
+    window = None
+    if any(delivery.kind == "flowers" for delivery in deliveries):
+        found = flower_window(address.country, clock.now().date())
+        window = FlowerWindowOut(
+            earliest=found.earliest,
+            latest=found.latest,
+            delivers_on_sundays=found.delivers_on_sundays,
+        )
     return Quote(
         cart=cart,
         ship_to=AddressOut.model_validate(address, from_attributes=True),
+        deliveries=len(deliveries),
         shipping_cents=shipping,
         total_cents=cart.items_total_cents + shipping,
+        flower_window=window,
     )

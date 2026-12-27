@@ -140,6 +140,10 @@ dedupe on `event_id`.
      stored as typed and escaped wherever shown;
    - for split pairs, which items go to which of the two addresses;
    - flower delivery date; gift card recipient email and send date.
+   The order splits into deliveries (ADR-0019): flowers in their own shipment, delivered by a
+   local florist on the chosen date, everything else in a parcel, each at the flat price. The
+   quote returns the flower window for the address (earliest 1-2 days ahead, no Sundays where
+   florists close, up to 60 days); checkout checks the chosen date again.
    The server validates countries, dates, and personalization, computes **shipping, discounts,
    and totals itself** (never from the client), and snapshots everything into an order with line
    items and shipments, in `pending_payment`. The client sends the total it was quoted; if the

@@ -231,6 +231,7 @@ function Checkout({
   const [adding, setAdding] = useState(false);
   const [quoted, setQuoted] = useState<QuoteState | null>(null);
   const [gift, setGift] = useState<GiftChoice>(null);
+  const [pickedDay, setPickedDay] = useState<string | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -265,6 +266,13 @@ function Checkout({
 
   const current =
     quoted && quoted.addressId === addressId && quoted.basis === cart ? quoted : null;
+  // Flowers: the customer's day while it fits this address's window, else the earliest one.
+  const flowerWindow = current?.quote?.flower_window ?? null;
+  const deliveryDay = flowerWindow
+    ? pickedDay && pickedDay >= flowerWindow.earliest && pickedDay <= flowerWindow.latest
+      ? pickedDay
+      : flowerWindow.earliest
+    : null;
 
   function onSaved(address: Address) {
     setAddresses({ status: "ready", data: [address, ...saved.filter((a) => a.id !== address.id)] });
@@ -274,6 +282,10 @@ function Checkout({
 
   const countryName = (code: string) =>
     (countries.status === "ready" && countries.data.find((c) => c.code === code)?.name) || code;
+  // "the Philippines": the name as it reads after "in".
+  const countryInSentence = (code: string) =>
+    (countries.status === "ready" && countries.data.find((c) => c.code === code)?.in_sentence) ||
+    code;
 
   return (
     // Phones: address, summary, payment, so the total shows before the button. Wide screens:
@@ -322,6 +334,14 @@ function Checkout({
               </Button>
             ))}
         </section>
+        {flowerWindow && deliveryDay && current?.quote && (
+          <FlowerDay
+            window={flowerWindow}
+            day={deliveryDay}
+            country={countryInSentence(current.quote.ship_to.country)}
+            onChange={setPickedDay}
+          />
+        )}
         {gift && <GiftCard gift={gift} onChange={setGift} />}
       </div>
       <div className="lg:col-start-2 lg:row-span-2 lg:row-start-1">
@@ -335,6 +355,7 @@ function Checkout({
         addressId={addressId}
         quote={current?.quote}
         gift={gift && { message: gift.message || null, hide_prices: gift.hidePrices }}
+        deliveryDate={deliveryDay}
         onPlaced={onPlaced}
         onTotalChanged={(message) => {
           setNotice(message);
@@ -384,6 +405,62 @@ function WhoFor({ gift, onChange }: { gift: GiftChoice; onChange: (gift: GiftCho
         ))}
       </div>
     </fieldset>
+  );
+}
+
+type FlowerWindow = NonNullable<Quote["flower_window"]>;
+
+function isSunday(day: string) {
+  return new Date(`${day}T00:00:00`).getDay() === 0; // local midnight: no time-zone shift
+}
+
+/** The day a local florist brings the flowers; the server checks it again at checkout. */
+function FlowerDay({
+  window,
+  day,
+  country,
+  onChange,
+}: {
+  window: FlowerWindow;
+  day: string;
+  country: string;
+  onChange: (day: string) => void;
+}) {
+  const id = useId();
+  const hintId = useId();
+  const errorId = useId();
+  const closed = !window.delivers_on_sundays && isSunday(day);
+  return (
+    <section className="flex min-w-0 flex-col gap-5" aria-labelledby={`${id}-heading`}>
+      <h2 id={`${id}-heading`} className="text-xl font-semibold">
+        Flower delivery
+      </h2>
+      <div className="flex flex-col gap-2">
+        <Label htmlFor={id}>Delivery date</Label>
+        <Input
+          id={id}
+          type="date"
+          value={day}
+          min={window.earliest}
+          max={window.latest}
+          required
+          className="w-auto self-start"
+          aria-invalid={closed || undefined}
+          aria-describedby={closed ? `${hintId} ${errorId}` : hintId}
+          onChange={(event) => event.target.value && onChange(event.target.value)}
+        />
+        <p id={hintId} className="text-sm text-muted-foreground">
+          {`A local florist delivers your flowers on this day${
+            window.delivers_on_sundays ? "." : `, any day but Sunday in ${country}.`
+          } Anything else in your order ships separately.`}
+        </p>
+        {closed && (
+          <p id={errorId} role="alert" className="text-sm text-destructive">
+            {`Florists in ${country} don't deliver on Sundays. Pick another day.`}
+          </p>
+        )}
+      </div>
+    </section>
   );
 }
 
@@ -624,7 +701,7 @@ function OrderSummary({
           />
         )}
         <Row
-          term="Shipping"
+          term={quote && quote.deliveries > 1 ? `Shipping (${quote.deliveries} deliveries)` : "Shipping"}
           value={quote ? formatPrice(quote.shipping_cents) : waiting ? "…" : "Choose an address"}
           muted={!quote}
         />

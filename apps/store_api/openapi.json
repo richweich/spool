@@ -2115,6 +2115,18 @@
                 "type": "null"
               }
             ]
+          },
+          "delivery_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivery Date"
           }
         },
         "type": "object",
@@ -2152,6 +2164,10 @@
             "type": "string",
             "title": "Name"
           },
+          "in_sentence": {
+            "type": "string",
+            "title": "In Sentence"
+          },
           "shipping_cents": {
             "type": "integer",
             "title": "Shipping Cents"
@@ -2161,6 +2177,7 @@
         "required": [
           "code",
           "name",
+          "in_sentence",
           "shipping_cents"
         ],
         "title": "CountryOut"
@@ -2214,6 +2231,32 @@
           "error"
         ],
         "title": "ErrorResponse"
+      },
+      "FlowerWindowOut": {
+        "properties": {
+          "earliest": {
+            "type": "string",
+            "format": "date",
+            "title": "Earliest"
+          },
+          "latest": {
+            "type": "string",
+            "format": "date",
+            "title": "Latest"
+          },
+          "delivers_on_sundays": {
+            "type": "boolean",
+            "title": "Delivers On Sundays"
+          }
+        },
+        "type": "object",
+        "required": [
+          "earliest",
+          "latest",
+          "delivers_on_sundays"
+        ],
+        "title": "FlowerWindowOut",
+        "description": "The days the flowers can arrive at this address; checkout checks the chosen one again."
       },
       "Gift": {
         "properties": {
@@ -2421,6 +2464,18 @@
               }
             ]
           },
+          "delivery_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivery Date"
+          },
           "subtotal_cents": {
             "type": "integer",
             "title": "Subtotal Cents"
@@ -2460,6 +2515,7 @@
           "items",
           "ship_to",
           "gift",
+          "delivery_date",
           "subtotal_cents",
           "promo_code",
           "discount_cents",
@@ -2601,10 +2657,6 @@
             "type": "string",
             "title": "Image"
           },
-          "description": {
-            "type": "string",
-            "title": "Description"
-          },
           "fulfillment": {
             "type": "string",
             "enum": [
@@ -2613,6 +2665,10 @@
               "digital"
             ],
             "title": "Fulfillment"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
           }
         },
         "type": "object",
@@ -2625,8 +2681,8 @@
           "is_pair",
           "personalization",
           "image",
-          "description",
-          "fulfillment"
+          "fulfillment",
+          "description"
         ],
         "title": "ProductDetail"
       },
@@ -2677,6 +2733,15 @@
           "image": {
             "type": "string",
             "title": "Image"
+          },
+          "fulfillment": {
+            "type": "string",
+            "enum": [
+              "ship",
+              "flowers",
+              "digital"
+            ],
+            "title": "Fulfillment"
           }
         },
         "type": "object",
@@ -2688,7 +2753,8 @@
           "price_cents",
           "is_pair",
           "personalization",
-          "image"
+          "image",
+          "fulfillment"
         ],
         "title": "ProductSummary"
       },
@@ -2715,6 +2781,10 @@
           "ship_to": {
             "$ref": "#/components/schemas/AddressOut"
           },
+          "deliveries": {
+            "type": "integer",
+            "title": "Deliveries"
+          },
           "shipping_cents": {
             "type": "integer",
             "title": "Shipping Cents"
@@ -2722,14 +2792,26 @@
           "total_cents": {
             "type": "integer",
             "title": "Total Cents"
+          },
+          "flower_window": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FlowerWindowOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
         "required": [
           "cart",
           "ship_to",
+          "deliveries",
           "shipping_cents",
-          "total_cents"
+          "total_cents",
+          "flower_window"
         ],
         "title": "Quote"
       },
@@ -2841,6 +2923,26 @@
           "hide_prices": {
             "type": "boolean",
             "title": "Hide Prices"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "parcel",
+              "flowers"
+            ],
+            "title": "Kind"
+          },
+          "delivery_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivery Date"
           }
         },
         "type": "object",
@@ -2857,7 +2959,9 @@
           "shipping_cents",
           "is_gift",
           "gift_message",
-          "hide_prices"
+          "hide_prices",
+          "kind",
+          "delivery_date"
         ],
         "title": "ShipmentOut",
         "description": "Where one box goes, as copied at checkout (the saved address may have changed since)."

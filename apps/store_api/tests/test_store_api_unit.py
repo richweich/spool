@@ -2,6 +2,7 @@
 
 import json
 from collections.abc import Iterator
+from datetime import date, timedelta
 
 import pytest
 from fastapi import FastAPI
@@ -12,6 +13,7 @@ from store_api.app import create_app
 from store_api.openapi import SCHEMA_PATH, render_schema
 from store_api.ratelimit import LocalCounters
 from store_api.settings import Settings
+from store_api.shipping import flower_window
 from store_api.text import UnsafeText, clean_text
 
 
@@ -229,3 +231,30 @@ def test_clean_text_keeps_what_people_type(typed: str, kept: str | None) -> None
 def test_clean_text_refuses_what_would_hide_or_overflow(typed: str, reason: str) -> None:
     with pytest.raises(UnsafeText, match=reason):
         clean_text(typed, max_length=10, max_lines=2)
+
+
+@pytest.mark.parametrize(
+    ("country_code", "today", "earliest"),
+    [
+        ("DE", date(2027, 1, 7), date(2027, 1, 8)),  # Thursday: next day
+        ("DE", date(2027, 1, 9), date(2027, 1, 11)),  # Saturday: Sunday closed, so Monday
+        ("US", date(2027, 1, 9), date(2027, 1, 10)),  # US florists deliver on Sundays
+        ("PH", date(2027, 1, 7), date(2027, 1, 9)),  # two days' lead
+        ("IN", date(2027, 1, 8), date(2027, 1, 11)),  # two days lands on Sunday: Monday
+    ],
+)
+def test_the_earliest_flower_day_follows_the_countrys_florists(
+    country_code: str, today: date, earliest: date
+) -> None:
+    window = flower_window(country_code, today)
+    assert window.earliest == earliest
+    assert window.latest == today + timedelta(days=60)
+
+
+def test_a_flower_day_is_checked_against_the_window() -> None:
+    window = flower_window("DE", date(2027, 1, 8))  # Friday
+    assert window.problem(date(2027, 1, 9), "Germany") is None
+    assert window.problem(date(2027, 3, 9), "Germany") is None  # the last day still counts
+    assert window.problem(date(2027, 1, 10), "Germany") == (
+        "Florists in Germany don't deliver on Sundays. Pick another day."
+    )

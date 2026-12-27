@@ -13,7 +13,7 @@ import asyncio
 import smtplib
 import uuid
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from email.message import EmailMessage
 from email.utils import format_datetime
 from html import escape
@@ -94,7 +94,10 @@ async def order_confirmation(
         totals.append((f"Discount ({order.promo_code})", "-" + money(order.discount_cents)))
     totals.append(("Shipping", money(order.shipping_cents)))
     total = ("Total", money(order.total_cents))
-    addresses = [_destination(shipment) for shipment in shipments]
+    # Every shipment of an order goes to the one address with the same card (ADR-0019): show
+    # it once, with the flowers' day when there are flowers.
+    flowers_on = next((s.delivery_date for s in shipments if s.kind == "flowers"), None)
+    addresses = [_destination(shipments[0], flowers_on)] if shipments else []
 
     message = EmailMessage()
     message["Subject"] = f"Your Spool order {number} is confirmed"
@@ -117,9 +120,10 @@ class Destination:
     lines: list[str]
     gift_message: str | None = None
     hide_prices: bool = False
+    flowers_on: date | None = None
 
 
-def _destination(shipment: Shipment) -> Destination:
+def _destination(shipment: Shipment, flowers_on: date | None) -> Destination:
     city = " ".join(
         part for part in (f"{shipment.city},", shipment.region, shipment.postal_code) if part
     )
@@ -130,7 +134,12 @@ def _destination(shipment: Shipment) -> Destination:
         lines=[line for line in lines if line],
         gift_message=shipment.gift_message,
         hide_prices=shipment.hide_prices,
+        flowers_on=flowers_on,
     )
+
+
+def _flowers_line(day: date) -> str:
+    return f"Flowers arrive on {day:%A}, {day:%B} {day.day}, {day.year}."
 
 
 Row = tuple[str, str]
@@ -161,6 +170,8 @@ def _text(
     ]
     for address in addresses:
         parts += ["", f"{address.heading}:", *address.lines]
+        if address.flowers_on:
+            parts += ["", _flowers_line(address.flowers_on)]
         if address.gift_message:
             parts += [
                 "",
@@ -199,6 +210,11 @@ def _html(
             f'<p style="margin:0;line-height:1.5;">'
             f"{'<br>'.join(escape(line) for line in address.lines)}</p>"
         )
+        if address.flowers_on:
+            html += (
+                '<p style="margin:12px 0 0;line-height:1.5;">'
+                f"{escape(_flowers_line(address.flowers_on))}</p>"
+            )
         if address.gift_message:
             message = "<br>".join(escape(line) for line in address.gift_message.split("\n"))
             html += (

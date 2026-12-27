@@ -12,6 +12,7 @@ const LAMPS = {
   is_pair: true,
   personalization: "none" as const,
   image: "/catalog/distance-lamps.svg",
+  fulfillment: "ship" as const,
 };
 
 describe("ProductCard", () => {

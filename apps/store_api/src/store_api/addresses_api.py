@@ -33,6 +33,7 @@ ClockDep = Annotated[Clock, Depends(get_clock)]
 class CountryOut(BaseModel):
     code: CountryCode
     name: str
+    in_sentence: str  # "the Philippines": the name as it reads after "in"
     shipping_cents: int  # one standard shipment there
 
 
@@ -84,7 +85,12 @@ def normalized_address(address: AddressIn) -> str:
 @router.get("/countries")
 async def countries() -> list[CountryOut]:
     return [
-        CountryOut(code=c.code, name=c.name, shipping_cents=shipping_cents(c.code))
+        CountryOut(
+            code=c.code,
+            name=c.name,
+            in_sentence=c.in_sentence,
+            shipping_cents=shipping_cents(c.code),
+        )
         for c in COUNTRIES
     ]
 

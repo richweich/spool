@@ -14,6 +14,7 @@ earlier attempt may have been charged even though they never heard back.
 """
 
 import uuid
+from datetime import date, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request, status
@@ -24,7 +25,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from store_api.addresses_api import AddressOut
 from store_api.auth import CurrentUser
-from store_api.cart_api import CartOut, CartOwner, cart_view, find_open_cart
+from store_api.cart_api import (
+    CartOut,
+    CartOwner,
+    Delivery,
+    cart_view,
+    find_open_cart,
+    plan_deliveries,
+)
 from store_api.carts import discount_cents, reserve_promo_use
 from store_api.clock import Clock, get_clock
 from store_api.db import get_db
@@ -35,7 +43,7 @@ from store_api.net import stored_client_ip
 from store_api.orders import cancel_unpaid_order
 from store_api.payments import Provider
 from store_api.settings import Settings
-from store_api.shipping import shipping_cents
+from store_api.shipping import country, flower_window
 from store_api.text import UnsafeText, clean_text
 
 CURRENCY = "USD"  # the store prices in US dollars only (ADR-0010)
@@ -76,6 +84,8 @@ class CheckoutRequest(BaseModel):
     expected_total_cents: int = Field(ge=0)
     # None: for me. Doesn't change the price, so the quote doesn't need it.
     gift: Gift | None = None
+    # Required when the cart has flowers, inside the quote's flower_window; refused otherwise.
+    delivery_date: date | None = None
 
 
 class OrderItemOut(BaseModel):
@@ -91,12 +101,30 @@ class OrderOut(BaseModel):
     items: list[OrderItemOut]
     ship_to: AddressOut
     gift: Gift | None
+    delivery_date: date | None  # the flowers', when there are any
     subtotal_cents: int
     promo_code: str | None
     discount_cents: int
     shipping_cents: int
     total_cents: int
     currency: str
+
+
+def _check_delivery_date(
+    day: date | None, deliveries: list[Delivery], country_code: str, now: datetime
+) -> None:
+    """Flowers need a day inside their window (the quote showed it); nothing else takes one."""
+    has_flowers = any(delivery.kind == "flowers" for delivery in deliveries)
+    if not has_flowers:
+        if day is not None:
+            raise ApiError(400, "delivery_date_invalid", "Only flowers have a delivery date.")
+        return
+    if day is None:
+        raise ApiError(400, "delivery_date_invalid", "Choose a delivery date for your flowers.")
+    window = flower_window(country_code, now.date())
+    problem = window.problem(day, country(country_code).in_sentence)
+    if problem is not None:
+        raise ApiError(400, "delivery_date_invalid", problem)
 
 
 def _dollars(cents: int) -> str:
@@ -157,6 +185,8 @@ async def checkout(
     items = _priced_items(cart)
     if cart_id is None or not items:
         raise ApiError(409, "cart_empty", "Add something to your cart first.")
+    deliveries = plan_deliveries(cart, address.country)
+    _check_delivery_date(body.delivery_date, deliveries, address.country, now)
 
     discount = 0
     promo_code: str | None = None
@@ -171,7 +201,7 @@ async def checkout(
             )
         discount = discount_cents(cart.subtotal_cents, percent_off)
         promo_code = cart.promo.code
-    shipping = shipping_cents(address.country)
+    shipping = sum(delivery.shipping_cents for delivery in deliveries)
     total = cart.subtotal_cents - discount + shipping
     if total != body.expected_total_cents:
         # Undoes this attempt: its promo use, and the replaced order's cancellation unless the
@@ -199,30 +229,36 @@ async def checkout(
         created_at=now,
     )
     db.add(order)
-    await db.flush()  # the order's id, for its shipment and items
-    shipment = Shipment(
-        order_id=order.id,
-        recipient_name=address.name,
-        line1=address.line1,
-        line2=address.line2,
-        city=address.city,
-        region=address.region,
-        postal_code=address.postal_code,
-        country=address.country,
-        address_hash=address.normalized_hash,
-        shipping_cents=shipping,
-        created_at=now,
-        is_gift=body.gift is not None,
-        gift_message=body.gift.message if body.gift else None,
-        hide_prices=body.gift.hide_prices if body.gift else False,
-    )
-    db.add(shipment)
-    await db.flush()
+    await db.flush()  # the order's id, for its shipments and items
+    # One shipment per delivery, all to the one address, each with the gift's card (ADR-0019).
+    shipment_of: dict[uuid.UUID, uuid.UUID] = {}  # product -> the shipment it travels in
+    for delivery in deliveries:
+        shipment = Shipment(
+            order_id=order.id,
+            recipient_name=address.name,
+            line1=address.line1,
+            line2=address.line2,
+            city=address.city,
+            region=address.region,
+            postal_code=address.postal_code,
+            country=address.country,
+            address_hash=address.normalized_hash,
+            shipping_cents=delivery.shipping_cents,
+            created_at=now,
+            is_gift=body.gift is not None,
+            gift_message=body.gift.message if body.gift else None,
+            hide_prices=body.gift.hide_prices if body.gift else False,
+            kind=delivery.kind,
+            delivery_date=body.delivery_date if delivery.kind == "flowers" else None,
+        )
+        db.add(shipment)
+        await db.flush()
+        shipment_of.update((line.product.id, shipment.id) for line in delivery.lines)
     db.add_all(
         OrderItem(
             order_id=order.id,
             product_id=item.product_id,
-            shipment_id=shipment.id,
+            shipment_id=shipment_of[item.product_id],
             quantity=item.quantity,
             unit_price_cents=item.unit_price_cents,
         )
@@ -235,6 +271,7 @@ async def checkout(
         items=items,
         ship_to=AddressOut.model_validate(address, from_attributes=True),
         gift=body.gift,
+        delivery_date=body.delivery_date,
         subtotal_cents=cart.subtotal_cents,
         promo_code=order.promo_code,
         discount_cents=discount,
