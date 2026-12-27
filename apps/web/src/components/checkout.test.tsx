@@ -308,8 +308,12 @@ describe("CheckoutView", () => {
       expect((await screen.findAllByRole("alert")).map((a) => a.textContent)).toContain(
         "Florists in the Philippines don't deliver on Sundays. Pick another day.",
       );
+      const place = screen.getByRole("button", { name: "Place order · $74" });
+      expect(place).toHaveProperty("disabled", true);
+
       fireEvent.change(day, { target: { value: "2027-01-12" } });
-      await user.click(await screen.findByRole("button", { name: "Place order · $74" }));
+      expect(place).toHaveProperty("disabled", false);
+      await user.click(place);
 
       await screen.findByRole("heading", { name: "Thank you, your order is placed." });
       expect(await server.to("/api/cart/checkout")[0]?.json()).toMatchObject({

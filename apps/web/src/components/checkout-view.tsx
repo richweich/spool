@@ -273,6 +273,8 @@ function Checkout({
       ? pickedDay
       : flowerWindow.earliest
     : null;
+  const floristClosed =
+    !!deliveryDay && !flowerWindow?.delivers_on_sundays && isSunday(deliveryDay);
 
   function onSaved(address: Address) {
     setAddresses({ status: "ready", data: [address, ...saved.filter((a) => a.id !== address.id)] });
@@ -338,6 +340,7 @@ function Checkout({
           <FlowerDay
             window={flowerWindow}
             day={deliveryDay}
+            closed={floristClosed}
             country={countryInSentence(current.quote.ship_to.country)}
             onChange={setPickedDay}
           />
@@ -356,6 +359,7 @@ function Checkout({
         quote={current?.quote}
         gift={gift && { message: gift.message || null, hide_prices: gift.hidePrices }}
         deliveryDate={deliveryDay}
+        blocked={floristClosed} // the reason is shown next to the date
         onPlaced={onPlaced}
         onTotalChanged={(message) => {
           setNotice(message);
@@ -418,18 +422,20 @@ function isSunday(day: string) {
 function FlowerDay({
   window,
   day,
+  closed,
   country,
   onChange,
 }: {
   window: FlowerWindow;
   day: string;
+  /** Florists there don't deliver on `day`. */
+  closed: boolean;
   country: string;
   onChange: (day: string) => void;
 }) {
   const id = useId();
   const hintId = useId();
   const errorId = useId();
-  const closed = !window.delivers_on_sundays && isSunday(day);
   return (
     <section className="flex min-w-0 flex-col gap-5" aria-labelledby={`${id}-heading`}>
       <h2 id={`${id}-heading`} className="text-xl font-semibold">
