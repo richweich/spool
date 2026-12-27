@@ -1,22 +1,36 @@
-"""How an order moves after checkout, shared by `/pay` (the answer Stripe gives right away) and
-the webhook worker (the answer that comes later, e.g. after 3D Secure). One place, so both
-paths close the cart, give back promo uses and queue the confirmation email the same way.
+"""How an order moves after checkout, shared by `/pay` (the answer Stripe gives right away), the
+webhook worker (the answer that comes later, e.g. after 3D Secure), and checkout (which cancels
+the attempt it replaces). One place, so every path closes the cart, gives back promo uses and
+queues the confirmation email the same way.
 
 The allowed moves are written out below; anything else is refused. That refusal is what makes
 a replayed or late event harmless: "paid" can't be applied to an order that is already paid,
 and "declined" can't undo a payment that succeeded. (S6 adds `in_review`; refunds and disputes
 come later.)
+
+**Locks:** every path that changes an order locks its cart first, then the order
+(`lock_cart_and_order`). Checkout starts from the cart and `settle("paid")` writes to it, so with
+two lock orders a checkout and a payment for the same cart could each hold one row and wait
+forever for the other.
 """
 
+import contextlib
+import uuid
+from collections.abc import Iterator
 from datetime import datetime
 from typing import Literal
 
-from sqlalchemy import update
+import structlog
+from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from store_api.carts import release_promo_use
-from store_api.models import Cart, Email, Order
+from store_api.errors import ApiError
+from store_api.models import Cart, Email, Order, Payment
+from store_api.payments import InvalidPaymentToken, PaymentProvider, PaymentProviderUnavailable
+
+log = structlog.get_logger(__name__)
 
 Outcome = Literal["paid", "declined", "requires_action"]
 
@@ -54,3 +68,111 @@ async def settle(db: AsyncSession, order: Order, to: Outcome, now: datetime) -> 
         )
     elif to == "declined":
         await release_promo_use(db, order.promo_code)
+
+
+# Not paid yet, so checkout may replace them. An order further along (in review, paid) can't be.
+_REPLACEABLE = ("pending_payment", "requires_action")
+
+
+async def lock_cart_and_order(
+    db: AsyncSession, order_id: uuid.UUID, user_id: uuid.UUID | None = None
+) -> Order | None:
+    """Lock the order's cart, then the order (the one lock order, see above), and return the
+    order as it is now. With `user_id`, someone else's order is None, like a missing one."""
+    found = select(Order.cart_id).where(Order.id == order_id)
+    if user_id is not None:
+        found = found.where(Order.user_id == user_id)
+    cart_id = await db.scalar(found)
+    if cart_id is None:
+        return None
+    await db.execute(select(Cart.id).where(Cart.id == cart_id).with_for_update())
+    order: Order | None = await db.scalar(
+        select(Order)
+        .where(Order.id == order_id)
+        .with_for_update()
+        # The session may hold this order from before the lock (/pay commits between its two
+        # steps): read its row again rather than trust the copy.
+        .execution_options(populate_existing=True)
+    )
+    return order
+
+
+async def cancel_unpaid_order(
+    db: AsyncSession, provider: PaymentProvider, cart_id: uuid.UUID, now: datetime
+) -> None:
+    """Free a locked cart for a new checkout: cancel its order that isn't paid yet and give back
+    its promo use (ADR-0011). An order further along (in review, paid) can't be replaced: 409.
+
+    If that order has a payment on the provider's side, it may have been charged (a confirm
+    whose answer was lost) or be waiting for 3D Secure. It is canceled there first (ADR-0017):
+    once canceled it can never be charged, and if it already was, the provider says so, the
+    order is paid instead, and the customer is told rather than charged again. That talk to the
+    provider is committed at once, so it can't be rolled back by whatever the caller does next;
+    the cart lock is taken again afterwards.
+    """
+    while True:
+        order = await db.scalar(
+            select(Order)
+            .where(Order.cart_id == cart_id, Order.status.not_in(("declined", "canceled")))
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if order is None:
+            return
+        if order.status not in _REPLACEABLE:
+            raise ApiError(
+                409, "order_in_progress", "This cart is already being paid for. Check your orders."
+            )
+        payment = await db.scalar(
+            select(Payment)
+            .where(Payment.order_id == order.id)
+            .execution_options(populate_existing=True)
+        )
+        if payment is None or payment.status not in ("pending", "requires_action"):
+            order.status = "canceled"
+            await release_promo_use(db, order.promo_code)
+            return  # nothing on the provider's side: the caller's transaction decides
+
+        if payment.provider != provider.name:
+            # Local dev switched providers (make e2e-up uses the fake): a fake payment never
+            # moved money, and the real provider can't look it up.
+            log.warning("payment_from_other_provider", payment_id=str(payment.id))
+            outcome = "canceled"
+        else:
+            with provider_errors():
+                outcome = await provider.cancel(provider_payment_id=payment.provider_payment_id)
+        if outcome == "succeeded":
+            payment.status = "succeeded"
+            payment.captured_at = now
+            await settle(db, order, "paid", now)
+            await db.commit()
+            raise ApiError(
+                409,
+                "order_paid",
+                "Your earlier payment went through, so we didn't charge you again."
+                " Your confirmation email is on its way.",
+            )
+        payment.status = "canceled"
+        order.status = "canceled"
+        await release_promo_use(db, order.promo_code)
+        await db.commit()
+        # The commit ended the cart lock. Take it again and look once more: another checkout
+        # may have created an order in between.
+        await db.execute(select(Cart.id).where(Cart.id == cart_id).with_for_update())
+
+
+@contextlib.contextmanager
+def provider_errors() -> Iterator[None]:
+    """The provider's two exceptions, as the customer's answers."""
+    try:
+        yield
+    except InvalidPaymentToken:
+        raise ApiError(
+            400, "invalid_payment_token", "Your card details expired. Enter them again."
+        ) from None
+    except PaymentProviderUnavailable:
+        raise ApiError(
+            503,
+            "payment_unavailable",
+            "We couldn't reach our payment provider. Try again in a moment.",
+        ) from None

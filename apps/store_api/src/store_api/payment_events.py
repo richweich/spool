@@ -18,7 +18,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from store_api.models import Order, Payment, WebhookEvent
-from store_api.orders import IllegalTransition, settle
+from store_api.orders import IllegalTransition, lock_cart_and_order, settle
 
 Applied = Literal["applied", "already_applied", "conflict", "ignored"]
 
@@ -31,18 +31,20 @@ class PaymentNotFound(Exception):
 async def _payment_and_order(
     db: AsyncSession, provider: str, payment_id: str
 ) -> tuple[Payment, Order]:
-    row = (
-        await db.execute(
-            select(Payment, Order)
-            .join(Order, Order.id == Payment.order_id)
-            .where(Payment.provider == provider, Payment.provider_payment_id == payment_id)
-            # The same lock /pay takes: an event and a /pay for one order never interleave.
-            .with_for_update(of=Order)
+    payment = await db.scalar(
+        select(Payment).where(
+            Payment.provider == provider, Payment.provider_payment_id == payment_id
         )
-    ).first()
-    if row is None:
+    )
+    if payment is None:
         raise PaymentNotFound(payment_id)
-    return row[0], row[1]
+    # The same locks, in the same order, as /pay and checkout: an event and a request for one
+    # order never interleave, and never deadlock.
+    order = await lock_cart_and_order(db, payment.order_id)
+    if order is None:  # orders are never deleted while they have a payment
+        raise RuntimeError(f"payment {payment_id} has no order")
+    await db.refresh(payment)  # as it is now that its order is locked
+    return payment, order
 
 
 async def apply_event(db: AsyncSession, event: WebhookEvent, now: datetime) -> Applied:

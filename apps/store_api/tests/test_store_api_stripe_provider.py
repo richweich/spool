@@ -55,6 +55,9 @@ class _Stub:
     async def retrieve_async(self, *args: Any, **kwargs: Any) -> Any:
         return self._call("retrieve", args, kwargs)
 
+    async def cancel_async(self, *args: Any, **kwargs: Any) -> Any:
+        return self._call("cancel", args, kwargs)
+
 
 def provider(*answers: Any) -> tuple[StripeProvider, _Stub]:
     stub = _Stub(*answers)
@@ -188,6 +191,8 @@ def test_stripe_not_answering_is_unavailable(error: Exception) -> None:
                 amount_cents=1, currency="USD", order_id=ORDER, idempotency_key="k"
             )
         )
+    with pytest.raises(PaymentProviderUnavailable):
+        asyncio.run(stripe_provider.cancel(provider_payment_id="pi_1"))
 
 
 def test_an_unknown_token_is_invalid() -> None:
@@ -277,3 +282,32 @@ def test_the_stripe_provider_needs_all_three_keys() -> None:
         stripe_publishable_key="",
         stripe_webhook_secret=SecretStr(""),
     )
+
+
+def test_cancel_cancels_with_a_key_per_intent() -> None:
+    stripe_provider, stub = provider(intent("canceled"))
+    assert asyncio.run(stripe_provider.cancel(provider_payment_id="pi_1")) == "canceled"
+    [(name, args, kwargs)] = stub.calls
+    assert (name, args) == ("cancel", ("pi_1",))
+    assert kwargs["options"] == {"idempotency_key": "cancel-pi_1"}
+
+
+@pytest.mark.parametrize("status", ["succeeded", "canceled"])
+def test_an_intent_that_cant_be_canceled_reports_what_it_is(status: str) -> None:
+    # Succeeded: the lost-answer charge went through. Canceled: an earlier cancel's answer
+    # was lost.
+    stripe_provider, stub = provider(unexpected_state(), intent(status))
+    assert asyncio.run(stripe_provider.cancel(provider_payment_id="pi_1")) == status
+    assert [name for name, _, _ in stub.calls] == ["cancel", "retrieve"]
+
+
+def test_stripe_not_answering_the_lookup_after_cancel_is_unavailable() -> None:
+    stripe_provider, _ = provider(unexpected_state(), errors.APIConnectionError("timed out"))
+    with pytest.raises(PaymentProviderUnavailable):
+        asyncio.run(stripe_provider.cancel(provider_payment_id="pi_1"))
+
+
+def test_an_intent_in_another_state_after_cancel_is_our_bug() -> None:
+    stripe_provider, _ = provider(intent("processing"))
+    with pytest.raises(RuntimeError, match="processing after cancel"):
+        asyncio.run(stripe_provider.cancel(provider_payment_id="pi_1"))

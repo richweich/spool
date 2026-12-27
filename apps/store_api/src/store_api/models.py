@@ -438,9 +438,10 @@ class OrderItem(Base):
 
 PAYMENT_PROVIDERS = ("stripe", "fake")
 # S2: automatic capture only. `pending`: created on the provider's side and saved, no card
-# charged yet (ADR-0015). Manual capture for review (S6) adds `authorized` and `canceled`;
-# refunds and disputes stay on the order (ORDER_STATUSES).
-PAYMENT_STATUSES = ("pending", "requires_action", "succeeded", "declined")
+# charged yet (ADR-0015). `canceled`: canceled on the provider's side before its order was
+# replaced, so it can never be charged (ADR-0017). Manual capture for review (S6) adds
+# `authorized`; refunds and disputes stay on the order (ORDER_STATUSES).
+PAYMENT_STATUSES = ("pending", "requires_action", "succeeded", "declined", "canceled")
 
 
 class Payment(Base):

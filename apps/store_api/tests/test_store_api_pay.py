@@ -124,9 +124,6 @@ def test_3d_secure_leaves_the_order_waiting_for_the_bank(
     assert sql("SELECT status FROM orders") == [("requires_action",)]
     assert sql("SELECT status, captured_at FROM payments") == [("requires_action", None)]
     assert sql("SELECT status FROM carts") == [("open",)]
-    # The order is live while the bank decides: a new checkout can't replace it.
-    [(address_id,)] = sql("SELECT id::text FROM addresses")
-    assert checkout(customer, address_id).json()["error"]["code"] == "order_in_progress"
 
 
 def test_an_order_is_paid_only_once(customer: TestClient, order_id: str, sql: Sql) -> None:

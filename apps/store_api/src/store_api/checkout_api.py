@@ -9,7 +9,8 @@ deleted address don't rewrite history.
 The cart stays `open` (ADR-0011): an order is one attempt to pay for it, and a declined customer
 keeps their basket. The cart is closed when an order is paid. At most one order per cart is live
 (the `orders_one_live_per_cart` index), so checking out again first cancels the previous
-attempt if it is still waiting for payment.
+attempt if it isn't paid yet, on the payment provider's side too (ADR-0017): the customer's
+earlier attempt may have been charged even though they never heard back.
 """
 
 import uuid
@@ -17,19 +18,21 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request, status
 from pydantic import BaseModel, Field
-from sqlalchemy import select, update
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from store_api.addresses_api import AddressOut
 from store_api.auth import CurrentUser
 from store_api.cart_api import CartOut, CartOwner, cart_view, find_open_cart
-from store_api.carts import discount_cents, release_promo_use, reserve_promo_use
+from store_api.carts import discount_cents, reserve_promo_use
 from store_api.clock import Clock, get_clock
 from store_api.db import get_db
 from store_api.devices import touch_device
 from store_api.errors import ApiError, ErrorResponse
 from store_api.models import Address, Cart, Order, OrderItem, Shipment
 from store_api.net import stored_client_ip
+from store_api.orders import cancel_unpaid_order
+from store_api.payments import Provider
 from store_api.settings import Settings
 from store_api.shipping import shipping_cents
 
@@ -68,31 +71,6 @@ class OrderOut(BaseModel):
     currency: str
 
 
-async def _cancel_waiting_order(db: AsyncSession, cart_id: uuid.UUID) -> None:
-    """Free the cart for a new attempt: cancel its order that is still waiting for payment, and
-    give back the promo use it held. An order further along (paying, in review, paid) can't be
-    replaced, and checking out again is refused instead."""
-    canceled = (
-        await db.execute(
-            update(Order)
-            .where(Order.cart_id == cart_id, Order.status == "pending_payment")
-            .values(status="canceled")
-            .returning(Order.promo_code)
-        )
-    ).all()
-    for (code,) in canceled:
-        await release_promo_use(db, code)
-    live = await db.scalar(
-        select(Order.id).where(
-            Order.cart_id == cart_id, Order.status.not_in(("declined", "canceled"))
-        )
-    )
-    if live is not None:
-        raise ApiError(
-            409, "order_in_progress", "This cart is already being paid for. Check your orders."
-        )
-
-
 def _dollars(cents: int) -> str:
     return f"${cents // 100:,}" if cents % 100 == 0 else f"${cents / 100:,.2f}"
 
@@ -120,12 +98,18 @@ def _priced_items(cart: CartOut) -> list[OrderItemOut]:
     },
 )
 async def checkout(
-    body: CheckoutRequest, request: Request, db: Db, clock: ClockDep, user: CurrentUser
+    body: CheckoutRequest,
+    request: Request,
+    db: Db,
+    clock: ClockDep,
+    user: CurrentUser,
+    provider: Provider,
 ) -> OrderOut:
     """Create an order for the cart, shipped to one of the user's addresses, waiting for payment.
 
-    Checking out again (back button, a second tab, a changed address) replaces an order that is
-    still waiting for payment, so the newest attempt is the one that gets paid.
+    Checking out again (back button, a second tab, a changed address, "Place order" after an
+    error) replaces an order that isn't paid yet, so the newest attempt is the one that gets
+    paid. If the one it replaces turns out to be paid already, checkout says so instead (409).
     """
     now = clock.now()
     address = await db.scalar(
@@ -139,12 +123,12 @@ async def checkout(
         # Serializes checkouts of this cart (double clicks, two tabs) and holds off cart edits
         # until this transaction commits, so the order matches the cart it was priced from.
         await db.execute(select(Cart.id).where(Cart.id == cart_id).with_for_update())
+        # Before reading the cart: this may commit (and lock the cart again), see its docstring.
+        await cancel_unpaid_order(db, provider, cart_id, now)
     cart = await cart_view(db, cart_id, now)
     items = _priced_items(cart)
     if cart_id is None or not items:
         raise ApiError(409, "cart_empty", "Add something to your cart first.")
-
-    await _cancel_waiting_order(db, cart_id)
 
     discount = 0
     promo_code: str | None = None
@@ -162,7 +146,9 @@ async def checkout(
     shipping = shipping_cents(address.country)
     total = cart.subtotal_cents - discount + shipping
     if total != body.expected_total_cents:
-        await db.rollback()  # the canceled attempt and the promo use too: nothing happened
+        # Undoes this attempt: its promo use, and the replaced order's cancellation unless the
+        # provider was involved (that part is already committed).
+        await db.rollback()
         raise ApiError(
             409,
             "total_changed",

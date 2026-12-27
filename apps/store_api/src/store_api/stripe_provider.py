@@ -6,8 +6,12 @@ the token. Cards only (`allowed_payment_method_types`), which never redirect: 3D
 Stripe.js modal driven by the client secret, so no `return_url` is needed.
 
 A PaymentIntent that a decline sent back to `requires_payment_method` can be confirmed again
-with another card. One that already succeeded (or waits for 3D Secure) can't: Stripe answers
+with another card. One that already succeeded can't: Stripe answers
 `payment_intent_unexpected_state`, and we report what the intent already says.
+
+`cancel` (ADR-0017) works on any intent that hasn't succeeded; once canceled, Stripe refuses every
+later operation on it, so it can never be charged. On one that already succeeded, Stripe answers
+`payment_intent_unexpected_state` again, and we report the success.
 
 Stripe errors are translated into the provider's three outcomes and two exceptions, so nothing
 outside this file knows Stripe's error classes.
@@ -20,6 +24,7 @@ import stripe
 from stripe.params import PaymentIntentConfirmParams, PaymentIntentCreateParams
 
 from store_api.payments import (
+    CancelOutcome,
     CardPreview,
     InvalidPaymentToken,
     PaymentProviderUnavailable,
@@ -121,6 +126,28 @@ class StripeProvider:
         except _UNAVAILABLE as error:
             raise PaymentProviderUnavailable(str(error)) from error
         return _result(intent)
+
+    async def cancel(self, *, provider_payment_id: str) -> CancelOutcome:
+        try:
+            intent = await self._client.v1.payment_intents.cancel_async(
+                provider_payment_id,
+                options={"idempotency_key": f"cancel-{provider_payment_id}"},
+            )
+        except stripe.InvalidRequestError as error:
+            if error.code != "payment_intent_unexpected_state":
+                raise
+            # Already succeeded (or already canceled): ask what it is.
+            try:
+                intent = await self._client.v1.payment_intents.retrieve_async(provider_payment_id)
+            except _UNAVAILABLE as unavailable:
+                raise PaymentProviderUnavailable(str(unavailable)) from unavailable
+        except _UNAVAILABLE as error:
+            raise PaymentProviderUnavailable(str(error)) from error
+        match intent.status:
+            case "canceled" | "succeeded" as outcome:
+                return outcome
+            case other:
+                raise RuntimeError(f"PaymentIntent {intent.id} is {other} after cancel")
 
     async def _earlier_attempt(self, provider_payment_id: str) -> PaymentResult:
         """The intent can't be confirmed again: an earlier attempt already succeeded, or is
