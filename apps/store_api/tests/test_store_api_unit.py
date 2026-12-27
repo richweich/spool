@@ -14,7 +14,7 @@ from store_api.openapi import SCHEMA_PATH, render_schema
 from store_api.ratelimit import LocalCounters
 from store_api.settings import Settings
 from store_api.shipping import flower_window
-from store_api.text import UnsafeText, clean_text
+from store_api.text import UnsafeText, clean_engraving, clean_text
 
 
 @pytest.fixture
@@ -258,3 +258,26 @@ def test_a_flower_day_is_checked_against_the_window() -> None:
     assert window.problem(date(2027, 1, 10), "Germany") == (
         "Florists in Germany don't deliver on Sundays. Pick another day."
     )
+
+
+@pytest.mark.parametrize(
+    ("typed", "engraved"),
+    [
+        ("  A   &  S ", "A & S"),
+        ("two\nlines", "two lines"),
+        ("52.5200° N, 13.4050° E", "52.5200° N, 13.4050° E"),
+        ("Jos\u00e9 ♥\ufe0f Ni\u00f1a", "Jos\u00e9 ♥ Ni\u00f1a"),  # a phone's heart, as plain ♥
+        ("愛してる", "愛してる"),
+        ("मेरी जान", "मेरी जान"),  # vowel signs are marks, not letters
+        ("12/06/2021", "12/06/2021"),
+        (" \n ", None),
+    ],
+)
+def test_an_engraving_is_one_line_of_what_can_be_cut(typed: str, engraved: str | None) -> None:
+    assert clean_engraving(typed) == engraved
+
+
+@pytest.mark.parametrize("typed", ["Us ❤️", "🌙", "$100", "a|b", "<b>Us</b>"])
+def test_emoji_and_odd_symbols_cant_be_engraved(typed: str) -> None:
+    with pytest.raises(UnsafeText, match="not emoji or symbols"):
+        clean_engraving(typed)

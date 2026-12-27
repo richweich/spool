@@ -220,7 +220,8 @@ export interface paths {
         put?: never;
         /**
          * Add Item
-         * @description Add a product. Adding one already in the cart raises that line's quantity instead.
+         * @description Add a product. Adding one already in the cart, with the same engraving, raises that line's
+         *     quantity instead.
          */
         post: operations["add_item_api_cart_items_post"];
         delete?: never;
@@ -477,6 +478,8 @@ export interface components {
              * @default 1
              */
             quantity: number;
+            /** Engraving */
+            engraving?: string | null;
         };
         /** AddressIn */
         AddressIn: {
@@ -538,6 +541,8 @@ export interface components {
              */
             id: string;
             product: components["schemas"]["ProductSummary"];
+            /** Engraving */
+            engraving: string | null;
             /** Quantity */
             quantity: number;
             /** Line Total Cents */
@@ -708,6 +713,8 @@ export interface components {
             product_id: string;
             /** Title */
             title: string;
+            /** Engraving */
+            engraving: string | null;
             /** Quantity */
             quantity: number;
             /** Unit Price Cents */
@@ -1367,6 +1374,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CartOut"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
             /** @description Not Found */

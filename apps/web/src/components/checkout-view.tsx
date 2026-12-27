@@ -682,6 +682,11 @@ function OrderSummary({
             <span className="min-w-0">
               {line.product.title}
               <span className="text-muted-foreground">{` × ${line.quantity}`}</span>
+              {line.engraving && (
+                <span className="block break-words text-muted-foreground">
+                  {`Engraved: ${line.engraving}`}
+                </span>
+              )}
             </span>
             <span className="tabular-nums">{formatPrice(line.line_total_cents)}</span>
           </li>

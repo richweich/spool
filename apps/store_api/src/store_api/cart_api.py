@@ -39,6 +39,7 @@ from store_api.payments import PaymentProvider, Provider
 from store_api.ratelimit import Limit, RateLimiter
 from store_api.settings import Settings
 from store_api.shipping import flower_window, shipping_cents
+from store_api.text import UnsafeText, clean_engraving
 from store_api.tokens import is_token, new_token
 
 # Long enough that a visitor coming back next week still finds their cart; refreshed on each add.
@@ -53,7 +54,9 @@ CartToken = Annotated[str | None, Cookie(alias=CART_COOKIE)]
 class AddItemRequest(BaseModel):
     product_id: uuid.UUID
     quantity: int = Field(default=1, ge=1, le=MAX_LINE_QUANTITY)
-    # Personalization (engraving text, voice messages) arrives in S3; until then lines are plain.
+    # For products with personalization "engraving". Cleaned by text.clean_engraving, which says
+    # what's wrong in words for the customer; this bound only keeps the input sane.
+    engraving: str | None = Field(default=None, max_length=500)
 
 
 class UpdateItemRequest(BaseModel):
@@ -63,6 +66,7 @@ class UpdateItemRequest(BaseModel):
 class CartLine(BaseModel):
     id: uuid.UUID
     product: ProductSummary
+    engraving: str | None
     quantity: int
     line_total_cents: int
     # False when the product was deactivated after it was added. The line stays visible (the
@@ -224,6 +228,7 @@ async def cart_view(db: AsyncSession, cart_id: uuid.UUID | None, now: datetime) 
         CartLine(
             id=item.id,
             product=ProductSummary.model_validate(product, from_attributes=True),
+            engraving=(item.personalization or {}).get("engraving"),
             quantity=item.quantity,
             line_total_cents=item.quantity * product.price_cents,
             available=product.active,
@@ -258,6 +263,7 @@ async def get_cart(
 @router.post(
     "/items",
     responses={
+        400: {"model": ErrorResponse},
         404: {"model": ErrorResponse},
         409: {"model": ErrorResponse},
         503: {"model": ErrorResponse},
@@ -273,10 +279,12 @@ async def add_item(
     provider: Provider,
     cart_token: CartToken = None,
 ) -> CartOut:
-    """Add a product. Adding one already in the cart raises that line's quantity instead."""
+    """Add a product. Adding one already in the cart, with the same engraving, raises that line's
+    quantity instead."""
     product = await db.scalar(select(Product).where(Product.id == body.product_id, Product.active))
     if product is None:
         raise ApiError(404, "product_not_found", "We couldn't find that product.")
+    engraving = _engraving(body.engraving, product)
 
     if user is not None:
         owner = CartOwner(user_id=user.id)
@@ -289,7 +297,11 @@ async def add_item(
     cart_id = await _open_cart(db, owner, now)
     await _before_change(db, provider, cart_id, now)
     line = insert(CartItem).values(
-        cart_id=cart_id, product_id=product.id, quantity=body.quantity, added_at=now
+        cart_id=cart_id,
+        product_id=product.id,
+        quantity=body.quantity,
+        personalization={"engraving": engraving} if engraving else None,
+        added_at=now,
     )
     line_id = await db.scalar(
         line.on_conflict_do_update(
@@ -308,6 +320,16 @@ async def add_item(
             f"You can have at most {MAX_LINE_QUANTITY} of one item in your cart.",
         )
     return await _touched(db, cart_id, now)
+
+
+def _engraving(typed: str | None, product: Product) -> str | None:
+    try:
+        engraving = clean_engraving(typed or "")
+    except UnsafeText as unsafe:
+        raise ApiError(400, "engraving_invalid", str(unsafe)) from None
+    if engraving is not None and product.personalization != "engraving":
+        raise ApiError(400, "engraving_invalid", "This one can't be engraved.")
+    return engraving
 
 
 async def _remove_line(db: AsyncSession, cart_id: uuid.UUID, item_id: uuid.UUID) -> bool:

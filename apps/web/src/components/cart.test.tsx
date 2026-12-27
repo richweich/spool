@@ -26,6 +26,7 @@ function line(product: typeof LAMPS, quantity: number, available = true): CartLi
   return {
     id: `line-${product.slug}`,
     product,
+    engraving: null,
     quantity,
     line_total_cents: quantity * product.price_cents,
     available,
@@ -59,6 +60,36 @@ describe("cart badge", () => {
 });
 
 describe("AddToCart", () => {
+  it("sends the engraving, and shows why one is refused", async () => {
+    const reason = "We can engrave letters, numbers and punctuation, not emoji or symbols.";
+    let refuse = true;
+    const server = fakeStoreApi({
+      ...visitor,
+      "GET /api/cart": () => json(EMPTY),
+      "POST /api/cart/items": () =>
+        refuse ? apiError(400, "engraving_invalid", reason) : json(cartOf(line(LAMPS, 1))),
+    });
+    const { user } = renderPage(<AddToCart productId={LAMPS.id} engravable isPair />);
+    const field = screen.getByLabelText("Engraving (optional)");
+    expect(field.getAttribute("maxlength")).toBe("30");
+    expect(screen.getByText(/Both pieces get the same text/)).toBeTruthy();
+
+    await user.type(field, "Us $");
+    await user.click(screen.getByRole("button", { name: "Add to cart" }));
+    expect(await screen.findByText(reason)).toBeTruthy();
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+
+    refuse = false;
+    await user.clear(field);
+    await user.type(field, "A & S{Enter}");
+    expect(await screen.findByText(/Added to your cart/)).toBeTruthy();
+    expect(await server.to("/api/cart/items")[1]?.json()).toEqual({
+      product_id: LAMPS.id,
+      quantity: 1,
+      engraving: "A & S",
+    });
+  });
+
   it("adds the product and the badge follows without another request", async () => {
     const server = fakeStoreApi({
       ...visitor,
@@ -73,7 +104,11 @@ describe("AddToCart", () => {
     expect(await screen.findByText("Added to your cart.")).toBeTruthy();
     expect(header().getByRole("link", { name: "Cart, 1 item" })).toBeTruthy();
     const [add] = server.to("/api/cart/items");
-    expect(await add?.json()).toEqual({ product_id: LAMPS.id, quantity: 1 });
+    expect(await add?.json()).toEqual({
+      product_id: LAMPS.id,
+      quantity: 1,
+      engraving: null,
+    });
     expect(server.to("/api/cart")).toHaveLength(1);
   });
 
@@ -138,6 +173,23 @@ describe("CartView", () => {
     expect(await screen.findByText("Your cart is empty.")).toBeTruthy();
     expect(screen.getByRole("link", { name: "Browse gifts" }).getAttribute("href")).toBe("/");
     expect(server.to("/api/cart/items/line-lumen-lamps")).toHaveLength(1);
+  });
+
+  it("tells two engravings of one product apart", async () => {
+    const berlin = { ...line(MUG, 1), id: "line-berlin", engraving: "Berlin" };
+    const manila = { ...line(MUG, 1), id: "line-manila", engraving: "Manila" };
+    const server = fakeStoreApi({
+      ...visitor,
+      "GET /api/cart": () => json(cartOf(berlin, manila)),
+      "DELETE /api/cart/items/line-manila": () => json(cartOf(berlin)),
+    });
+    const { user } = renderPage(<CartView />);
+    expect(await screen.findByText("Engraved: Berlin")).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Remove Mug engraved Manila" }));
+
+    await vi.waitFor(() => expect(screen.queryByText("Engraved: Manila")).toBeNull());
+    expect(server.to("/api/cart/items/line-manila")).toHaveLength(1);
   });
 
   it("reloads the cart when a line is already gone", async () => {

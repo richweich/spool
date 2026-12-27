@@ -91,6 +91,7 @@ class CheckoutRequest(BaseModel):
 class OrderItemOut(BaseModel):
     product_id: uuid.UUID
     title: str
+    engraving: str | None
     quantity: int
     unit_price_cents: int
 
@@ -136,6 +137,7 @@ def _priced_items(cart: CartOut) -> list[OrderItemOut]:
         OrderItemOut(
             product_id=line.product.id,
             title=line.product.title,
+            engraving=line.engraving,
             quantity=line.quantity,
             unit_price_cents=line.product.price_cents,
         )
@@ -261,6 +263,7 @@ async def checkout(
             shipment_id=shipment_of[item.product_id],
             quantity=item.quantity,
             unit_price_cents=item.unit_price_cents,
+            personalization={"engraving": item.engraving} if item.engraving else None,
         )
         for item in items
     )
