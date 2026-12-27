@@ -3,28 +3,29 @@
 Kept short on purpose: this file is loaded into every Claude Code session. Claude updates it at the
 end of each session. History lives in git, not here.
 
-**Current phase:** S3 - Gifting. 2 of 6 boxes done (gift checkout, flower dates).
+**Current phase:** S4 - Gift cards, not started. S3 (gifting) is closed: every box ticked.
 **Next milestone:** M0 - the Spool gift store working end to end with rules-based fraud review
 and a simulator (end of Phase S7), then the M0 catch-up review.
 
-## Last session (2026-12-26, third: #69 to #75 merged)
-- S2 closed. `/pay` rate-limited; while Redis is down, each API process counts (ADR-0016).
-- Double charge found and fixed: the web's retry is a new checkout; replacing an unpaid order
-  now cancels its PaymentIntent at Stripe first (ADR-0017). Cart changes cancel it too (ADR-0018).
-- CI flake was a real bug: login/signup lost text typed before the page loaded (#71).
-- S3: send as a gift (#74); flowers on a chosen date, orders split into deliveries (ADR-0019).
+## Last session (2026-12-27: #77 to #80 merged)
+- Shipment state machine, 8 moves, pure (#77). Design and first draft mine; Claude fixed it and
+  wrote the tests on request.
+- Fulfillment simulator in the worker (#78): paid shipments move on the injected clock, stamped
+  with the time they were due (ADR-0020). Declined and replaced orders cancel their shipments.
+- Engraving, from the product page to the email (#79); "Place order" disabled on a closed
+  flower day (#80).
 
 ## Next up
-- S3 task 3, **my `(you)` task: the shipment state machine and its tests.** Two kinds now:
-  `parcel` (carrier transit) and `flowers` (arrive on `delivery_date`). Claude gives hints only.
-- Then Claude: fulfillment simulator in the worker (on the clock), then engraving.
+- S4 concept briefing first: stored value, append-only ledger, reservations, row locks.
+- Then the first S4 task: buy an e-gift card (recipient email, message, send date; code hashed).
+  Today gift cards still ship in the parcel (ADR-0019); S4 changes that.
 
 ## In progress / half-done
 - (nothing) `main` is clean and green. Compose stopped, Docker Desktop running.
 - Local DB is migrated to `main`'s head; checking out an older branch fails `store-api-migrate`.
 
 ## My open `(you)` tasks
-- S3 shipment state machine (next).
+- S4, by hand: the reservation logic with a row lock, and the concurrent-redemption test.
 
 ## Standing decisions
 - Data comes from **Spool**, our own store + simulator (no Kaggle). Versions: ADR-0001.
@@ -40,10 +41,10 @@ and a simulator (end of Phase S7), then the M0 catch-up review.
 
 ## Review queue (for the M0 catch-up review)
 - Argon2 vs SHA-256; test isolation; `NULLS NOT DISTINCT`; `carts.py` adopt vs merge, savepoint.
-- Payments: double-charge layers, ADR-0015 (why commit between steps, lock twice).
-- ADR-0017: why cancel (atomic) beats read-then-decide; one lock order (cart, then order).
+- Payments: ADR-0015 (commit between steps, lock twice), ADR-0017 (cancel beats read-then-decide).
 - ADR-0018: I agreed "refuse edits during 3DS"; Claude built "cancel it" (abandoned 3DS stuck carts).
 - ADR-0016: per-replica fallback, the outage-budget gap the drill found.
-- Gifts: recipient from the address book (recipient history) vs one-off address; `clean_text`.
+- Gifts: recipient from the address book vs one-off address; `clean_text`, `clean_engraving`.
+- Shipments: why the tests type the moves again; why no clock in the machine; due time vs now.
 - Webhooks, idempotency (ADR-0012), emails, e2e (assert effects, no retries), `safeNextPath`.
-- Habit: trade-offs still owed for ADR-0010 and ADR-0018 (I picked 2A without stating one).
+- Habit: trade-offs still owed for ADR-0010, ADR-0018 and ADR-0020 (I picked without a reason).
