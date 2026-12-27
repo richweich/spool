@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useId, useState } from "react";
+import { useRouter } from "next/navigation";
+import { useEffect, useId, useState, useSyncExternalStore } from "react";
 
 import { useSession } from "@/components/session-provider";
 import { Button } from "@/components/ui/button";
@@ -37,15 +37,25 @@ const PASSWORD_MAX = 128;
 
 type Mode = "login" | "signup";
 
-/** AuthForm, sent back to `?next=` afterwards. Reads the URL, so it renders in a <Suspense>
- * whose fallback is a plain <AuthForm>: the same form, which only lacks the way back. */
-export function AuthFormFromUrl({ mode }: { mode: Mode }) {
-  return <AuthForm mode={mode} next={safeNextPath(useSearchParams().get("next"))} />;
+const noSubscription = () => () => {};
+
+/** Where to go afterwards: `?next=`, checked by safeNextPath, or null. Read from the location
+ * after hydration (the server renders without it), not with useSearchParams: that needs a
+ * <Suspense> whose fallback form is swapped for a new one once the page loads, wiping whatever
+ * the visitor (or their password manager) had typed into the first. */
+function useNextPath(): string | null {
+  const search = useSyncExternalStore(
+    noSubscription,
+    () => window.location.search,
+    () => "",
+  );
+  return safeNextPath(new URLSearchParams(search).get("next"));
 }
 
-/** Log in or sign up, then go to `next` (a path already checked by safeNextPath) or home. */
-export function AuthForm({ mode, next = null }: { mode: Mode; next?: string | null }) {
+/** Log in or sign up, then go to `?next=` (see useNextPath) or home. */
+export function AuthForm({ mode }: { mode: Mode }) {
   const copy = COPY[mode];
+  const next = useNextPath();
   const router = useRouter();
   const { session, setUser } = useSession();
   const [pending, setPending] = useState(false);
