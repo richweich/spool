@@ -131,7 +131,13 @@ dedupe on `event_id`.
 ## 4. Checkout and the risk decision
 
 1. **Cart checkout** `POST /cart/checkout` with the shipping plan:
-   - ship to me, or **send as a gift** (recipient name, address, gift message, hide prices);
+   - ship to me, or **send as a gift** (recipient name, address, gift message, hide prices).
+     The recipient's address is saved in the buyer's address book like any other, so a partner
+     abroad is picked again next time and every order to them shares one `address_hash`
+     (recipient history, the core legit signal). The shipment copies `is_gift`, the message
+     and `hide_prices`. Messages are cleaned on the way in (`text.clean_text`: NFC, at most 250
+     characters and 6 lines, no control characters or bidirectional overrides, emoji kept),
+     stored as typed and escaped wherever shown;
    - for split pairs, which items go to which of the two addresses;
    - flower delivery date; gift card recipient email and send date.
    The server validates countries, dates, and personalization, computes **shipping, discounts,

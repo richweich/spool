@@ -580,6 +580,7 @@ export interface components {
             address_id: string;
             /** Expected Total Cents */
             expected_total_cents: number;
+            gift?: components["schemas"]["Gift"] | null;
         };
         /** CountryOut */
         CountryOut: {
@@ -608,6 +609,20 @@ export interface components {
         /** ErrorResponse */
         ErrorResponse: {
             error: components["schemas"]["ErrorDetail"];
+        };
+        /**
+         * Gift
+         * @description Sent to someone else: the address is theirs (saved in the buyer's address book, so a
+         *     partner abroad is picked again next time), with a card and a packing slip without prices.
+         */
+        Gift: {
+            /** Message */
+            message?: string | null;
+            /**
+             * Hide Prices
+             * @default false
+             */
+            hide_prices: boolean;
         };
         /** LoginRequest */
         LoginRequest: {
@@ -688,6 +703,7 @@ export interface components {
             /** Items */
             items: components["schemas"]["OrderItemOut"][];
             ship_to: components["schemas"]["AddressOut"];
+            gift: components["schemas"]["Gift"] | null;
             /** Subtotal Cents */
             subtotal_cents: number;
             /** Promo Code */
@@ -850,6 +866,12 @@ export interface components {
             country: string;
             /** Shipping Cents */
             shipping_cents: number;
+            /** Is Gift */
+            is_gift: boolean;
+            /** Gift Message */
+            gift_message: string | null;
+            /** Hide Prices */
+            hide_prices: boolean;
         };
         /** SignupRequest */
         SignupRequest: {

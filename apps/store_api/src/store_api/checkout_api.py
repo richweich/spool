@@ -17,7 +17,8 @@ import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+from pydantic_core import PydanticCustomError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -29,12 +30,13 @@ from store_api.clock import Clock, get_clock
 from store_api.db import get_db
 from store_api.devices import touch_device
 from store_api.errors import ApiError, ErrorResponse
-from store_api.models import Address, Cart, Order, OrderItem, Shipment
+from store_api.models import GIFT_MESSAGE_MAX, Address, Cart, Order, OrderItem, Shipment
 from store_api.net import stored_client_ip
 from store_api.orders import cancel_unpaid_order
 from store_api.payments import Provider
 from store_api.settings import Settings
 from store_api.shipping import shipping_cents
+from store_api.text import UnsafeText, clean_text
 
 CURRENCY = "USD"  # the store prices in US dollars only (ADR-0010)
 
@@ -43,12 +45,37 @@ Db = Annotated[AsyncSession, Depends(get_db)]
 ClockDep = Annotated[Clock, Depends(get_clock)]
 
 
+GIFT_MESSAGE_MAX_LINES = 6
+
+
+class Gift(BaseModel):
+    """Sent to someone else: the address is theirs (saved in the buyer's address book, so a
+    partner abroad is picked again next time), with a card and a packing slip without prices."""
+
+    # Cleaned (text.clean_text): None when left empty.
+    message: str | None = Field(default=None, max_length=GIFT_MESSAGE_MAX * 2)
+    hide_prices: bool = False
+
+    @field_validator("message")
+    @classmethod
+    def _clean(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        try:
+            return clean_text(value, max_length=GIFT_MESSAGE_MAX, max_lines=GIFT_MESSAGE_MAX_LINES)
+        except UnsafeText as unsafe:
+            # A custom error, so the field's message is just this (no "Value error, " prefix).
+            raise PydanticCustomError("unsafe_text", str(unsafe)) from None
+
+
 class CheckoutRequest(BaseModel):
-    # One shipment to one saved address, as for the quote; S3 turns this into shipments.
+    # One shipment to one saved address, as for the quote.
     address_id: uuid.UUID
     # The total from the quote the customer saw. If anything moved since (a price, a promo code
     # running out), checkout refuses instead of charging an amount they never saw.
     expected_total_cents: int = Field(ge=0)
+    # None: for me. Doesn't change the price, so the quote doesn't need it.
+    gift: Gift | None = None
 
 
 class OrderItemOut(BaseModel):
@@ -63,6 +90,7 @@ class OrderOut(BaseModel):
     status: str
     items: list[OrderItemOut]
     ship_to: AddressOut
+    gift: Gift | None
     subtotal_cents: int
     promo_code: str | None
     discount_cents: int
@@ -184,6 +212,9 @@ async def checkout(
         address_hash=address.normalized_hash,
         shipping_cents=shipping,
         created_at=now,
+        is_gift=body.gift is not None,
+        gift_message=body.gift.message if body.gift else None,
+        hide_prices=body.gift.hide_prices if body.gift else False,
     )
     db.add(shipment)
     await db.flush()
@@ -203,6 +234,7 @@ async def checkout(
         status="pending_payment",
         items=items,
         ship_to=AddressOut.model_validate(address, from_attributes=True),
+        gift=body.gift,
         subtotal_cents=cart.subtotal_cents,
         promo_code=order.promo_code,
         discount_cents=discount,

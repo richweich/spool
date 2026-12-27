@@ -371,11 +371,16 @@ class CartItem(Base):
 
 
 SHIPMENT_STATUSES = ("pending", "on_hold", "processing", "shipped", "delivered", "canceled")
+# Room for a card: a few short lines (text.clean_text also caps lines).
+GIFT_MESSAGE_MAX = 250
 
 
 class Shipment(Base):
-    """One box going to one address. S2 orders have exactly one (ship to me); gifting (S3) adds a
-    second for split pairs, and recipient, gift message and delivery date columns.
+    """One box going to one address. Every order has one for now; split pairs (deferred,
+    ADR-0009) would add a second.
+
+    A gift (S3) goes to someone else: `is_gift`, an optional message for the card, and
+    `hide_prices` for the packing slip. All copied in at checkout, like the address.
 
     The address is copied in, not referenced: the saved address can be deleted later, but where an
     order went must not change. `address_hash` is the saved address's `normalized_hash`, so
@@ -387,6 +392,15 @@ class Shipment(Base):
         CheckConstraint(_in("country", COUNTRY_CODES), name="shipments_country_supported"),
         CheckConstraint("shipping_cents >= 0", name="shipments_shipping_non_negative"),
         CheckConstraint(_in("status", SHIPMENT_STATUSES), name="shipments_status_valid"),
+        # Only a gift has a message or hidden prices.
+        CheckConstraint(
+            "is_gift OR (gift_message IS NULL AND NOT hide_prices)",
+            name="shipments_gift_fields_only_on_gifts",
+        ),
+        CheckConstraint(
+            f"char_length(gift_message) BETWEEN 1 AND {GIFT_MESSAGE_MAX}",
+            name="shipments_gift_message_length",
+        ),
         # The target of order_items' composite foreign key: an item's shipment must belong to
         # the item's own order, enforced by the database rather than trusted to checkout code.
         UniqueConstraint("id", "order_id", name="shipments_id_order_id_key"),
@@ -408,6 +422,9 @@ class Shipment(Base):
     shipping_cents: Mapped[int]  # this shipment's flat price (ADR-0010)
     status: Mapped[str] = mapped_column(server_default="pending")
     created_at: Mapped[datetime]
+    is_gift: Mapped[bool] = mapped_column(server_default=false())
+    gift_message: Mapped[str | None] = mapped_column(String(GIFT_MESSAGE_MAX))
+    hide_prices: Mapped[bool] = mapped_column(server_default=false())
 
 
 class OrderItem(Base):

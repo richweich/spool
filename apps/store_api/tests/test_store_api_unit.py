@@ -12,6 +12,7 @@ from store_api.app import create_app
 from store_api.openapi import SCHEMA_PATH, render_schema
 from store_api.ratelimit import LocalCounters
 from store_api.settings import Settings
+from store_api.text import UnsafeText, clean_text
 
 
 @pytest.fixture
@@ -191,3 +192,40 @@ def test_local_counters_stay_bounded_dropping_expired_windows_first() -> None:
     assert [counters.count(k)[0] for k in ("old", "new", "next")] == [1, 1, 1]
     counters.hit("more", 600)  # nothing expired: the oldest window goes
     assert [counters.count(k)[0] for k in ("old", "new", "next", "more")] == [0, 1, 1, 1]
+
+
+COUPLE = "👩\u200d❤\ufe0f\u200d👨"  # joined with zero-width joiners and a variation selector
+ENGLAND = "🏴\U000e0067\U000e0062\U000e0065\U000e006e\U000e0067\U000e007f"  # tag characters
+
+
+@pytest.mark.parametrize(
+    ("typed", "kept"),
+    [
+        ("  Happy birthday!  ", "Happy birthday!"),
+        ("Line one   \r\nLine two\r\n\r\n", "Line one\nLine two"),
+        ("Tab\tpasted", "Tab pasted"),
+        ("Cafe\u0301", "Caf\u00e9"),  # e + combining accent: one character after NFC
+        (f"Us {COUPLE} forever", f"Us {COUPLE} forever"),
+        (f"Go {ENGLAND}", f"Go {ENGLAND}"),
+        ("<b>not markup</b>", "<b>not markup</b>"),  # kept as typed, escaped where shown
+        ("   \n\t", None),
+    ],
+)
+def test_clean_text_keeps_what_people_type(typed: str, kept: str | None) -> None:
+    assert clean_text(typed, max_length=250, max_lines=6) == kept
+
+
+@pytest.mark.parametrize(
+    ("typed", "reason"),
+    [
+        ("evil\u202etxt.exe", "hidden or special"),  # right-to-left override
+        ("isolate\u2066x\u2069", "hidden or special"),
+        ("zero\u200bwidth", "hidden or special"),  # zero-width space: invisible
+        ("null\x00", "hidden or special"),
+        ("x" * 11, "Keep it to 10 characters."),
+        ("a\nb\nc", "Keep it to 2 lines."),
+    ],
+)
+def test_clean_text_refuses_what_would_hide_or_overflow(typed: str, reason: str) -> None:
+    with pytest.raises(UnsafeText, match=reason):
+        clean_text(typed, max_length=10, max_lines=2)
