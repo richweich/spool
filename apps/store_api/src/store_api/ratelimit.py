@@ -9,7 +9,8 @@ If Redis is unreachable, ratelimit_unavailable_total counts the check and the li
   logins keep working (and argon2 still slows guessing).
 - "local" (ADR-0016, /pay): the same fixed window is counted in this process's memory instead,
   so payments keep working and card testing is still throttled. Each replica counts on its own:
-  with N replicas the limit is up to N times looser until Redis is back.
+  with N replicas the limit is up to N times looser until Redis is back. Once it is, those
+  in-memory hits still count until their window ends.
 Redis is deliberately not part of /readyz: it is optional for serving requests.
 """
 
@@ -120,6 +121,8 @@ class RateLimiter:
             if limit.when_redis_down == "open":
                 return
             count, ttl = self._local.hit(key, limit.window_seconds)
+        else:
+            count, ttl = self._plus_outage_hits(key, count, ttl)
         if count > limit.max_hits:
             self._reject(limit, ttl)
 
@@ -136,7 +139,9 @@ class RateLimiter:
             if limit.when_redis_down == "open":
                 return
             count, ttl = self._local.count(key)
-        if count is not None and int(count) >= limit.max_hits:
+        else:
+            count, ttl = self._plus_outage_hits(key, int(count or 0), ttl)
+        if int(count or 0) >= limit.max_hits:
             self._reject(limit, ttl)
 
     async def reset(self, limit: Limit, identifier: str) -> None:
@@ -146,6 +151,12 @@ class RateLimiter:
             await self._redis.delete(key)
         except RedisError as exc:
             self._unavailable(limit, exc)
+
+    def _plus_outage_hits(self, key: str, count: int, ttl: int) -> tuple[int, int]:
+        """Add what this process counted while Redis was down, until that window ends, so Redis
+        coming back doesn't hand out a fresh budget."""
+        hits, seconds_left = self._local.count(key)
+        return (count + hits, max(ttl, seconds_left)) if hits else (count, ttl)
 
     @staticmethod
     def _unavailable(limit: Limit, exc: RedisError) -> None:

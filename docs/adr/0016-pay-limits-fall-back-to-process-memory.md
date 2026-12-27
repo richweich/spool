@@ -34,8 +34,9 @@ Redis is down, which is exactly when nobody is watching the counters.
   payments nor turns off the card-testing defense.
 - **Each replica counts on its own:** with N API processes, the limit is up to N times looser
   until Redis is back. Fine at the replica counts we will run (1 locally, 2-3 on Kubernetes).
-- Counts taken in memory are dropped when Redis comes back (Redis's counters restart from
-  where they were), and lost on a restart. A small gap, bounded by the window.
+- Once Redis is back, the hits counted in memory are added to Redis's count until their window
+  ends, so the outage doesn't hand out a fresh budget (the drill found that gap; fixed the same
+  day). They are lost on a restart: a small gap, bounded by the window.
 - A flood of distinct keys (spoofed IPs, see ADR-0005's local `X-Forwarded-For` gap) can evict
   live windows from the bounded dict. The bound is what keeps that flood from exhausting memory;
   the per-customer and per-device limits still hold.

@@ -1,10 +1,15 @@
-"""Login and signup rate limits against real Postgres and Redis."""
+"""Login and signup rate limits against real Postgres and Redis, and the in-memory fallback."""
+
+import asyncio
 
 import pytest
 from fastapi.testclient import TestClient
+from redis.asyncio import Redis
 from test_store_api_auth import PASSWORD, signup
 
 from store_api.app import create_app
+from store_api.errors import ApiError
+from store_api.ratelimit import Limit, LocalCounters, RateLimiter
 from store_api.settings import Settings
 
 pytestmark = pytest.mark.integration
@@ -94,3 +99,26 @@ def test_login_fails_open_when_redis_is_down(client: TestClient, clean_state: Se
         metrics = no_redis.get("/metrics").text
         assert "ratelimit_unavailable_total" in metrics
         assert no_redis.get("/readyz").status_code == 200  # Redis is not part of readiness
+
+
+def test_hits_counted_during_an_outage_still_count_once_redis_is_back(
+    clean_state: Settings,
+) -> None:
+    # One process (one LocalCounters) whose Redis goes down, then comes back.
+    limit = Limit("drill", max_hits=3, window_seconds=60, when_redis_down="local")
+    local = LocalCounters()
+
+    async def hits(redis_url: str, times: int) -> list[int]:
+        redis = Redis.from_url(redis_url, socket_timeout=0.25, socket_connect_timeout=0.25)
+        limiter, codes = RateLimiter(redis, local), list[int]()
+        for _ in range(times):
+            try:
+                await limiter.hit(limit, "card-tester")
+                codes.append(200)
+            except ApiError as error:
+                codes.append(error.status_code)
+        await redis.aclose()
+        return codes
+
+    assert asyncio.run(hits("redis://127.0.0.1:1/0", 2)) == [200, 200]  # Redis down
+    assert asyncio.run(hits(clean_state.redis_url, 2)) == [200, 429]  # not a fresh budget
