@@ -11,9 +11,9 @@ events and emails) and `shipments.check_shipment_move` has the last word on ever
   hours it is the chosen date everywhere we ship (UTC-8 to UTC+11). Paid too late for that, they
   go out as soon as they can.
 
-**A move is stamped with the time it was due, not the time the worker got to it**, and the next
-one counts from there. So the history doesn't depend on how often the worker polls or whether it
-was down for a day, and the simulator (S7) gets the same dates at any replay speed.
+**A move is stamped with the time it was due, not the time the worker got to it** (ADR-0020), and
+the next one counts from there. So the history doesn't depend on how often the worker polls or
+whether it was down for a day, and the simulator (S7) gets the same dates at any replay speed.
 """
 
 import uuid
