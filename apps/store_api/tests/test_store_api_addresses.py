@@ -52,7 +52,13 @@ def save(client: TestClient, address: dict[str, Any]) -> Any:
 def test_countries_are_public_with_their_shipping_price(client: TestClient) -> None:
     countries = client.get("/api/countries").json()
     assert len(countries) == len(COUNTRIES)
-    assert countries[0] == {"code": "US", "name": "United States", "shipping_cents": 600}
+    assert countries[0] == {
+        "code": "US",
+        "name": "United States",
+        "in_sentence": "the United States",
+        "shipping_cents": 600,
+    }
+    assert {c["code"]: c["in_sentence"] for c in countries}["DE"] == "Germany"
 
 
 @pytest.mark.integration

@@ -18,7 +18,7 @@ payable. `payments.order_id` is unique as a second line of defense.
 """
 
 import uuid
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, Request
@@ -119,6 +119,8 @@ class ShipmentOut(BaseModel):
     is_gift: bool
     gift_message: str | None
     hide_prices: bool
+    kind: Literal["parcel", "flowers"]
+    delivery_date: date | None  # flowers only
 
 
 class OrderDetailOut(BaseModel):

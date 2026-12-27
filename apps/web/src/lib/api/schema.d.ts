@@ -581,6 +581,8 @@ export interface components {
             /** Expected Total Cents */
             expected_total_cents: number;
             gift?: components["schemas"]["Gift"] | null;
+            /** Delivery Date */
+            delivery_date?: string | null;
         };
         /** CountryOut */
         CountryOut: {
@@ -591,6 +593,8 @@ export interface components {
             code: "US" | "CA" | "MX" | "GB" | "IE" | "FR" | "DE" | "NL" | "ES" | "IT" | "PH" | "JP" | "SG" | "IN" | "AU" | "BR";
             /** Name */
             name: string;
+            /** In Sentence */
+            in_sentence: string;
             /** Shipping Cents */
             shipping_cents: number;
         };
@@ -609,6 +613,24 @@ export interface components {
         /** ErrorResponse */
         ErrorResponse: {
             error: components["schemas"]["ErrorDetail"];
+        };
+        /**
+         * FlowerWindowOut
+         * @description The days the flowers can arrive at this address; checkout checks the chosen one again.
+         */
+        FlowerWindowOut: {
+            /**
+             * Earliest
+             * Format: date
+             */
+            earliest: string;
+            /**
+             * Latest
+             * Format: date
+             */
+            latest: string;
+            /** Delivers On Sundays */
+            delivers_on_sundays: boolean;
         };
         /**
          * Gift
@@ -704,6 +726,8 @@ export interface components {
             items: components["schemas"]["OrderItemOut"][];
             ship_to: components["schemas"]["AddressOut"];
             gift: components["schemas"]["Gift"] | null;
+            /** Delivery Date */
+            delivery_date: string | null;
             /** Subtotal Cents */
             subtotal_cents: number;
             /** Promo Code */
@@ -776,13 +800,13 @@ export interface components {
             personalization: "none" | "engraving" | "voice";
             /** Image */
             image: string;
-            /** Description */
-            description: string;
             /**
              * Fulfillment
              * @enum {string}
              */
             fulfillment: "ship" | "flowers" | "digital";
+            /** Description */
+            description: string;
         };
         /** ProductSummary */
         ProductSummary: {
@@ -811,6 +835,11 @@ export interface components {
             personalization: "none" | "engraving" | "voice";
             /** Image */
             image: string;
+            /**
+             * Fulfillment
+             * @enum {string}
+             */
+            fulfillment: "ship" | "flowers" | "digital";
         };
         /** PromoRequest */
         PromoRequest: {
@@ -821,10 +850,13 @@ export interface components {
         Quote: {
             cart: components["schemas"]["CartOut"];
             ship_to: components["schemas"]["AddressOut"];
+            /** Deliveries */
+            deliveries: number;
             /** Shipping Cents */
             shipping_cents: number;
             /** Total Cents */
             total_cents: number;
+            flower_window: components["schemas"]["FlowerWindowOut"] | null;
         };
         /** QuoteRequest */
         QuoteRequest: {
@@ -872,6 +904,13 @@ export interface components {
             gift_message: string | null;
             /** Hide Prices */
             hide_prices: boolean;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "parcel" | "flowers";
+            /** Delivery Date */
+            delivery_date: string | null;
         };
         /** SignupRequest */
         SignupRequest: {

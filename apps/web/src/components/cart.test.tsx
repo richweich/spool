@@ -18,6 +18,7 @@ const LAMPS = {
   is_pair: true,
   personalization: "none" as const,
   image: "/catalog/distance-lamps.svg",
+  fulfillment: "ship" as const,
 };
 const MUG = { ...LAMPS, id: "1c7b8d2f-2e3a-4b4c-8d5e-6f7a8b9c0d1e", slug: "mug", title: "Mug", price_cents: 1500, is_pair: false };
 

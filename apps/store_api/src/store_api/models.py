@@ -2,7 +2,7 @@
 (an integration test compares the two)."""
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 from sqlalchemy import (
@@ -373,11 +373,13 @@ class CartItem(Base):
 SHIPMENT_STATUSES = ("pending", "on_hold", "processing", "shipped", "delivered", "canceled")
 # Room for a card: a few short lines (text.clean_text also caps lines).
 GIFT_MESSAGE_MAX = 250
+# How a shipment travels (ADR-0019): a parcel by carrier, or flowers by a local florist on a date.
+SHIPMENT_KINDS = ("parcel", "flowers")
 
 
 class Shipment(Base):
-    """One box going to one address. Every order has one for now; split pairs (deferred,
-    ADR-0009) would add a second.
+    """One delivery to one address. An order has a parcel, flowers (delivered by a florist on
+    `delivery_date`), or both (ADR-0019); split pairs (deferred, ADR-0009) would add more.
 
     A gift (S3) goes to someone else: `is_gift`, an optional message for the card, and
     `hide_prices` for the packing slip. All copied in at checkout, like the address.
@@ -400,6 +402,12 @@ class Shipment(Base):
         CheckConstraint(
             f"char_length(gift_message) BETWEEN 1 AND {GIFT_MESSAGE_MAX}",
             name="shipments_gift_message_length",
+        ),
+        CheckConstraint(_in("kind", SHIPMENT_KINDS), name="shipments_kind_valid"),
+        # Flowers arrive on the day the customer picked; a parcel has no such day.
+        CheckConstraint(
+            "(kind = 'flowers') = (delivery_date IS NOT NULL)",
+            name="shipments_delivery_date_only_for_flowers",
         ),
         # The target of order_items' composite foreign key: an item's shipment must belong to
         # the item's own order, enforced by the database rather than trusted to checkout code.
@@ -425,6 +433,8 @@ class Shipment(Base):
     is_gift: Mapped[bool] = mapped_column(server_default=false())
     gift_message: Mapped[str | None] = mapped_column(String(GIFT_MESSAGE_MAX))
     hide_prices: Mapped[bool] = mapped_column(server_default=false())
+    kind: Mapped[str] = mapped_column(String(20), server_default="parcel")
+    delivery_date: Mapped[date | None]
 
 
 class OrderItem(Base):

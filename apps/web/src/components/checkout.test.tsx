@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Cart } from "@/components/cart-provider";
@@ -22,6 +22,7 @@ const MUG = {
   is_pair: false,
   personalization: "none" as const,
   image: "/x.svg",
+  fulfillment: "ship" as const,
 };
 const CART: Cart = {
   lines: [{ id: "line-mug", product: MUG, quantity: 2, line_total_cents: 3000, available: true }],
@@ -45,8 +46,8 @@ const MANILA: Address = {
 };
 const BOSTON: Address = { ...MANILA, id: "b2b2b2b2-0000-4000-8000-000000000002", city: "Boston", region: "MA", country: "US" };
 const COUNTRIES = [
-  { code: "US", name: "United States", shipping_cents: 600 },
-  { code: "PH", name: "Philippines", shipping_cents: 2200 },
+  { code: "US", name: "United States", in_sentence: "the United States", shipping_cents: 600 },
+  { code: "PH", name: "Philippines", in_sentence: "the Philippines", shipping_cents: 2200 },
 ];
 const SHIPPING: Record<string, number> = { [MANILA.id]: 2200, [BOSTON.id]: 600 };
 
@@ -54,7 +55,14 @@ async function quoteFor(request: Request) {
   const { address_id } = (await request.clone().json()) as { address_id: string };
   const ship_to = [MANILA, BOSTON].find((a) => a.id === address_id)!;
   const shipping_cents = SHIPPING[address_id]!;
-  return json({ cart: CART, ship_to, shipping_cents, total_cents: CART.items_total_cents + shipping_cents });
+  return json({
+    cart: CART,
+    ship_to,
+    deliveries: 1,
+    shipping_cents,
+    total_cents: CART.items_total_cents + shipping_cents,
+    flower_window: null,
+  });
 }
 
 function signedIn(routes: Record<string, (request: Request) => Response | Promise<Response>>) {
@@ -201,6 +209,7 @@ describe("CheckoutView", () => {
         address_id: MANILA.id,
         expected_total_cents: 5200,
         gift: null,
+        delivery_date: null,
       });
       expect(await server.to(PAY)[0]?.json()).toEqual({ confirmation_token: "fake_visa" });
       // The paid cart is closed: the header badge asks for the new, empty one.
@@ -232,6 +241,7 @@ describe("CheckoutView", () => {
         address_id: MANILA.id,
         expected_total_cents: 5200,
         gift: { message: "Happy birthday!", hide_prices: true },
+        delivery_date: null,
       });
     });
 
@@ -258,6 +268,44 @@ describe("CheckoutView", () => {
       const form = within(screen.getByRole("form", { name: "Payment" }));
       expect((await form.findByRole("alert")).textContent).toBe("Gift message: Keep it to 6 lines.");
       expect(server.to(PAY)).toHaveLength(0);
+    });
+
+    it("asks when the flowers should arrive, and sends that day", async () => {
+      // Peonies and something else: a florist's delivery and a parcel, shipping paid twice.
+      const server = shop(
+        () =>
+          json({ order_id: ORDER_ID, status: "paid", client_secret: null, message: "Order placed." }),
+        () => json({ ...ORDER, delivery_date: "2027-01-12" }, 201),
+      );
+      server.routes["POST /api/cart/quote"] = () =>
+        json({
+          cart: CART,
+          ship_to: MANILA,
+          deliveries: 2,
+          shipping_cents: 4400,
+          total_cents: CART.items_total_cents + 4400,
+          flower_window: { earliest: "2027-01-09", latest: "2027-03-09", delivers_on_sundays: false },
+        });
+      const { user } = renderPage(<CheckoutView />);
+
+      const day = await screen.findByLabelText("Delivery date");
+      expect(day).toHaveProperty("value", "2027-01-09"); // the earliest, until one is picked
+      expect((await summary()).getByText("Shipping (2 deliveries)")).toBeTruthy();
+      expect(
+        screen.getByText(/any day but Sunday in the Philippines\. Anything else in your order/),
+      ).toBeTruthy();
+
+      fireEvent.change(day, { target: { value: "2027-01-10" } }); // a Sunday
+      expect((await screen.findAllByRole("alert")).map((a) => a.textContent)).toContain(
+        "Florists in the Philippines don't deliver on Sundays. Pick another day.",
+      );
+      fireEvent.change(day, { target: { value: "2027-01-12" } });
+      await user.click(await screen.findByRole("button", { name: "Place order · $74" }));
+
+      await screen.findByRole("heading", { name: "Thank you, your order is placed." });
+      expect(await server.to("/api/cart/checkout")[0]?.json()).toMatchObject({
+        delivery_date: "2027-01-12",
+      });
     });
 
     it("shows the decline and keeps the form for another card", async () => {

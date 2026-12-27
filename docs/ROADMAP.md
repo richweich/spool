@@ -112,7 +112,7 @@ idempotency keys, order state machines, price snapshots, PCI scope.
 **Concepts:** modeling one-to-many fulfillment, snapshots vs references, scheduled work on a
 clock, presigned uploads, validating untrusted files.
 - [x] "Who is this for?" checkout step: me / someone else; recipient, gift message, hide prices (recipient from the address book; message cleaned by `text.clean_text`; shown in the confirmation email)
-- [ ] `shipments` table; order items assigned to shipments; flower delivery dates with country rules
+- [x] `shipments` table; order items assigned to shipments; flower delivery dates with country rules (orders split into a parcel and a dated flower delivery, shipping per delivery, ADR-0019)
 - [ ] Fulfillment simulator in the worker: per-country transit times on the injected `Clock`
 - [ ] Engraving personalization with validation
 - [ ] (you) Write the shipment state machine and its tests

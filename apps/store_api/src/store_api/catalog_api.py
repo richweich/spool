@@ -32,11 +32,12 @@ class ProductSummary(BaseModel):
     is_pair: bool
     personalization: Personalization
     image: str
+    # How it travels: a parcel, a florist on a chosen date, or email. Checkout splits on it.
+    fulfillment: Fulfillment
 
 
 class ProductDetail(ProductSummary):
     description: str
-    fulfillment: Fulfillment
 
 
 @router.get("/categories")

@@ -69,12 +69,17 @@ async function placeOrder(
   addressId: string,
   quote: Quote,
   token: string,
-  gift: Gift | null,
+  details: { gift: Gift | null; deliveryDate: string | null },
   attempt: { current: Attempt | null },
 ): Promise<Outcome> {
   try {
     const checkout = await api.POST("/api/cart/checkout", {
-      body: { address_id: addressId, expected_total_cents: quote.total_cents, gift },
+      body: {
+        address_id: addressId,
+        expected_total_cents: quote.total_cents,
+        gift: details.gift,
+        delivery_date: details.deliveryDate,
+      },
     });
     if (!checkout.data) {
       const detail = (checkout.error as { error?: CheckoutError } | undefined)?.error;
@@ -117,6 +122,8 @@ type StepProps = {
   addressId: string | null;
   quote: Quote | undefined;
   gift: Gift | null;
+  /** The flowers' day (YYYY-MM-DD), when the cart has flowers. */
+  deliveryDate: string | null;
   onPlaced: (placed: Placed) => void;
   /** The server's total moved since the quote: show the new one before trying again. The
    * message is kept by the page, since the form unmounts while the new quote loads. */
@@ -286,7 +293,7 @@ function StripeCardForm(props: FormProps) {
       props.addressId,
       props.quote,
       created.confirmationToken.id,
-      props.gift,
+      { gift: props.gift, deliveryDate: props.deliveryDate },
       attempt,
     );
     if (outcome.kind === "action") {
@@ -350,7 +357,13 @@ function FakeCardForm(props: FormProps) {
     setPending(true);
     setError(null);
     props.onAttempt();
-    const outcome = await placeOrder(props.addressId, props.quote, token, props.gift, attempt);
+    const outcome = await placeOrder(
+      props.addressId,
+      props.quote,
+      token,
+      { gift: props.gift, deliveryDate: props.deliveryDate },
+      attempt,
+    );
     if (outcome.kind === "action") {
       // No bank to ask in fake mode: the order waits in requires_action like a real 3DS one.
       props.onPlaced(waitingForBank(outcome.attempt));

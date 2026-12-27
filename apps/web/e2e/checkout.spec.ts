@@ -170,3 +170,39 @@ test("a gift goes to someone else with a message, and the email says so", async 
   expect(text).toContain("Your message:\n  Happy anniversary!\n  See you soon");
   expect(text).toContain("Prices are left off the packing slip.");
 });
+
+test("flowers arrive on the day the customer picks", async ({ page, request }) => {
+  const email = await signUp(page);
+  await page.goto("/p/sunday-peonies"); // $68, delivered by a local florist
+  await page.getByRole("button", { name: "Add to cart" }).click();
+  await expect(page.getByRole("link", { name: "Cart, 1 item" })).toBeVisible();
+
+  await page.goto("/checkout");
+  await page.getByLabel("Full name").fill("Robin Weber");
+  await page.getByLabel("Address", { exact: true }).fill("Torstrasse 12");
+  await page.getByLabel("City").fill("Berlin");
+  await page.getByLabel("Postal code").fill("10119");
+  await page.getByLabel("Country").selectOption({ label: "Germany" });
+  await page.getByRole("button", { name: "Save address" }).click();
+
+  // The earliest day is filled in; the customer could pick another.
+  const day = page.getByLabel("Delivery date");
+  await expect(day).not.toHaveValue("");
+  const chosen = await day.inputValue();
+  await page.getByLabel("Test card").selectOption({ label: "Visa - pays" });
+  await page.getByRole("button", { name: "Place order · $86" }).click(); // $68 + $18 to Europe
+  await expect(page.getByRole("main").getByRole("status").getByRole("heading")).toHaveText(
+    "Thank you, your order is placed.",
+  );
+
+  const spelled = new Date(`${chosen}T00:00:00`).toLocaleDateString("en-US", {
+    weekday: "long",
+    month: "long",
+    day: "numeric",
+    year: "numeric",
+  });
+  await expect.poll(async () => (await emailsTo(request, email)).length, { timeout: 15_000 }).toBe(1);
+  const [message] = await emailsTo(request, email);
+  const raw = await (await request.get(`${MAILPIT}/view/${message?.ID}.txt`)).text();
+  expect(raw.replaceAll("\r\n", "\n")).toContain(`Flowers arrive on ${spelled}.`);
+});
