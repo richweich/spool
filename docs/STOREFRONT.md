@@ -220,8 +220,13 @@ pending ─► processing ─► shipped ─► delivered
    └─► canceled
 ```
 A box can be canceled until it ships; after that, money goes back through the order. Flowers take
-the same path ("shipped": the florist's van left). The worker decides when to move, on the sim
-clock with per-country transit times.
+the same path ("shipped": the florist's van left).
+
+The worker decides when to move (`fulfillment.py`), on the injected clock. Paying the order makes
+its shipments due (`next_move_at`); an unpaid order's never are, and a declined or replaced
+order's are canceled. A parcel is packed for a day, then takes the country's `transit_days`;
+flowers go out at 08:00 UTC on their date and arrive at 12:00. Each move is stamped with the time
+it was due, not when the worker got to it, so the history is the same at any replay speed.
 **Gift card states:** `pending` (order in review) → `scheduled` → `issued` → `partially_redeemed`
 → `redeemed`, or `voided`.
 

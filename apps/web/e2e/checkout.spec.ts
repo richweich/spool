@@ -62,7 +62,9 @@ async function emailsTo(request: APIRequestContext, address: string): Promise<Ma
 test("a paid order thanks the customer and emails a confirmation", async ({ page, request }) => {
   const email = await signUp(page);
   await addToCartAndCheckOut(page);
+  const checkout = page.waitForResponse("**/api/cart/checkout");
   await pay(page, "Visa - pays");
+  const order = ((await (await checkout).json()) as { id: string }).id;
 
   const placed = page.getByRole("main").getByRole("status");
   await expect(placed.getByRole("heading")).toHaveText("Thank you, your order is placed.");
@@ -75,6 +77,16 @@ test("a paid order thanks the customer and emails a confirmation", async ({ page
   await expect
     .poll(async () => (await emailsTo(request, email)).map((m) => m.Subject), { timeout: 15_000 })
     .toEqual([`Your Spool order ${number} is confirmed`]);
+
+  // store-worker has started on the parcel too (it ships a day later).
+  await expect
+    .poll(async () => {
+      const detail = (await (await page.request.get(`/api/orders/${order}`)).json()) as {
+        shipments: { status: string }[];
+      };
+      return detail.shipments.map((shipment) => shipment.status);
+    })
+    .toEqual(["processing"]);
 });
 
 test("a declined card keeps the cart, and another card can pay", async ({ page, request }) => {
