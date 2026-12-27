@@ -40,6 +40,7 @@ class Country:
     code: CountryCode  # ISO 3166-1 alpha-2
     name: str
     zone: Zone
+    transit_days: int  # a parcel with the carrier, from the US (fulfillment.py)
     flower_lead_days: int = 1
     flowers_on_sundays: bool = False
     takes_the: bool = False  # "the Philippines", "the United States"
@@ -52,25 +53,26 @@ class Country:
 
 # Places long-distance couples plausibly send between. The simulator's personas (S7) draw from
 # the same list, so international orders, the normal case here, are common.
+# The number is transit_days: rough carrier times from the US.
 # Florists: next day in most places, two days where partners need longer; Sundays only where
 # florists commonly open on them.
 COUNTRIES = (
-    Country("US", "United States", "domestic", flowers_on_sundays=True, takes_the=True),
-    Country("CA", "Canada", "north_america", flowers_on_sundays=True),
-    Country("MX", "Mexico", "north_america"),
-    Country("GB", "United Kingdom", "europe", takes_the=True),
-    Country("IE", "Ireland", "europe"),
-    Country("FR", "France", "europe"),
-    Country("DE", "Germany", "europe"),
-    Country("NL", "Netherlands", "europe", takes_the=True),
-    Country("ES", "Spain", "europe"),
-    Country("IT", "Italy", "europe"),
-    Country("PH", "Philippines", "asia_pacific", flower_lead_days=2, takes_the=True),
-    Country("JP", "Japan", "asia_pacific", flowers_on_sundays=True),
-    Country("SG", "Singapore", "asia_pacific", flowers_on_sundays=True),
-    Country("IN", "India", "asia_pacific", flower_lead_days=2),
-    Country("AU", "Australia", "asia_pacific", flowers_on_sundays=True),
-    Country("BR", "Brazil", "latin_america", flower_lead_days=2),
+    Country("US", "United States", "domestic", 3, flowers_on_sundays=True, takes_the=True),
+    Country("CA", "Canada", "north_america", 5, flowers_on_sundays=True),
+    Country("MX", "Mexico", "north_america", 6),
+    Country("GB", "United Kingdom", "europe", 6, takes_the=True),
+    Country("IE", "Ireland", "europe", 7),
+    Country("FR", "France", "europe", 6),
+    Country("DE", "Germany", "europe", 6),
+    Country("NL", "Netherlands", "europe", 6, takes_the=True),
+    Country("ES", "Spain", "europe", 7),
+    Country("IT", "Italy", "europe", 8),
+    Country("PH", "Philippines", "asia_pacific", 12, flower_lead_days=2, takes_the=True),
+    Country("JP", "Japan", "asia_pacific", 7, flowers_on_sundays=True),
+    Country("SG", "Singapore", "asia_pacific", 7, flowers_on_sundays=True),
+    Country("IN", "India", "asia_pacific", 10, flower_lead_days=2),
+    Country("AU", "Australia", "asia_pacific", 9, flowers_on_sundays=True),
+    Country("BR", "Brazil", "latin_america", 14, flower_lead_days=2),
 )
 COUNTRY_CODES: tuple[str, ...] = get_args(CountryCode)
 _BY_CODE: dict[str, Country] = {country.code: country for country in COUNTRIES}

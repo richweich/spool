@@ -414,6 +414,16 @@ class Shipment(Base):
         UniqueConstraint("id", "order_id", name="shipments_id_order_id_key"),
         Index("shipments_order_id_idx", "order_id"),
         Index("shipments_address_hash_idx", "address_hash"),
+        CheckConstraint(
+            "next_move_at IS NULL OR status IN ('pending', 'processing', 'shipped')",
+            name="shipments_due_only_while_moving",
+        ),
+        # The worker's queue: only shipments on their way are in it.
+        Index(
+            "shipments_due_idx",
+            "next_move_at",
+            postgresql_where=text("next_move_at IS NOT NULL"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, server_default=func.gen_random_uuid())
@@ -435,6 +445,10 @@ class Shipment(Base):
     hide_prices: Mapped[bool] = mapped_column(server_default=false())
     kind: Mapped[str] = mapped_column(String(20), server_default="parcel")
     delivery_date: Mapped[date | None]
+    # When the worker moves it on (fulfillment.py). None: not paid yet, on hold, or done.
+    next_move_at: Mapped[datetime | None]
+    shipped_at: Mapped[datetime | None]
+    delivered_at: Mapped[datetime | None]
 
 
 class OrderItem(Base):

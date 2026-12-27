@@ -1,4 +1,5 @@
-"""store-worker: background work for the store: stored webhook events, then customer emails.
+"""store-worker: background work for the store: stored webhook events, customer emails, and
+shipments.
 
 Same codebase and image as store-api, a separate process (`store-worker`). It takes one pending
 event at a time, `FOR UPDATE SKIP LOCKED`: two workers never take the same event, and neither
@@ -13,6 +14,8 @@ Emails (ADR-0013) use the same queue mechanics: one due email at a time, skip-lo
 from the order and handed to SMTP, then marked `sent`. A send that fails (Mailpit down) waits
 with the same backoff. Delivery is at least once: a crash after SMTP accepted the message but
 before the commit sends it again on restart.
+
+Shipments move on the same way, one due move per transaction (fulfillment.py).
 """
 
 import asyncio
@@ -28,6 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from store_api.clock import Clock, WallClock
 from store_api.db import create_engine, create_sessionmaker
 from store_api.emails import Mailer, SmtpMailer, order_confirmation
+from store_api.fulfillment import move_next_shipment
 from store_api.log import configure_logging
 from store_api.models import Email, WebhookEvent
 from store_api.payment_events import PaymentNotFound, apply_event
@@ -40,6 +44,9 @@ EVENTS = Counter(
     "store_worker_webhook_events_total", "Webhook events handled by the worker.", ["outcome"]
 )
 EMAILS = Counter("store_worker_emails_total", "Emails handled by the worker.", ["kind", "outcome"])
+SHIPMENTS = Counter(
+    "store_worker_shipment_moves_total", "Shipment moves by the worker.", ["kind", "status"]
+)
 
 
 def backoff(attempts: int) -> timedelta:
@@ -152,6 +159,23 @@ async def send_next_email(
     return True
 
 
+async def advance_shipment(sessionmaker: async_sessionmaker[AsyncSession], clock: Clock) -> bool:
+    """Make the next due shipment move, if any. Returns whether there was one."""
+    shipment = await move_next_shipment(sessionmaker, clock)
+    if shipment is None:
+        return False
+    SHIPMENTS.labels(kind=shipment.kind, status=shipment.status).inc()
+    log.info(
+        "shipment_moved",
+        shipment_id=str(shipment.id),
+        order_id=str(shipment.order_id),
+        kind=shipment.kind,
+        status=shipment.status,
+        next_move_at=shipment.next_move_at.isoformat() if shipment.next_move_at else None,
+    )
+    return True
+
+
 async def run(
     settings: Settings, clock: Clock, stop: asyncio.Event, mailer: Mailer | None = None
 ) -> None:
@@ -167,7 +191,8 @@ async def run(
                 # Payments first: an email can wait a second, a paid order shouldn't.
                 handled_event = await process_next(sessionmaker, clock)
                 sent_email = await send_next_email(sessionmaker, clock, mailer, settings.mail_from)
-                busy = handled_event or sent_email
+                moved_shipment = await advance_shipment(sessionmaker, clock)
+                busy = handled_event or sent_email or moved_shipment
             except Exception:
                 # Database down, for example: keep the process up and try again shortly.
                 log.exception("worker_iteration_failed")

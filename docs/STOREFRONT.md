@@ -220,8 +220,14 @@ pending ─► processing ─► shipped ─► delivered
    └─► canceled
 ```
 A box can be canceled until it ships; after that, money goes back through the order. Flowers take
-the same path ("shipped": the florist's van left). The worker decides when to move, on the sim
-clock with per-country transit times.
+the same path ("shipped": the florist's van left).
+
+The worker decides when to move (`fulfillment.py`), on the injected clock. Paying the order makes
+its shipments due (`next_move_at`); an unpaid order's never are, and a declined or replaced
+order's are canceled. A parcel is packed for a day, then takes the country's `transit_days`;
+flowers go out at 08:00 UTC on their date and arrive at 12:00. Each move is stamped with the time
+it was due, not when the worker got to it (ADR-0020), so the history is the same at any replay
+speed.
 **Gift card states:** `pending` (order in review) → `scheduled` → `issued` → `partially_redeemed`
 → `redeemed`, or `voided`.
 
@@ -299,7 +305,7 @@ dates all use it too.
 | `voice_messages` | id, user_id, object_key, duration_s, content_type, status (`uploaded`/`valid`/`rejected`) | Checked by the worker |
 | `orders` | id, user_id, cart_id, subtotal_cents, shipping_cents, discount_cents, gift_card_cents, total_cents, card_amount_cents, currency, status, is_gift, promo_code, device_id, ip, created_at | |
 | `order_items` | id, order_id, product_id, quantity, unit_price_cents, personalization, voice_message_id, shipment_id | Price snapshot |
-| `shipments` | id, order_id, recipient_name, address (snapshot), address_hash, country, is_gift, gift_message, hide_prices, delivery_date, method, status, shipped_at, delivered_at | Up to two per order. S2 has the address snapshot, `shipping_cents` and `status`; S3 adds the gift and delivery columns. Items reach their shipment by a composite FK, so a shipment always belongs to the item's own order |
+| `shipments` | id, order_id, recipient_name, address (snapshot), address_hash, country, shipping_cents, kind (`parcel`/`flowers`), delivery_date (flowers only), is_gift, gift_message, hide_prices, status, next_move_at, shipped_at, delivered_at | Up to two per order (ADR-0019). `next_move_at` is the worker's queue. Items reach their shipment by a composite FK, so a shipment always belongs to the item's own order |
 | `gift_cards` | id, code_hash, code_last4, initial_cents, balance_cents, purchaser_order_id, recipient_email_hash, send_at, status | Codes stored hashed, shown once |
 | `gift_card_ledger` | gift_card_id, order_id, amount_cents, type (`reserve`/`spend`/`release`/`void`), at | Balance = sum of ledger; never update balances in place |
 | `payments` | id, order_id (unique), provider, provider_payment_id, status, amount_cents, currency, card_brand, card_country, card_funding, card_fingerprint_hash, decline_code, created_at, captured_at | No card numbers, ever. One per order: a declined order is never retried, the customer checks out again (ADR-0011). Fingerprint stored as a keyed hash. `decline_code` is never shown to the customer |
