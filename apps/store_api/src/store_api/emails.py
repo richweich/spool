@@ -12,6 +12,7 @@ Locally every message goes to Mailpit, which catches it and sends nothing on.
 import asyncio
 import smtplib
 import uuid
+from dataclasses import dataclass
 from datetime import datetime
 from email.message import EmailMessage
 from email.utils import format_datetime
@@ -93,7 +94,7 @@ async def order_confirmation(
         totals.append((f"Discount ({order.promo_code})", "-" + money(order.discount_cents)))
     totals.append(("Shipping", money(order.shipping_cents)))
     total = ("Total", money(order.total_cents))
-    addresses = [_address_lines(shipment) for shipment in shipments]
+    addresses = [_destination(shipment) for shipment in shipments]
 
     message = EmailMessage()
     message["Subject"] = f"Your Spool order {number} is confirmed"
@@ -108,13 +109,28 @@ async def order_confirmation(
     return message
 
 
-def _address_lines(shipment: Shipment) -> list[str]:
+@dataclass(frozen=True)
+class Destination:
+    """Where one shipment goes, as the email shows it."""
+
+    heading: str  # "Shipping to", or "A gift for" when it goes to someone else
+    lines: list[str]
+    gift_message: str | None = None
+    hide_prices: bool = False
+
+
+def _destination(shipment: Shipment) -> Destination:
     city = " ".join(
         part for part in (f"{shipment.city},", shipment.region, shipment.postal_code) if part
     )
     lines = [shipment.recipient_name, shipment.line1, shipment.line2, city]
     lines.append(_COUNTRY_NAMES.get(shipment.country, shipment.country))
-    return [line for line in lines if line]
+    return Destination(
+        heading="A gift for" if shipment.is_gift else "Shipping to",
+        lines=[line for line in lines if line],
+        gift_message=shipment.gift_message,
+        hide_prices=shipment.hide_prices,
+    )
 
 
 Row = tuple[str, str]
@@ -126,7 +142,7 @@ def _text(
     lines: list[Row],
     totals: list[Row],
     total: Row,
-    addresses: list[list[str]],
+    addresses: list[Destination],
 ) -> str:
     width = max(len(label) for label, _ in [*lines, *totals, total]) + 4
 
@@ -144,7 +160,15 @@ def _text(
         row(*total),
     ]
     for address in addresses:
-        parts += ["", "Shipping to:", *address]
+        parts += ["", f"{address.heading}:", *address.lines]
+        if address.gift_message:
+            parts += [
+                "",
+                "Your message:",
+                *(f"  {line}" for line in address.gift_message.split("\n")),
+            ]
+        if address.hide_prices:
+            parts += ["", "Prices are left off the packing slip."]
     parts += ["", TAGLINE, "Spool"]
     return "\n".join(parts) + "\n"
 
@@ -155,7 +179,7 @@ def _html(
     lines: list[Row],
     totals: list[Row],
     total: Row,
-    addresses: list[list[str]],
+    addresses: list[Destination],
 ) -> str:
     def row(label: str, amount: str, *, muted: bool = False, strong: bool = False) -> str:
         color = _MUTED if muted else _INK
@@ -168,11 +192,28 @@ def _html(
             f'<td style="{cell}text-align:right;white-space:nowrap;">{escape(amount)}</td></tr>'
         )
 
-    shipping = "".join(
-        f'<p style="margin:24px 0 4px;color:{_MUTED};font-size:13px;">Shipping to</p>'
-        f'<p style="margin:0;line-height:1.5;">{"<br>".join(escape(line) for line in address)}</p>'
-        for address in addresses
-    )
+    def destination(address: Destination) -> str:
+        html = (
+            f'<p style="margin:24px 0 4px;color:{_MUTED};font-size:13px;">'
+            f"{escape(address.heading)}</p>"
+            f'<p style="margin:0;line-height:1.5;">'
+            f"{'<br>'.join(escape(line) for line in address.lines)}</p>"
+        )
+        if address.gift_message:
+            message = "<br>".join(escape(line) for line in address.gift_message.split("\n"))
+            html += (
+                f'<p style="margin:16px 0 4px;color:{_MUTED};font-size:13px;">Your message</p>'
+                f'<p style="margin:0;padding:2px 0 2px 12px;border-left:2px solid {_LINE};'
+                f'font-family:{_SERIF};font-style:italic;line-height:1.5;">{message}</p>'
+            )
+        if address.hide_prices:
+            html += (
+                f'<p style="margin:12px 0 0;color:{_MUTED};font-size:13px;">'
+                "Prices are left off the packing slip.</p>"
+            )
+        return html
+
+    shipping = "".join(destination(address) for address in addresses)
     return f"""\
 <!doctype html>
 <html lang="en">

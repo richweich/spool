@@ -48,7 +48,7 @@ async function pay(page: Page, card: string): Promise<void> {
   await page.getByRole("button", { name: "Place order · $40" }).click();
 }
 
-type MailpitMessage = { Subject: string; To: { Address: string }[] };
+type MailpitMessage = { ID: string; Subject: string; To: { Address: string }[] };
 
 async function emailsTo(request: APIRequestContext, address: string): Promise<MailpitMessage[]> {
   const response = await request.get(`${MAILPIT}/api/v1/search`, {
@@ -132,4 +132,41 @@ test("after a lost answer, trying again finds the order paid and charges nothing
   await expect
     .poll(async () => (await emailsTo(request, email)).map((m) => m.Subject), { timeout: 15_000 })
     .toEqual([`Your Spool order ${number} is confirmed`]);
+});
+
+test("a gift goes to someone else with a message, and the email says so", async ({
+  page,
+  request,
+}) => {
+  const email = await signUp(page);
+  await page.goto(PRODUCT);
+  await page.getByRole("button", { name: "Add to cart" }).click();
+  await expect(page.getByRole("link", { name: "Cart, 1 item" })).toBeVisible();
+
+  await page.goto("/checkout");
+  await page.getByRole("radio", { name: /A gift for someone else/ }).check();
+  await expect(page.getByRole("heading", { name: "Their address" })).toBeVisible();
+  await page.getByLabel("Recipient's full name").fill("Sam Rivera");
+  await page.getByLabel("Address", { exact: true }).fill("12 Rose St.");
+  await page.getByLabel("City").fill("Quezon City");
+  await page.getByLabel("Postal code").fill("1100");
+  await page.getByLabel("Country").selectOption({ label: "Philippines" });
+  await page.getByRole("button", { name: "Save address" }).click();
+  await page.getByLabel("Message for the card (optional)").fill("Happy anniversary!\nSee you soon");
+  // $22 + $22 shipping to the Philippines (ADR-0010).
+  await page.getByLabel("Test card").selectOption({ label: "Visa - pays" });
+  await page.getByRole("button", { name: "Place order · $44" }).click();
+
+  const placed = page.getByRole("main").getByRole("status");
+  await expect(placed.getByRole("heading")).toHaveText("Thank you, your order is placed.");
+  await expect(placed).toContainText("We'll send it to Sam Rivera as a gift.");
+
+  // The buyer's confirmation says where the gift goes, with the message as written.
+  await expect.poll(async () => (await emailsTo(request, email)).length, { timeout: 15_000 }).toBe(1);
+  const [message] = await emailsTo(request, email);
+  const raw = await (await request.get(`${MAILPIT}/view/${message?.ID}.txt`)).text();
+  const text = raw.replaceAll("\r\n", "\n"); // email lines end in CRLF
+  expect(text).toContain("A gift for:\nSam Rivera");
+  expect(text).toContain("Your message:\n  Happy anniversary!\n  See you soon");
+  expect(text).toContain("Prices are left off the packing slip.");
 });

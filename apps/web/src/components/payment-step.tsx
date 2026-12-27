@@ -17,17 +17,25 @@ import { formatPrice } from "@/lib/money";
 
 type PaymentsConfig = components["schemas"]["PaymentsConfig"];
 type Quote = components["schemas"]["Quote"];
+/** What checkout sends for a gift (store-api checkout_api.Gift); null when it's for me. */
+export type Gift = components["schemas"]["Gift"];
 
-/** An order that left checkout: paid, or waiting for the bank (3D Secure). */
-export type Placed = { orderId: string; status: "paid" | "requires_action"; totalCents: number };
+/** An order that left checkout: paid, or waiting for the bank (3D Secure). `giftFor`: the
+ * recipient's name, when it was sent as a gift. */
+export type Placed = {
+  orderId: string;
+  status: "paid" | "requires_action";
+  totalCents: number;
+  giftFor?: string;
+};
+
+/** The order a "Place order" created; kept in case its answer was lost but it got paid. */
+type Attempt = Omit<Placed, "status">;
 
 type Outcome =
   | { kind: "placed"; placed: Placed }
-  | { kind: "action"; orderId: string; clientSecret: string }
+  | { kind: "action"; attempt: Attempt; clientSecret: string }
   | { kind: "failed"; message: string; totalChanged?: boolean };
-
-/** The order the last "Place order" created, in case its answer was lost but it got paid. */
-type Attempt = { orderId: string; totalCents: number };
 
 // The fake provider's tokens (store-api payments.FAKE_TOKENS): local dev and tests, no Stripe.
 const FAKE_CARDS = [
@@ -61,23 +69,30 @@ async function placeOrder(
   addressId: string,
   quote: Quote,
   token: string,
+  gift: Gift | null,
   attempt: { current: Attempt | null },
 ): Promise<Outcome> {
   try {
     const checkout = await api.POST("/api/cart/checkout", {
-      body: { address_id: addressId, expected_total_cents: quote.total_cents },
+      body: { address_id: addressId, expected_total_cents: quote.total_cents, gift },
     });
     if (!checkout.data) {
-      const code = (checkout.error as { error?: { code?: string } } | undefined)?.error?.code;
-      if (code === "order_paid" && attempt.current) {
-        const { orderId, totalCents } = attempt.current;
-        return { kind: "placed", placed: { orderId, status: "paid", totalCents } };
+      const detail = (checkout.error as { error?: CheckoutError } | undefined)?.error;
+      if (detail?.code === "order_paid" && attempt.current) {
+        return { kind: "placed", placed: { ...attempt.current, status: "paid" } };
       }
-      const totalChanged = code === "total_changed";
+      // The gift message is the one field the customer types here: say what's wrong with it.
+      const giftMessage = detail?.fields?.find((f) => f.field === "gift.message")?.message;
+      if (giftMessage) return { kind: "failed", message: `Gift message: ${giftMessage}` };
+      const totalChanged = detail?.code === "total_changed";
       return { kind: "failed", message: errorMessage(checkout.error), totalChanged };
     }
     const order = checkout.data;
-    attempt.current = { orderId: order.id, totalCents: order.total_cents };
+    attempt.current = {
+      orderId: order.id,
+      totalCents: order.total_cents,
+      giftFor: order.gift ? order.ship_to.name : undefined,
+    };
     const { data, error } = await api.POST("/api/orders/{order_id}/pay", {
       params: { path: { order_id: order.id } },
       body: { confirmation_token: token },
@@ -85,12 +100,9 @@ async function placeOrder(
     if (!data) return { kind: "failed", message: errorMessage(error) };
     switch (data.status) {
       case "paid":
-        return {
-          kind: "placed",
-          placed: { orderId: order.id, status: "paid", totalCents: order.total_cents },
-        };
+        return { kind: "placed", placed: { ...attempt.current, status: "paid" } };
       case "requires_action":
-        return { kind: "action", orderId: order.id, clientSecret: data.client_secret ?? "" };
+        return { kind: "action", attempt: attempt.current, clientSecret: data.client_secret ?? "" };
       case "declined":
         return { kind: "failed", message: data.message };
     }
@@ -99,9 +111,12 @@ async function placeOrder(
   }
 }
 
+type CheckoutError = { code?: string; fields?: { field: string; message: string }[] };
+
 type StepProps = {
   addressId: string | null;
   quote: Quote | undefined;
+  gift: Gift | null;
   onPlaced: (placed: Placed) => void;
   /** The server's total moved since the quote: show the new one before trying again. The
    * message is kept by the page, since the form unmounts while the new quote loads. */
@@ -237,8 +252,8 @@ function settle(outcome: Exclude<Outcome, { kind: "action" }>, props: FormProps)
   return outcome.message;
 }
 
-function waitingForBank(orderId: string, quote: Quote): Placed {
-  return { orderId, status: "requires_action", totalCents: quote.total_cents };
+function waitingForBank(attempt: Attempt): Placed {
+  return { ...attempt, status: "requires_action" };
 }
 
 function StripeCardForm(props: FormProps) {
@@ -271,6 +286,7 @@ function StripeCardForm(props: FormProps) {
       props.addressId,
       props.quote,
       created.confirmationToken.id,
+      props.gift,
       attempt,
     );
     if (outcome.kind === "action") {
@@ -284,7 +300,7 @@ function StripeCardForm(props: FormProps) {
         setPending(false);
         return;
       }
-      props.onPlaced(waitingForBank(outcome.orderId, props.quote));
+      props.onPlaced(waitingForBank(outcome.attempt));
       return;
     }
     const message = settle(outcome, props);
@@ -334,10 +350,10 @@ function FakeCardForm(props: FormProps) {
     setPending(true);
     setError(null);
     props.onAttempt();
-    const outcome = await placeOrder(props.addressId, props.quote, token, attempt);
+    const outcome = await placeOrder(props.addressId, props.quote, token, props.gift, attempt);
     if (outcome.kind === "action") {
       // No bank to ask in fake mode: the order waits in requires_action like a real 3DS one.
-      props.onPlaced(waitingForBank(outcome.orderId, props.quote));
+      props.onPlaced(waitingForBank(outcome.attempt));
       return;
     }
     const message = settle(outcome, props);

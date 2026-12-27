@@ -116,6 +116,9 @@ class ShipmentOut(BaseModel):
     postal_code: str
     country: str
     shipping_cents: int
+    is_gift: bool
+    gift_message: str | None
+    hide_prices: bool
 
 
 class OrderDetailOut(BaseModel):

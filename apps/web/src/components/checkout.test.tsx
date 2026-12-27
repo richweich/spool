@@ -200,10 +200,64 @@ describe("CheckoutView", () => {
       expect(await server.to("/api/cart/checkout")[0]?.json()).toEqual({
         address_id: MANILA.id,
         expected_total_cents: 5200,
+        gift: null,
       });
       expect(await server.to(PAY)[0]?.json()).toEqual({ confirmation_token: "fake_visa" });
       // The paid cart is closed: the header badge asks for the new, empty one.
       expect(server.to("/api/cart").length).toBeGreaterThan(1);
+    });
+
+    it("sends a gift with its message, and says who it goes to", async () => {
+      const server = shop(
+        () =>
+          json({ order_id: ORDER_ID, status: "paid", client_secret: null, message: "Order placed." }),
+        () => json({ ...ORDER, gift: { message: "Happy birthday!", hide_prices: true } }, 201),
+      );
+      const { user } = renderPage(<CheckoutView />);
+
+      expect(await screen.findByRole("heading", { name: "Ship to" })).toBeTruthy();
+      await user.click(screen.getByRole("radio", { name: /A gift for someone else/ }));
+      expect(screen.getByRole("heading", { name: "Their address" })).toBeTruthy();
+      const message = screen.getByLabelText("Message for the card (optional)");
+      await user.type(message, "Happy birthday!");
+      expect(screen.getByText("15/250")).toBeTruthy();
+      expect(screen.getByLabelText("Leave prices off the packing slip")).toHaveProperty(
+        "checked",
+        true,
+      );
+      await user.click(await placeOrder());
+
+      expect(await screen.findByText(`We'll send it to ${MANILA.name} as a gift.`)).toBeTruthy();
+      expect(await server.to("/api/cart/checkout")[0]?.json()).toEqual({
+        address_id: MANILA.id,
+        expected_total_cents: 5200,
+        gift: { message: "Happy birthday!", hide_prices: true },
+      });
+    });
+
+    it("says what's wrong with a gift message the store won't keep", async () => {
+      const server = shop(
+        () => json({}),
+        () =>
+          json(
+            {
+              error: {
+                code: "validation_failed",
+                message: "Some fields are invalid.",
+                fields: [{ field: "gift.message", message: "Keep it to 6 lines." }],
+              },
+            },
+            422,
+          ),
+      );
+      const { user } = renderPage(<CheckoutView />);
+      await user.click(await screen.findByRole("radio", { name: /A gift for someone else/ }));
+
+      await user.click(await placeOrder());
+
+      const form = within(screen.getByRole("form", { name: "Payment" }));
+      expect((await form.findByRole("alert")).textContent).toBe("Gift message: Keep it to 6 lines.");
+      expect(server.to(PAY)).toHaveLength(0);
     });
 
     it("shows the decline and keeps the form for another card", async () => {

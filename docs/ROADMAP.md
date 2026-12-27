@@ -111,7 +111,7 @@ idempotency keys, order state machines, price snapshots, PCI scope.
 ## Phase S3 — Gifting (2 weeks)
 **Concepts:** modeling one-to-many fulfillment, snapshots vs references, scheduled work on a
 clock, presigned uploads, validating untrusted files.
-- [ ] "Who is this for?" checkout step: me / someone else; recipient, gift message, hide prices
+- [x] "Who is this for?" checkout step: me / someone else; recipient, gift message, hide prices (recipient from the address book; message cleaned by `text.clean_text`; shown in the confirmation email)
 - [ ] `shipments` table; order items assigned to shipments; flower delivery dates with country rules
 - [ ] Fulfillment simulator in the worker: per-country transit times on the injected `Clock`
 - [ ] Engraving personalization with validation

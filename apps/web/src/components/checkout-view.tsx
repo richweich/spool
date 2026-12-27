@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
+import { Textarea } from "@/components/ui/textarea";
 import { PaymentStep, type Placed } from "@/components/payment-step";
 import { api } from "@/lib/api/client";
 import { errorMessage, UNREACHABLE } from "@/lib/api/errors";
@@ -163,6 +164,9 @@ function OrderPlaced({
     <div className="flex max-w-lg flex-col items-start gap-4" role="status">
       <h2 className="text-2xl font-semibold">{copy.title}</h2>
       <p className="text-muted-foreground">{copy.body(formatPrice(placed.totalCents))}</p>
+      {placed.giftFor && shown !== "declined" && (
+        <p className="text-muted-foreground">{`We'll send it to ${placed.giftFor} as a gift.`}</p>
+      )}
       <p className="text-sm text-muted-foreground">
         Order <span className="font-mono">{placed.orderId.slice(0, 8)}</span>
       </p>
@@ -205,6 +209,12 @@ function Failed({ what }: { what: string }) {
 
 type QuoteState = { addressId: string; basis: Cart; quote?: Quote; error?: string };
 
+/** "Who is this for?": null for me, or the gift's card and packing slip. */
+type GiftChoice = { message: string; hidePrices: boolean } | null;
+
+/** Mirrors store-api's GIFT_MESSAGE_MAX; the server checks again (and counts lines). */
+export const GIFT_MESSAGE_MAX = 250;
+
 function Checkout({
   cart,
   onPlaced,
@@ -220,6 +230,7 @@ function Checkout({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [quoted, setQuoted] = useState<QuoteState | null>(null);
+  const [gift, setGift] = useState<GiftChoice>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -268,46 +279,51 @@ function Checkout({
     // Phones: address, summary, payment, so the total shows before the button. Wide screens:
     // address and payment on the left, the summary beside them.
     <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_22rem] lg:items-start">
-      <section className="flex min-w-0 flex-col gap-5" aria-labelledby="ship-to">
-        <h2 id="ship-to" className="text-xl font-semibold">
-          Ship to
-        </h2>
-        {addresses.status === "loading" && <AddressesSkeleton />}
-        {addresses.status === "error" && <Failed what="your addresses" />}
-        {addresses.status === "ready" && saved.length > 0 && (
-          <fieldset className="flex flex-col gap-3">
-            <legend className="sr-only">Saved addresses</legend>
-            {saved.map((address) => (
-              <label
-                key={address.id}
-                className="flex cursor-pointer gap-3 rounded-lg border p-4 transition-colors hover:bg-muted/50 has-[:checked]:border-primary has-[:checked]:bg-muted/40 has-[:focus-visible]:ring-[3px] has-[:focus-visible]:ring-ring/50"
-              >
-                <input
-                  type="radio"
-                  name="address"
-                  value={address.id}
-                  checked={address.id === addressId}
-                  onChange={() => setSelectedId(address.id)}
-                  className="mt-1 size-4 shrink-0 accent-primary"
-                />
-                <AddressLines address={address} country={countryName(address.country)} />
-              </label>
+      <div className="flex min-w-0 flex-col gap-10">
+        <WhoFor gift={gift} onChange={setGift} />
+        <section className="flex min-w-0 flex-col gap-5" aria-labelledby="ship-to">
+          <h2 id="ship-to" className="text-xl font-semibold">
+            {gift ? "Their address" : "Ship to"}
+          </h2>
+          {addresses.status === "loading" && <AddressesSkeleton />}
+          {addresses.status === "error" && <Failed what="your addresses" />}
+          {addresses.status === "ready" && saved.length > 0 && (
+            <fieldset className="flex flex-col gap-3">
+              <legend className="sr-only">Saved addresses</legend>
+              {saved.map((address) => (
+                <label
+                  key={address.id}
+                  className="flex cursor-pointer gap-3 rounded-lg border p-4 transition-colors hover:bg-muted/50 has-[:checked]:border-primary has-[:checked]:bg-muted/40 has-[:focus-visible]:ring-[3px] has-[:focus-visible]:ring-ring/50"
+                >
+                  <input
+                    type="radio"
+                    name="address"
+                    value={address.id}
+                    checked={address.id === addressId}
+                    onChange={() => setSelectedId(address.id)}
+                    className="mt-1 size-4 shrink-0 accent-primary"
+                  />
+                  <AddressLines address={address} country={countryName(address.country)} />
+                </label>
+              ))}
+            </fieldset>
+          )}
+          {addresses.status === "ready" &&
+            (adding || saved.length === 0 ? (
+              <AddressForm
+                countries={countries.status === "ready" ? countries.data : []}
+                forGift={!!gift}
+                onSaved={onSaved}
+                onCancel={saved.length > 0 ? () => setAdding(false) : undefined}
+              />
+            ) : (
+              <Button variant="outline" className="self-start" onClick={() => setAdding(true)}>
+                Add a new address
+              </Button>
             ))}
-          </fieldset>
-        )}
-        {addresses.status === "ready" &&
-          (adding || saved.length === 0 ? (
-            <AddressForm
-              countries={countries.status === "ready" ? countries.data : []}
-              onSaved={onSaved}
-              onCancel={saved.length > 0 ? () => setAdding(false) : undefined}
-            />
-          ) : (
-            <Button variant="outline" className="self-start" onClick={() => setAdding(true)}>
-              Add a new address
-            </Button>
-          ))}
-      </section>
+        </section>
+        {gift && <GiftCard gift={gift} onChange={setGift} />}
+      </div>
       <div className="lg:col-start-2 lg:row-span-2 lg:row-start-1">
         <OrderSummary
           cart={cart}
@@ -318,6 +334,7 @@ function Checkout({
       <PaymentStep
         addressId={addressId}
         quote={current?.quote}
+        gift={gift && { message: gift.message || null, hide_prices: gift.hidePrices }}
         onPlaced={onPlaced}
         onTotalChanged={(message) => {
           setNotice(message);
@@ -327,6 +344,92 @@ function Checkout({
         onAttempt={() => setNotice(null)}
       />
     </div>
+  );
+}
+
+const CHOICE =
+  "flex cursor-pointer gap-3 rounded-lg border p-4 transition-colors hover:bg-muted/50 has-[:checked]:border-primary has-[:checked]:bg-muted/40 has-[:focus-visible]:ring-[3px] has-[:focus-visible]:ring-ring/50";
+
+/** Checkout, step one: for me, or a gift for someone else. */
+function WhoFor({ gift, onChange }: { gift: GiftChoice; onChange: (gift: GiftChoice) => void }) {
+  const options = [
+    { value: "me", title: "For me", detail: "Ship it to my address." },
+    {
+      value: "gift",
+      title: "A gift for someone else",
+      detail: "Add a message for the card, and leave prices off the packing slip.",
+    },
+  ] as const;
+  return (
+    <fieldset className="flex min-w-0 flex-col gap-5">
+      <legend className="mb-5 text-xl font-semibold">Who is this for?</legend>
+      <div className="grid gap-3 sm:grid-cols-2">
+        {options.map((option) => (
+          <label key={option.value} className={CHOICE}>
+            <input
+              type="radio"
+              name="who-for"
+              value={option.value}
+              checked={(option.value === "gift") === !!gift}
+              onChange={() =>
+                onChange(option.value === "gift" ? (gift ?? { message: "", hidePrices: true }) : null)
+              }
+              className="mt-1 size-4 shrink-0 accent-primary"
+            />
+            <span className="flex min-w-0 flex-col text-sm">
+              <span className="font-medium">{option.title}</span>
+              <span className="text-muted-foreground">{option.detail}</span>
+            </span>
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
+
+/** The gift's card and packing slip. */
+function GiftCard({
+  gift,
+  onChange,
+}: {
+  gift: NonNullable<GiftChoice>;
+  onChange: (gift: GiftChoice) => void;
+}) {
+  const messageId = useId();
+  const countId = useId();
+  const hideId = useId();
+  return (
+    <section className="flex min-w-0 flex-col gap-5" aria-labelledby={`${messageId}-heading`}>
+      <h2 id={`${messageId}-heading`} className="text-xl font-semibold">
+        Gift message
+      </h2>
+      <div className="flex flex-col gap-2">
+        <Label htmlFor={messageId}>Message for the card (optional)</Label>
+        <Textarea
+          id={messageId}
+          value={gift.message}
+          maxLength={GIFT_MESSAGE_MAX}
+          rows={4}
+          aria-describedby={countId}
+          onChange={(event) => onChange({ ...gift, message: event.target.value })}
+        />
+        <p id={countId} className="self-end text-xs text-muted-foreground tabular-nums">
+          {`${gift.message.length}/${GIFT_MESSAGE_MAX}`}
+        </p>
+      </div>
+      <div className="flex items-start gap-3">
+        <input
+          id={hideId}
+          type="checkbox"
+          checked={gift.hidePrices}
+          onChange={(event) => onChange({ ...gift, hidePrices: event.target.checked })}
+          className="mt-0.5 size-4 shrink-0 accent-primary"
+        />
+        <Label htmlFor={hideId} className="font-normal">
+          Leave prices off the packing slip
+        </Label>
+      </div>
+    </section>
   );
 }
 
@@ -366,10 +469,13 @@ const FIELDS = [
 
 function AddressForm({
   countries,
+  forGift,
   onSaved,
   onCancel,
 }: {
   countries: Country[];
+  /** The address is the recipient's: say whose name goes on the box. */
+  forGift: boolean;
   onSaved: (address: Address) => void;
   onCancel?: () => void;
 }) {
@@ -424,7 +530,9 @@ function AddressForm({
                 : "flex flex-col gap-2"
             }
           >
-            <Label htmlFor={`${formId}-${f.name}`}>{f.label}</Label>
+            <Label htmlFor={`${formId}-${f.name}`}>
+              {forGift && f.name === "name" ? "Recipient's full name" : f.label}
+            </Label>
             <Input
               id={`${formId}-${f.name}`}
               name={f.name}

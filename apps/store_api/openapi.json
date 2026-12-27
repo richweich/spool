@@ -2105,6 +2105,16 @@
             "type": "integer",
             "minimum": 0.0,
             "title": "Expected Total Cents"
+          },
+          "gift": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Gift"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -2204,6 +2214,30 @@
           "error"
         ],
         "title": "ErrorResponse"
+      },
+      "Gift": {
+        "properties": {
+          "message": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "hide_prices": {
+            "type": "boolean",
+            "title": "Hide Prices",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "Gift",
+        "description": "Sent to someone else: the address is theirs (saved in the buyer's address book, so a\npartner abroad is picked again next time), with a card and a packing slip without prices."
       },
       "LoginRequest": {
         "properties": {
@@ -2377,6 +2411,16 @@
           "ship_to": {
             "$ref": "#/components/schemas/AddressOut"
           },
+          "gift": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Gift"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "subtotal_cents": {
             "type": "integer",
             "title": "Subtotal Cents"
@@ -2415,6 +2459,7 @@
           "status",
           "items",
           "ship_to",
+          "gift",
           "subtotal_cents",
           "promo_code",
           "discount_cents",
@@ -2777,6 +2822,25 @@
           "shipping_cents": {
             "type": "integer",
             "title": "Shipping Cents"
+          },
+          "is_gift": {
+            "type": "boolean",
+            "title": "Is Gift"
+          },
+          "gift_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gift Message"
+          },
+          "hide_prices": {
+            "type": "boolean",
+            "title": "Hide Prices"
           }
         },
         "type": "object",
@@ -2790,7 +2854,10 @@
           "region",
           "postal_code",
           "country",
-          "shipping_cents"
+          "shipping_cents",
+          "is_gift",
+          "gift_message",
+          "hide_prices"
         ],
         "title": "ShipmentOut",
         "description": "Where one box goes, as copied at checkout (the saved address may have changed since)."
