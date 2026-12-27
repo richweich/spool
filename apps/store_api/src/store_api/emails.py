@@ -74,10 +74,15 @@ async def order_confirmation(
     ).one()
     items = (
         await db.execute(
-            select(OrderItem.quantity, OrderItem.unit_price_cents, Product.title)
+            select(
+                OrderItem.quantity,
+                OrderItem.unit_price_cents,
+                Product.title,
+                OrderItem.personalization,
+            )
             .join(Product, Product.id == OrderItem.product_id)
             .where(OrderItem.order_id == order_id)
-            .order_by(Product.title)
+            .order_by(Product.title, OrderItem.id)
         )
     ).all()
     shipments = (
@@ -88,7 +93,11 @@ async def order_confirmation(
 
     number = order_number(order.id)
     placed = f"{order.created_at:%B} {order.created_at.day}, {order.created_at.year}"
-    lines = [(f"{quantity} x {title}", money(quantity * price)) for quantity, price, title in items]
+    lines = []
+    for quantity, price, title, personalization in items:
+        lines.append((f"{quantity} x {title}", money(quantity * price)))
+        if personalization and personalization.get("engraving"):
+            lines.append((f"Engraved: {personalization['engraving']}", ""))
     totals = [("Subtotal", money(order.subtotal_cents))]
     if order.discount_cents:
         totals.append((f"Discount ({order.promo_code})", "-" + money(order.discount_cents)))
@@ -156,7 +165,7 @@ def _text(
     width = max(len(label) for label, _ in [*lines, *totals, total]) + 4
 
     def row(label: str, amount: str) -> str:
-        return f"{label:<{width}}{amount:>10}"
+        return f"{label:<{width}}{amount:>10}".rstrip()
 
     parts = [
         "Thank you for your order.",
@@ -254,7 +263,7 @@ Thank you for your order.</h1>
 Order <span style="font-family:Menlo, Consolas, monospace;">{escape(number)}</span>,
 placed {escape(placed)}</p>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="font-size:15px;">
-{"".join(row(*line) for line in lines)}
+{"".join(row(*line, muted=not line[1]) for line in lines)}
 <tr><td colspan="2" style="padding:8px 0 0;"></td></tr>
 {"".join(row(*line, muted=True) for line in totals)}
 <tr><td colspan="2" style="padding:6px 0 0;"></td></tr>

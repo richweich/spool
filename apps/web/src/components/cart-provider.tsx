@@ -31,7 +31,7 @@ const CartContext = createContext<{
    * it instead of making the change. Cleared by the next change that goes through. */
   notice: string | null;
   /** Each returns null on success, or the message to show. */
-  add: (productId: string, quantity?: number) => Promise<string | null>;
+  add: (productId: string, engraving?: string) => Promise<string | null>;
   setQuantity: (lineId: string, quantity: number) => Promise<string | null>;
   remove: (lineId: string) => Promise<string | null>;
   applyPromo: (code: string) => Promise<string | null>;
@@ -83,8 +83,12 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   );
 
   const add = useCallback(
-    (productId: string, quantity = 1) =>
-      apply(() => api.POST("/api/cart/items", { body: { product_id: productId, quantity } })),
+    (productId: string, engraving?: string) =>
+      apply(() =>
+        api.POST("/api/cart/items", {
+          body: { product_id: productId, quantity: 1, engraving: engraving || null },
+        }),
+      ),
     [apply],
   );
   const setQuantity = useCallback(

@@ -365,8 +365,9 @@ class CartItem(Base):
     # RESTRICT: products are deactivated, never deleted; checkout rejects inactive ones.
     product_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("products.id", ondelete="RESTRICT"))
     quantity: Mapped[int]
-    personalization: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
-    # voice_message_id arrives with the voice_messages table (S3).
+    # {"engraving": "..."}, or NULL. none_as_null: a plain line must be NULL and not the JSON
+    # value null, or it wouldn't collide with other plain lines of the product.
+    personalization: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
     added_at: Mapped[datetime]
 
 
@@ -475,6 +476,8 @@ class OrderItem(Base):
     shipment_id: Mapped[uuid.UUID | None]
     quantity: Mapped[int]
     unit_price_cents: Mapped[int]
+    # Copied from the cart line at checkout: what to engrave.
+    personalization: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
 
 
 PAYMENT_PROVIDERS = ("stripe", "fake")

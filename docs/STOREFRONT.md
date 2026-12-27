@@ -301,10 +301,10 @@ dates all use it too.
 | `products` | id, slug, title, description, category, price_cents, is_pair, personalization (`none`/`engraving`/`voice`), fulfillment (`ship`/`flowers`/`digital`), image, active | Rows come from `store-api-seed` (upsert by slug from `catalog.py`); never deleted, only deactivated |
 | `addresses` | id, user_id, name, line1, line2, city, region, postal_code, country, normalized_hash, created_at | Saved addresses; `normalized_hash` powers address-reuse features |
 | `carts` | id, user_id (nullable), guest_token_hash, status, promo_code, created_at, updated_at | One open cart per user or guest |
-| `cart_items` | cart_id, product_id, quantity, personalization (JSON), voice_message_id, added_at | |
+| `cart_items` | cart_id, product_id, quantity, personalization (JSON: `{"engraving": "..."}` or NULL), added_at | One line per product and personalization |
 | `voice_messages` | id, user_id, object_key, duration_s, content_type, status (`uploaded`/`valid`/`rejected`) | Checked by the worker |
 | `orders` | id, user_id, cart_id, subtotal_cents, shipping_cents, discount_cents, gift_card_cents, total_cents, card_amount_cents, currency, status, is_gift, promo_code, device_id, ip, created_at | |
-| `order_items` | id, order_id, product_id, quantity, unit_price_cents, personalization, voice_message_id, shipment_id | Price snapshot |
+| `order_items` | id, order_id, product_id, quantity, unit_price_cents, personalization, shipment_id | Price and engraving snapshot |
 | `shipments` | id, order_id, recipient_name, address (snapshot), address_hash, country, shipping_cents, kind (`parcel`/`flowers`), delivery_date (flowers only), is_gift, gift_message, hide_prices, status, next_move_at, shipped_at, delivered_at | Up to two per order (ADR-0019). `next_move_at` is the worker's queue. Items reach their shipment by a composite FK, so a shipment always belongs to the item's own order |
 | `gift_cards` | id, code_hash, code_last4, initial_cents, balance_cents, purchaser_order_id, recipient_email_hash, send_at, status | Codes stored hashed, shown once |
 | `gift_card_ledger` | gift_card_id, order_id, amount_cents, type (`reserve`/`spend`/`release`/`void`), at | Balance = sum of ledger; never update balances in place |
@@ -384,8 +384,8 @@ the submitted values.
 | GET | `/products?category=` | Public; active products, cheapest first |
 | GET | `/products/{slug}` | Public; includes personalization options and supported countries |
 | GET | `/cart` | Lines, subtotal, live promo and discount; shipping comes from `/cart/quote` |
-| POST | `/cart/items` | `{product_id, quantity, personalization?, voice_message_id?}` |
-| PATCH | `/cart/items/{item_id}` | Quantity or personalization; quantity 0 removes |
+| POST | `/cart/items` | `{product_id, quantity, engraving?}`: one line, up to 30 characters, no emoji (`text.clean_engraving`); refused with the reason |
+| PATCH | `/cart/items/{item_id}` | Quantity; 0 removes. To change an engraving: remove the line and add it again |
 | DELETE | `/cart/items/{item_id}` | |
 | PUT / DELETE | `/cart/promo` | `{code}` → applies it to the cart (one answer for unknown, expired, used up; failures rate-limited per IP) / removes it |
 | POST | `/uploads/voice-message` | Returns a presigned upload URL and a `voice_message_id`; max 30 s, 2 MB, audio types only |

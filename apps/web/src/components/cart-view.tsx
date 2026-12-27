@@ -170,6 +170,8 @@ function CartLineRow({ line }: { line: CartLine }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { product } = line;
+  // Two engravings of one product are two lines: say which one a button is for.
+  const name = line.engraving ? `${product.title} engraved ${line.engraving}` : product.title;
 
   async function run(change: () => Promise<string | null>) {
     setPending(true);
@@ -205,6 +207,9 @@ function CartLineRow({ line }: { line: CartLine }) {
             >
               {product.title}
             </Link>
+            {line.engraving && (
+              <p className="break-words text-sm">{`Engraved: ${line.engraving}`}</p>
+            )}
             <p className="text-sm text-muted-foreground">
               {line.available
                 ? `${formatPrice(product.price_cents)}${product.is_pair ? " for the pair" : ""}`
@@ -221,7 +226,7 @@ function CartLineRow({ line }: { line: CartLine }) {
               <Button
                 variant="ghost"
                 size="icon-sm"
-                aria-label={`One fewer ${product.title}`}
+                aria-label={`One fewer ${name}`}
                 disabled={pending || line.quantity <= 1}
                 onClick={() => run(() => setQuantity(line.id, line.quantity - 1))}
               >
@@ -233,7 +238,7 @@ function CartLineRow({ line }: { line: CartLine }) {
               <Button
                 variant="ghost"
                 size="icon-sm"
-                aria-label={`One more ${product.title}`}
+                aria-label={`One more ${name}`}
                 disabled={pending || line.quantity >= MAX_LINE_QUANTITY}
                 onClick={() => run(() => setQuantity(line.id, line.quantity + 1))}
               >
@@ -245,7 +250,7 @@ function CartLineRow({ line }: { line: CartLine }) {
             variant="link"
             size="sm"
             className="px-0 text-muted-foreground"
-            aria-label={`Remove ${product.title}`}
+            aria-label={`Remove ${name}`}
             disabled={pending}
             onClick={() => run(() => remove(line.id))}
           >

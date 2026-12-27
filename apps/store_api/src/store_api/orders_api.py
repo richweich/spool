@@ -169,6 +169,7 @@ async def get_order(order_id: uuid.UUID, db: Db, user: CurrentUser) -> OrderDeta
             OrderItemOut(
                 product_id=item.product_id,
                 title=title,
+                engraving=(item.personalization or {}).get("engraving"),
                 quantity=item.quantity,
                 unit_price_cents=item.unit_price_cents,
             )

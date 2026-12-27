@@ -609,7 +609,7 @@
           "cart"
         ],
         "summary": "Add Item",
-        "description": "Add a product. Adding one already in the cart raises that line's quantity instead.",
+        "description": "Add a product. Adding one already in the cart, with the same engraving, raises that line's\nquantity instead.",
         "operationId": "add_item_api_cart_items_post",
         "parameters": [
           {
@@ -665,6 +665,16 @@
                 }
               }
             }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
           },
           "404": {
             "content": {
@@ -1793,6 +1803,18 @@
             "minimum": 1.0,
             "title": "Quantity",
             "default": 1
+          },
+          "engraving": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Engraving"
           }
         },
         "type": "object",
@@ -1993,6 +2015,17 @@
           "product": {
             "$ref": "#/components/schemas/ProductSummary"
           },
+          "engraving": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Engraving"
+          },
           "quantity": {
             "type": "integer",
             "title": "Quantity"
@@ -2010,6 +2043,7 @@
         "required": [
           "id",
           "product",
+          "engraving",
           "quantity",
           "line_total_cents",
           "available"
@@ -2415,6 +2449,17 @@
             "type": "string",
             "title": "Title"
           },
+          "engraving": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Engraving"
+          },
           "quantity": {
             "type": "integer",
             "title": "Quantity"
@@ -2428,6 +2473,7 @@
         "required": [
           "product_id",
           "title",
+          "engraving",
           "quantity",
           "unit_price_cents"
         ],
