@@ -212,8 +212,16 @@ pending_payment ─► requires_action ─► paid
        └────► canceled (replaced by a new checkout; also from requires_action, ADR-0017)
 paid ─► partially_refunded | refunded | disputed
 ```
-**Shipment states:** `pending` → `on_hold` (in review) → `processing` → `shipped` → `delivered`,
-or `canceled`. The worker moves shipments forward on the sim clock with per-country transit times.
+**Shipment states** (`shipments.ALLOWED`; anything else is refused):
+```
+pending ─► processing ─► shipped ─► delivered
+   │            ▲  └────► canceled
+   ├─► on_hold ─┤  (in review: approved, or rejected ─► canceled)
+   └─► canceled
+```
+A box can be canceled until it ships; after that, money goes back through the order. Flowers take
+the same path ("shipped": the florist's van left). The worker decides when to move, on the sim
+clock with per-country transit times.
 **Gift card states:** `pending` (order in review) → `scheduled` → `issued` → `partially_redeemed`
 → `redeemed`, or `voided`.
 
