@@ -30,8 +30,10 @@ x-store-api: &store-api
     STORE_API_STRIPE_SECRET_KEY: ${STORE_STRIPE_SECRET_KEY:-}
     STORE_API_STRIPE_PUBLISHABLE_KEY: ${STORE_STRIPE_PUBLISHABLE_KEY:-}
     STORE_API_STRIPE_WEBHOOK_SECRET: ${STORE_STRIPE_WEBHOOK_SECRET:-}
-    # Same default as settings.py; `make e2e-up` raises it (every test signs up a new customer).
+    # Same defaults as settings.py; `make e2e-up` raises them (every test signs up a new customer
+    # and pays, all from one IP).
     STORE_API_SIGNUPS_PER_IP: ${STORE_SIGNUPS_PER_IP:-10}
+    STORE_API_PAY_ATTEMPTS_PER_IP: ${STORE_PAY_ATTEMPTS_PER_IP:-30}
     # The worker sends email here; Mailpit catches everything (UI on :8025).
     STORE_API_SMTP_HOST: mailpit
     STORE_API_SMTP_PORT: "1025"
