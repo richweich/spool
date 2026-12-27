@@ -37,10 +37,12 @@ stripe-listen: ## Forward Stripe sandbox events to the local store-api (leave it
 		--forward-to localhost:$${STORE_API_PORT:-8000}/webhooks/stripe
 
 # End-to-end tests (ADR-0014): the store with fake payments, so no Stripe keys and the same
-# result every run, and a signup limit that fits a test run's many new customers from one IP.
+# result every run, and signup and payment limits that fit a test run's many new customers from
+# one IP.
 # Shell variables beat .env, so this works whatever .env says. `make up PROFILE=store` goes back.
-e2e-up: .env ## Start the store for end-to-end tests (fake payments, signup limit raised)
-	STORE_PAYMENT_PROVIDER=fake STORE_SIGNUPS_PER_IP=1000 $(MAKE) up PROFILE=store
+e2e-up: .env ## Start the store for end-to-end tests (fake payments, per-IP limits raised)
+	STORE_PAYMENT_PROVIDER=fake STORE_SIGNUPS_PER_IP=1000 STORE_PAY_ATTEMPTS_PER_IP=1000 \
+		$(MAKE) up PROFILE=store
 
 e2e: ## Playwright end-to-end tests against the running store (start it with `make e2e-up`)
 	pnpm --dir apps/web exec playwright test

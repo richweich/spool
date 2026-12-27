@@ -32,6 +32,7 @@ from store_api.auth import CurrentUser
 from store_api.checkout_api import OrderItemOut
 from store_api.clock import Clock, get_clock
 from store_api.db import get_db
+from store_api.devices import device_id
 from store_api.errors import ApiError, ErrorResponse
 from store_api.hashing import keyed_hash, sha256_hex
 from store_api.models import (
@@ -44,6 +45,7 @@ from store_api.models import (
     Product,
     Shipment,
 )
+from store_api.net import client_ip
 from store_api.orders import settle
 from store_api.payments import (
     CardPreview,
@@ -52,6 +54,7 @@ from store_api.payments import (
     PaymentProviderUnavailable,
     PaymentStatus,
 )
+from store_api.ratelimit import Limit, RateLimiter
 from store_api.settings import Settings
 
 router = APIRouter(prefix="/api/orders", tags=["orders"])
@@ -198,6 +201,7 @@ async def get_order(order_id: uuid.UUID, db: Db, user: CurrentUser) -> OrderDeta
         401: {"model": ErrorResponse},
         404: {"model": ErrorResponse},
         409: {"model": ErrorResponse},
+        429: {"model": ErrorResponse},
         503: {"model": ErrorResponse},
     },
 )
@@ -228,6 +232,7 @@ async def pay(
             "invalid_idempotency_key",
             f"Idempotency-Key must be 1 to {IDEMPOTENCY_KEY_MAX_LENGTH} characters.",
         )
+    await _limit_attempts(request, user.id)
     request_hash = sha256_hex("\n".join([request.method, request.url.path, body.model_dump_json()]))
     now = clock.now()
     token = body.confirmation_token
@@ -310,6 +315,28 @@ async def pay(
         )
     await db.commit()
     return response
+
+
+async def _limit_attempts(request: Request, user_id: uuid.UUID) -> None:
+    """Card testing runs many stolen cards through this endpoint, so every attempt counts, per
+    customer, device and IP (a tester switches accounts, then clears cookies, then IPs). Counted
+    before any database work, like the login limits. While Redis is down the counts move into
+    this process instead of being skipped (ADR-0016)."""
+    settings: Settings = request.app.state.settings
+    ratelimiter: RateLimiter = request.app.state.ratelimiter
+    window = settings.pay_attempts_window_seconds
+    for limit, identifier in (
+        (Limit("pay_user", settings.pay_attempts_per_user, window, "local"), str(user_id)),
+        (
+            Limit("pay_device", settings.pay_attempts_per_device, window, "local"),
+            device_id(request),
+        ),
+        (
+            Limit("pay_ip", settings.pay_attempts_per_ip, window, "local"),
+            client_ip(request, settings.trusted_proxy_hops),
+        ),
+    ):
+        await ratelimiter.hit(limit, identifier)
 
 
 async def _payable_order(

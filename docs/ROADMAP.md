@@ -92,7 +92,7 @@ idempotency keys, order state machines, price snapshots, PCI scope.
   - [x] `StripeProvider` (sandbox keys only), `make stripe-check` against the real sandbox: 6/6 (#51)
   - [x] A retry after a Stripe timeout with a *different* card: was a 500 (`IdempotencyError`). Now (ADR-0015) the order's one PaymentIntent is created and saved as `pending` first, then confirmed; a retry confirms the same intent. Checked against the sandbox (`make stripe-check`, 10/10)
   - [x] Local Compose on `STORE_PAYMENT_PROVIDER=stripe`, and the web Payment Element (`GET /api/payments/config`, cards only, Link off)
-  - [ ] Rate-limit `/pay` per user, device and IP (STOREFRONT §4 step 5.1). Decide first: fail open or closed when Redis is down (card testing targets this endpoint)
+  - [x] Rate-limit `/pay` per user, device and IP (STOREFRONT §4 step 5.1): attempts counted in Redis; while Redis is down, in each API process's memory (ADR-0016)
   - [ ] Decide: cart edits after checkout. Paying closes the cart, including lines added after the order was created
 - [x] Webhooks: signature check, `webhook_events` idempotency, worker processing (`store-worker`); 3DS order paid via webhook, browser-checked
   - [x] The confirmation page learns the webhook's answer: `GET /api/orders/{id}`, polled every 2 s for up to a minute (paid, declined, or "your bank is slow")

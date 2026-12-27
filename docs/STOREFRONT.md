@@ -152,7 +152,8 @@ dedupe on `event_id`.
    typed here, not a wallet's funding source.
 4. On submit, Stripe.js creates a **ConfirmationToken**. Card details go to Stripe, not to us.
 5. `POST /orders/{id}/pay {confirmation_token}` — the store API:
-   1. Rate-limits by user, device, and IP.
+   1. Rate-limits attempts by user, device, and IP (10, 10, 30 per hour). While Redis is down
+      each API process counts in memory instead of skipping the check (ADR-0016).
    2. Reads the token's `payment_method_preview` (brand, country, funding, fingerprint; no card
       number) and builds the **risk request** (§7).
    3. Calls PayGuard `POST /decide` with a ~150 ms timeout.

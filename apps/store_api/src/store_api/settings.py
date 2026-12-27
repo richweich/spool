@@ -43,8 +43,8 @@ class Settings(BaseSettings):
     # `stripe listen --print-secret`; without it the endpoint refuses every event.
     stripe_webhook_secret: SecretStr | None = None
 
-    # Rate limits (fixed windows in Redis). If Redis is unreachable, requests are allowed
-    # (fail open) and counted in ratelimit_unavailable_total.
+    # Rate limits (fixed windows in Redis). If Redis is unreachable, login, signup and promo
+    # checks are allowed (fail open) and counted in ratelimit_unavailable_total.
     redis_url: str = "redis://localhost:6379/0"
     login_failures_per_email: int = 5
     login_failures_per_email_window_seconds: int = 15 * 60
@@ -55,6 +55,13 @@ class Settings(BaseSettings):
     # Wrong promo codes per IP: guessing codes is an enumeration attack, like guessing logins.
     promo_failures_per_ip: int = 10
     promo_failures_per_ip_window_seconds: int = 15 * 60
+    # Payment attempts: card testers run many stolen cards through /pay, so every attempt counts,
+    # per customer, device and IP. While Redis is down these are counted in each API process
+    # instead of being skipped (ADR-0016).
+    pay_attempts_per_user: int = 10
+    pay_attempts_per_device: int = 10
+    pay_attempts_per_ip: int = 30
+    pay_attempts_window_seconds: int = 60 * 60
     # X-Forwarded-For entries appended by proxies we control, counted from the right. With one
     # load balancer in front of the web app, the rightmost entry is the client it saw. Entries
     # further left were sent by the client and can be anything.

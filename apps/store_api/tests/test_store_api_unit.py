@@ -10,6 +10,7 @@ from pydantic import SecretStr
 
 from store_api.app import create_app
 from store_api.openapi import SCHEMA_PATH, render_schema
+from store_api.ratelimit import LocalCounters
 from store_api.settings import Settings
 
 
@@ -148,3 +149,45 @@ def test_openapi_documents_the_store_validation_error() -> None:
     assert signup_422["content"]["application/json"]["schema"] == {
         "$ref": "#/components/schemas/ValidationErrorResponse"
     }
+
+
+class Ticks:
+    """A clock for LocalCounters that moves only when told to."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def test_local_counters_count_a_fixed_window() -> None:
+    ticks = Ticks()
+    counters = LocalCounters(now=ticks)
+    assert counters.hit("k", 60) == (1, 60)
+    ticks.now += 59.5
+    assert counters.hit("k", 60) == (2, 1)  # same window: it ends 60 s after the first hit
+    assert counters.count("k") == (2, 1)  # reading doesn't count
+    ticks.now += 0.5
+    assert counters.count("k") == (0, 0)
+    assert counters.hit("k", 60) == (1, 60)  # a new window
+
+
+def test_local_counters_reset_forgets_a_key() -> None:
+    counters = LocalCounters(now=Ticks())
+    counters.hit("k", 60)
+    counters.reset("k")
+    assert counters.count("k") == (0, 0)
+
+
+def test_local_counters_stay_bounded_dropping_expired_windows_first() -> None:
+    ticks = Ticks()
+    counters = LocalCounters(max_keys=3, now=ticks)
+    counters.hit("short", 10)
+    counters.hit("old", 600)
+    counters.hit("new", 600)
+    ticks.now += 20  # "short" has expired
+    counters.hit("next", 600)
+    assert [counters.count(k)[0] for k in ("old", "new", "next")] == [1, 1, 1]
+    counters.hit("more", 600)  # nothing expired: the oldest window goes
+    assert [counters.count(k)[0] for k in ("old", "new", "next", "more")] == [0, 1, 1, 1]
