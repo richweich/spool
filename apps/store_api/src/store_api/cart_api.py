@@ -34,6 +34,8 @@ from store_api.errors import ApiError, ErrorResponse
 from store_api.hashing import sha256_hex
 from store_api.models import Address, Cart, CartItem, Product, User
 from store_api.net import client_ip
+from store_api.orders import cancel_unpaid_order
+from store_api.payments import PaymentProvider, Provider
 from store_api.ratelimit import Limit, RateLimiter
 from store_api.settings import Settings
 from store_api.shipping import shipping_cents
@@ -220,7 +222,11 @@ async def get_cart(
 
 @router.post(
     "/items",
-    responses={404: {"model": ErrorResponse}, 409: {"model": ErrorResponse}},
+    responses={
+        404: {"model": ErrorResponse},
+        409: {"model": ErrorResponse},
+        503: {"model": ErrorResponse},
+    },
 )
 async def add_item(
     body: AddItemRequest,
@@ -229,6 +235,7 @@ async def add_item(
     db: Db,
     clock: ClockDep,
     user: OptionalUser,
+    provider: Provider,
     cart_token: CartToken = None,
 ) -> CartOut:
     """Add a product. Adding one already in the cart raises that line's quantity instead."""
@@ -245,6 +252,7 @@ async def add_item(
 
     now = clock.now()
     cart_id = await _open_cart(db, owner, now)
+    await _before_change(db, provider, cart_id, now)
     line = insert(CartItem).values(
         cart_id=cart_id, product_id=product.id, quantity=body.quantity, added_at=now
     )
@@ -277,6 +285,17 @@ async def _remove_line(db: AsyncSession, cart_id: uuid.UUID, item_id: uuid.UUID)
     return removed is not None
 
 
+async def _before_change(
+    db: AsyncSession, provider: PaymentProvider, cart_id: uuid.UUID, now: datetime
+) -> None:
+    """Lock the cart, and cancel its order that isn't paid yet (ADR-0018): a live order always
+    matches its cart, so paying it can't close lines it never charged for. That order's payment
+    is canceled at the provider first, and if it turns out paid, the change is refused with
+    `order_paid` (ADR-0017). An order in review can't be canceled: `order_in_progress`."""
+    await db.execute(select(Cart.id).where(Cart.id == cart_id).with_for_update())
+    await cancel_unpaid_order(db, provider, cart_id, now)
+
+
 async def _touched(db: AsyncSession, cart_id: uuid.UUID, now: datetime) -> CartOut:
     """Record the change on the cart (cart age and activity are fraud features), commit, and
     answer with the new cart."""
@@ -285,25 +304,42 @@ async def _touched(db: AsyncSession, cart_id: uuid.UUID, now: datetime) -> CartO
     return await cart_view(db, cart_id, now)
 
 
+async def _has_line(db: AsyncSession, cart_id: uuid.UUID, item_id: uuid.UUID) -> bool:
+    found = await db.scalar(
+        select(CartItem.id).where(CartItem.id == item_id, CartItem.cart_id == cart_id)
+    )
+    return found is not None
+
+
 def _line_not_found() -> ApiError:
     return ApiError(404, "cart_item_not_found", "That item is no longer in your cart.")
 
 
-@router.patch("/items/{item_id}", responses={404: {"model": ErrorResponse}})
+@router.patch(
+    "/items/{item_id}",
+    responses={
+        404: {"model": ErrorResponse},
+        409: {"model": ErrorResponse},
+        503: {"model": ErrorResponse},
+    },
+)
 async def update_item(
     item_id: uuid.UUID,
     body: UpdateItemRequest,
     db: Db,
     clock: ClockDep,
     user: OptionalUser,
+    provider: Provider,
     cart_token: CartToken = None,
 ) -> CartOut:
     """Set a line's quantity; 0 removes it. Lines are looked up within the caller's own open
     cart, so another cart's line is a 404, the same as one that never existed."""
     owner = _owner(user, cart_token)
     cart_id = await find_open_cart(db, owner) if owner else None
-    if cart_id is None:
+    if cart_id is None or not await _has_line(db, cart_id, item_id):
         raise _line_not_found()
+    now = clock.now()
+    await _before_change(db, provider, cart_id, now)
     if body.quantity == 0:
         found = await _remove_line(db, cart_id, item_id)
     else:
@@ -315,14 +351,22 @@ async def update_item(
                 .returning(CartItem.id)
             )
         ) is not None
-    if not found:
+    if not found:  # removed by another request while this one waited for the lock
         raise _line_not_found()
-    return await _touched(db, cart_id, clock.now())
+    return await _touched(db, cart_id, now)
 
 
-@router.delete("/items/{item_id}")
+@router.delete(
+    "/items/{item_id}",
+    responses={409: {"model": ErrorResponse}, 503: {"model": ErrorResponse}},
+)
 async def remove_item(
-    item_id: uuid.UUID, db: Db, clock: ClockDep, user: OptionalUser, cart_token: CartToken = None
+    item_id: uuid.UUID,
+    db: Db,
+    clock: ClockDep,
+    user: OptionalUser,
+    provider: Provider,
+    cart_token: CartToken = None,
 ) -> CartOut:
     """Remove a line. Idempotent: removing a line that is already gone (a double click, a retry
     after a timeout) answers with the cart as it is, not an error."""
@@ -330,9 +374,13 @@ async def remove_item(
     cart_id = await find_open_cart(db, owner) if owner else None
     if cart_id is None:
         return _EMPTY
+    now = clock.now()
+    if not await _has_line(db, cart_id, item_id):  # nothing changes: the order stays
+        return await cart_view(db, cart_id, now)
+    await _before_change(db, provider, cart_id, now)
     if not await _remove_line(db, cart_id, item_id):
-        return await cart_view(db, cart_id, clock.now())
-    return await _touched(db, cart_id, clock.now())
+        return await cart_view(db, cart_id, now)
+    return await _touched(db, cart_id, now)
 
 
 def _promo_failures(request: Request) -> Limit:
@@ -350,6 +398,7 @@ def _promo_failures(request: Request) -> Limit:
         400: {"model": ErrorResponse},
         409: {"model": ErrorResponse},
         429: {"model": ErrorResponse},
+        503: {"model": ErrorResponse},
     },
 )
 async def apply_promo(
@@ -358,6 +407,7 @@ async def apply_promo(
     db: Db,
     clock: ClockDep,
     user: OptionalUser,
+    provider: Provider,
     cart_token: CartToken = None,
 ) -> CartOut:
     """Apply a promo code to the cart, replacing any code it had. Unknown, expired and used-up
@@ -378,13 +428,14 @@ async def apply_promo(
     if promo is None:
         await ratelimiter.hit(limit, ip)
         raise ApiError(400, "promo_invalid", "That code isn't valid.")
+    await _before_change(db, provider, cart_id, now)
     await db.execute(update(Cart).where(Cart.id == cart_id).values(promo_code=promo.code))
     return await _touched(db, cart_id, now)
 
 
-@router.delete("/promo")
+@router.delete("/promo", responses={409: {"model": ErrorResponse}, 503: {"model": ErrorResponse}})
 async def remove_promo(
-    db: Db, clock: ClockDep, user: OptionalUser, cart_token: CartToken = None
+    db: Db, clock: ClockDep, user: OptionalUser, provider: Provider, cart_token: CartToken = None
 ) -> CartOut:
     """Take the promo code off the cart. Idempotent, like removing a line."""
     owner = _owner(user, cart_token)
@@ -392,6 +443,9 @@ async def remove_promo(
     if cart_id is None:
         return _EMPTY
     now = clock.now()
+    if await db.scalar(select(Cart.promo_code).where(Cart.id == cart_id)) is None:
+        return await cart_view(db, cart_id, now)  # nothing changes: the order stays
+    await _before_change(db, provider, cart_id, now)
     await db.execute(update(Cart).where(Cart.id == cart_id).values(promo_code=None))
     return await _touched(db, cart_id, now)
 

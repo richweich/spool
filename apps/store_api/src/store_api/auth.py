@@ -192,9 +192,10 @@ async def _take_guest_cart(
     cart_token: str | None,
 ) -> None:
     """Move the visitor's cart into the account; committed with the session that follows. The
-    cookie goes too: from now on the cart is found through the session."""
-    await merge_guest_cart(db, cart_token, user.id, clock.now())
-    if cart_token is not None:
+    cookie goes too: from now on the cart is found through the session. A guest cart kept for a
+    later login (the account cart is being paid for) keeps its cookie."""
+    taken = await merge_guest_cart(db, cart_token, user.id, clock.now())
+    if cart_token is not None and taken:
         response.delete_cookie(
             CART_COOKIE,
             httponly=True,

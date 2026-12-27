@@ -156,6 +156,26 @@ describe("CartView", () => {
     expect(server.to("/api/cart")).toHaveLength(2);
   });
 
+  it("shows the fresh cart when a change finds the earlier order paid", async () => {
+    // A lost payment answer: the order was charged after all, so the store closed this cart
+    // instead of changing it (ADR-0017). The badge and page show the new, empty cart.
+    let cart = cartOf(line(LAMPS, 1));
+    const server = fakeStoreApi({
+      ...visitor,
+      "GET /api/cart": () => json(cart),
+      "PATCH /api/cart/items/line-lumen-lamps": () => {
+        cart = EMPTY;
+        return apiError(409, "order_paid", "Your earlier payment went through.");
+      },
+    });
+    const { user } = renderPage(<CartView />);
+    await user.click(await screen.findByRole("button", { name: "One more Lumen lamps" }));
+
+    expect(await screen.findByText("Your cart is empty.")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe("Your earlier payment went through.");
+    expect(server.to("/api/cart")).toHaveLength(2);
+  });
+
   it("shows a product that is no longer sold, without counting it", async () => {
     fakeStoreApi({
       ...visitor,

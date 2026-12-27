@@ -87,17 +87,16 @@ idempotency keys, order state machines, price snapshots, PCI scope.
   - [x] `order_items` and `shipments` tables (#47); STOREFRONT §4 fixed to match ADR-0011
   - [x] Web: "Place order" calls checkout, then the payment step (with Stripe); browser-checked against the sandbox: paid, declined, 3DS
   - [x] When `/pay` declines an order, give back its promo use (checkout already does for the order it replaces)
-- [ ] `POST /orders/{id}/pay` with ConfirmationToken and server-side confirm, behind a `PaymentProvider` interface
+- [x] `POST /orders/{id}/pay` with ConfirmationToken and server-side confirm, behind a `PaymentProvider` interface
   - [x] `payments` table, `PaymentProvider` interface, `FakeProvider`, `/pay` endpoint with order lock; a decline gives back the promo use (#50)
   - [x] `StripeProvider` (sandbox keys only), `make stripe-check` against the real sandbox: 6/6 (#51)
   - [x] A retry after a Stripe timeout with a *different* card: was a 500 (`IdempotencyError`). Now (ADR-0015) the order's one PaymentIntent is created and saved as `pending` first, then confirmed; a retry confirms the same intent. Checked against the sandbox (`make stripe-check`, 10/10)
   - [x] The web's retry after a lost answer is a new checkout, which replaced the charged order and charged again (found by tracing, reproduced on the stack). Now checkout cancels the replaced order's PaymentIntent at Stripe first; if it already succeeded, the order is paid and the web shows its thank-you page (ADR-0017). An abandoned 3D Secure no longer blocks the cart. One lock order everywhere: cart, then order
   - [x] Local Compose on `STORE_PAYMENT_PROVIDER=stripe`, and the web Payment Element (`GET /api/payments/config`, cards only, Link off)
   - [x] Rate-limit `/pay` per user, device and IP (STOREFRONT §4 step 5.1): attempts counted in Redis; while Redis is down, in each API process's memory (ADR-0016)
-  - [ ] Decide: cart edits after checkout. Paying closes the cart, including lines added after the order was created
+  - [x] Cart edits after checkout: any change cancels the unpaid order (via ADR-0017's cancel), so a live order always matches its cart; a login doesn't merge into a cart being paid for (ADR-0018)
 - [x] Webhooks: signature check, `webhook_events` idempotency, worker processing (`store-worker`); 3DS order paid via webhook, browser-checked
   - [x] The confirmation page learns the webhook's answer: `GET /api/orders/{id}`, polled every 2 s for up to a minute (paid, declined, or "your bank is slow")
-  - [ ] Admin view of `failed` webhook events (contradictions, gave up after retries) and `failed` emails
 - [x] Order state machine with tests for every transition; 3DS `requires_action` path (`orders.settle`; 27 moves in `test_store_api_order_states.py`)
 - [x] Add `orders.cart_id` with its FK (`carts` exists since #33); NOT NULL, many attempts per cart, at most one live order (partial unique index)
 - [x] (you, by hand) Write the `carts` migration yourself (design recommended by Claude and accepted by me; migration, models and constraint tests typed by Claude on request)
@@ -153,6 +152,7 @@ capture, holding fulfillment, review SLAs, audit logs.
 - [ ] `review` → manual-capture hold, shipments `on_hold`, gift cards not issued; approve →
       capture, release, issue; reject → cancel everything
 - [ ] Admin pages: review queue (flowers by delivery date first) and the review decision page
+- [ ] Admin view of `failed` webhook events (contradictions, gave up after retries) and `failed` emails (moved from S2)
 - [ ] (you) Write one rule yourself, with tests
 - [ ] **Drill:** stop the decision service mid-checkout. The fallback applies and a metric shows it.
 **Done when:** a rule holds an order; approving it captures the money, ships, and issues gift cards.
