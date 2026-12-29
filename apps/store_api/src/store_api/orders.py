@@ -25,7 +25,7 @@ from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from store_api import fulfillment
+from store_api import fulfillment, gift_cards
 from store_api.carts import release_promo_use
 from store_api.errors import ApiError
 from store_api.models import Cart, Email, Order, Payment
@@ -65,17 +65,19 @@ async def settle(db: AsyncSession, order: Order, to: Outcome, now: datetime) -> 
         await db.execute(
             insert(Email)
             .values(order_id=order.id, kind="order_confirmation", created_at=now, send_after=now)
-            .on_conflict_do_nothing(constraint="emails_order_id_kind_key")
+            .on_conflict_do_nothing(constraint="emails_one_of_each")
         )
         await fulfillment.release(db, order.id, now)
+        await gift_cards.schedule(db, order.id, now)
     elif to == "declined":
         await _give_back(db, order)
 
 
 async def _give_back(db: AsyncSession, order: Order) -> None:
-    """What an order that won't happen was holding: its promo use and its shipments."""
+    """What an order that won't happen was holding: its promo use, shipments and gift cards."""
     await release_promo_use(db, order.promo_code)
     await fulfillment.cancel(db, order.id)
+    await gift_cards.cancel(db, order.id)
 
 
 # Not paid yet, so checkout may replace them. An order further along (in review, paid) can't be.

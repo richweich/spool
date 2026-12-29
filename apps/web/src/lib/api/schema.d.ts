@@ -578,16 +578,14 @@ export interface components {
         };
         /** CheckoutRequest */
         CheckoutRequest: {
-            /**
-             * Address Id
-             * Format: uuid
-             */
-            address_id: string;
+            /** Address Id */
+            address_id?: string | null;
             /** Expected Total Cents */
             expected_total_cents: number;
             gift?: components["schemas"]["Gift"] | null;
             /** Delivery Date */
             delivery_date?: string | null;
+            gift_cards?: components["schemas"]["GiftCardDelivery"] | null;
         };
         /** CountryOut */
         CountryOut: {
@@ -651,6 +649,63 @@ export interface components {
              */
             hide_prices: boolean;
         };
+        /**
+         * GiftCardDelivery
+         * @description Who the order's e-gift cards are emailed to: one person, like its one address.
+         */
+        GiftCardDelivery: {
+            /**
+             * Recipient Email
+             * Format: email
+             */
+            recipient_email: string;
+            /** Sender Name */
+            sender_name: string;
+            /** Message */
+            message?: string | null;
+            /** Send On */
+            send_on?: string | null;
+        };
+        /**
+         * GiftCardOut
+         * @description A gift card as its buyer sees it: never the code, which only the recipient gets.
+         */
+        GiftCardOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Status */
+            status: string;
+            /** Initial Cents */
+            initial_cents: number;
+            /** Recipient Email */
+            recipient_email: string;
+            /**
+             * Send At
+             * Format: date-time
+             */
+            send_at: string;
+            /** Code Last4 */
+            code_last4: string | null;
+        };
+        /**
+         * GiftCardWindowOut
+         * @description The days to offer for sending e-gift cards later, instead of right after payment.
+         */
+        GiftCardWindowOut: {
+            /**
+             * Earliest
+             * Format: date
+             */
+            earliest: string;
+            /**
+             * Latest
+             * Format: date
+             */
+            latest: string;
+        };
         /** LoginRequest */
         LoginRequest: {
             /**
@@ -691,6 +746,8 @@ export interface components {
             items: components["schemas"]["OrderItemOut"][];
             /** Shipments */
             shipments: components["schemas"]["ShipmentOut"][];
+            /** Gift Cards */
+            gift_cards: components["schemas"]["GiftCardOut"][];
             /** Subtotal Cents */
             subtotal_cents: number;
             /** Promo Code */
@@ -731,10 +788,11 @@ export interface components {
             status: string;
             /** Items */
             items: components["schemas"]["OrderItemOut"][];
-            ship_to: components["schemas"]["AddressOut"];
+            ship_to: components["schemas"]["AddressOut"] | null;
             gift: components["schemas"]["Gift"] | null;
             /** Delivery Date */
             delivery_date: string | null;
+            gift_cards: components["schemas"]["GiftCardDelivery"] | null;
             /** Subtotal Cents */
             subtotal_cents: number;
             /** Promo Code */
@@ -856,7 +914,7 @@ export interface components {
         /** Quote */
         Quote: {
             cart: components["schemas"]["CartOut"];
-            ship_to: components["schemas"]["AddressOut"];
+            ship_to: components["schemas"]["AddressOut"] | null;
             /** Deliveries */
             deliveries: number;
             /** Shipping Cents */
@@ -864,14 +922,12 @@ export interface components {
             /** Total Cents */
             total_cents: number;
             flower_window: components["schemas"]["FlowerWindowOut"] | null;
+            gift_card_window: components["schemas"]["GiftCardWindowOut"] | null;
         };
         /** QuoteRequest */
         QuoteRequest: {
-            /**
-             * Address Id
-             * Format: uuid
-             */
-            address_id: string;
+            /** Address Id */
+            address_id?: string | null;
         };
         /** SessionInfo */
         SessionInfo: {

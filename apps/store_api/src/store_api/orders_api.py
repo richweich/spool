@@ -36,6 +36,7 @@ from store_api.hashing import keyed_hash, sha256_hex
 from store_api.models import (
     IDEMPOTENCY_KEY_MAX_LENGTH,
     IDEMPOTENCY_KEY_TTL_HOURS,
+    GiftCard,
     IdempotencyKey,
     Order,
     OrderItem,
@@ -123,12 +124,24 @@ class ShipmentOut(BaseModel):
     delivery_date: date | None  # flowers only
 
 
+class GiftCardOut(BaseModel):
+    """A gift card as its buyer sees it: never the code, which only the recipient gets."""
+
+    id: uuid.UUID
+    status: str
+    initial_cents: int
+    recipient_email: str
+    send_at: datetime
+    code_last4: str | None
+
+
 class OrderDetailOut(BaseModel):
     id: uuid.UUID
     status: str
     created_at: datetime
     items: list[OrderItemOut]
-    shipments: list[ShipmentOut]  # one in S2; two for split gifts in S3
+    shipments: list[ShipmentOut]  # none for an order of e-gift cards
+    gift_cards: list[GiftCardOut]
     subtotal_cents: int
     promo_code: str | None
     discount_cents: int
@@ -161,6 +174,13 @@ async def get_order(order_id: uuid.UUID, db: Db, user: CurrentUser) -> OrderDeta
             select(Shipment).where(Shipment.order_id == order.id).order_by(Shipment.created_at)
         )
     ).all()
+    cards = (
+        await db.scalars(
+            select(GiftCard)
+            .where(GiftCard.order_id == order.id)
+            .order_by(GiftCard.created_at, GiftCard.id)
+        )
+    ).all()
     return OrderDetailOut(
         id=order.id,
         status=order.status,
@@ -176,6 +196,7 @@ async def get_order(order_id: uuid.UUID, db: Db, user: CurrentUser) -> OrderDeta
             for item, title in items
         ],
         shipments=[ShipmentOut.model_validate(s, from_attributes=True) for s in shipments],
+        gift_cards=[GiftCardOut.model_validate(c, from_attributes=True) for c in cards],
         subtotal_cents=order.subtotal_cents,
         promo_code=order.promo_code,
         discount_cents=order.discount_cents,

@@ -219,6 +219,7 @@ describe("CheckoutView", () => {
         expected_total_cents: 5200,
         gift: null,
         delivery_date: null,
+        gift_cards: null,
       });
       expect(await server.to(PAY)[0]?.json()).toEqual({ confirmation_token: "fake_visa" });
       // The paid cart is closed: the header badge asks for the new, empty one.
@@ -251,6 +252,7 @@ describe("CheckoutView", () => {
         expected_total_cents: 5200,
         gift: { message: "Happy birthday!", hide_prices: true },
         delivery_date: null,
+        gift_cards: null,
       });
     });
 
@@ -318,6 +320,93 @@ describe("CheckoutView", () => {
       await screen.findByRole("heading", { name: "Thank you, your order is placed." });
       expect(await server.to("/api/cart/checkout")[0]?.json()).toMatchObject({
         delivery_date: "2027-01-12",
+      });
+    });
+
+    it("asks who an e-gift card is for, and no address, when nothing ships", async () => {
+      const card = {
+        ...MUG,
+        slug: "gift-card-50",
+        title: "$50 e-gift card",
+        fulfillment: "digital" as const,
+        price_cents: 5000,
+      };
+      const cart: Cart = {
+        ...CART,
+        lines: [{ ...CART.lines[0]!, product: card, quantity: 2, line_total_cents: 10000 }],
+        subtotal_cents: 10000,
+        items_total_cents: 10000,
+      };
+      let refused = true;
+      const server = shop(
+        () =>
+          json({ order_id: ORDER_ID, status: "paid", client_secret: null, message: "Order placed." }),
+        () => {
+          if (refused) {
+            refused = false;
+            const reason = "value is not a valid email address: it must have an @-sign.";
+            const fields = [{ field: "gift_cards.recipient_email", message: reason }];
+            return json({ error: { code: "validation_failed", message: "x", fields } }, 422);
+          }
+          const gift_cards = {
+            recipient_email: "sam@example.com",
+            sender_name: "Alex",
+            message: null,
+            send_on: "2027-02-14",
+          };
+          return json({ ...ORDER, ship_to: null, total_cents: 10000, gift_cards }, 201);
+        },
+      );
+      server.routes["GET /api/cart"] = () => json(cart);
+      server.routes["GET /api/addresses"] = () => json([]);
+      server.routes["POST /api/cart/quote"] = () =>
+        json({
+          cart,
+          ship_to: null,
+          deliveries: 0,
+          shipping_cents: 0,
+          total_cents: 10000,
+          flower_window: null,
+          gift_card_window: { earliest: "2027-01-09", latest: "2028-01-08" },
+        });
+      const { user } = renderPage(<CheckoutView />);
+
+      const place = await screen.findByRole("button", { name: "Place order · $100" });
+      expect(screen.queryByRole("heading", { name: "Ship to" })).toBeNull();
+      expect(screen.queryByText("Who is this for?")).toBeNull();
+      expect((await summary()).queryByText("Shipping")).toBeNull();
+      expect(await server.to("/api/cart/quote")[0]?.json()).toEqual({ address_id: null });
+
+      await user.click(place);
+      expect(
+        await screen.findByText("Enter the email address the gift card should go to."),
+      ).toBeTruthy();
+
+      await user.type(screen.getByLabelText("Recipient's email"), "sam@example.com");
+      await user.type(screen.getByLabelText("Your name"), "Alex");
+      expect(screen.getByLabelText("Right after I pay")).toHaveProperty("checked", true);
+      await user.click(screen.getByLabelText("On a later day"));
+      const day = screen.getByLabelText("Send it on");
+      expect(day).toHaveProperty("value", "2027-01-09");
+      fireEvent.change(day, { target: { value: "2027-02-14" } });
+      await user.click(place);
+
+      expect(
+        await screen.findByText(
+          "We'll email the gift cards to sam@example.com on February 14, 2027.",
+        ),
+      ).toBeTruthy();
+      expect(await server.to("/api/cart/checkout")[1]?.json()).toEqual({
+        address_id: null,
+        expected_total_cents: 10000,
+        gift: null,
+        delivery_date: null,
+        gift_cards: {
+          recipient_email: "sam@example.com",
+          sender_name: "Alex",
+          message: null,
+          send_on: "2027-02-14",
+        },
       });
     });
 

@@ -164,6 +164,9 @@ function OrderPlaced({
     <div className="flex max-w-lg flex-col items-start gap-4" role="status">
       <h2 className="text-2xl font-semibold">{copy.title}</h2>
       <p className="text-muted-foreground">{copy.body(formatPrice(placed.totalCents))}</p>
+      {placed.giftCards && shown !== "declined" && (
+        <p className="break-words text-muted-foreground">{placed.giftCards}</p>
+      )}
       {placed.giftFor && shown !== "declined" && (
         <p className="text-muted-foreground">{`We'll send it to ${placed.giftFor} as a gift.`}</p>
       )}
@@ -207,10 +210,16 @@ function Failed({ what }: { what: string }) {
   );
 }
 
-type QuoteState = { addressId: string; basis: Cart; quote?: Quote; error?: string };
+type QuoteState = { addressId: string | null; basis: Cart; quote?: Quote; error?: string };
 
 /** "Who is this for?": null for me, or the gift's card and packing slip. */
 type GiftChoice = { message: string; hidePrices: boolean } | null;
+
+/** Who the e-gift cards go to. `day` is null until one is picked: right after payment. */
+type GiftCardChoice = { email: string; from: string; message: string; day: string | null };
+
+/** Mirrors store-api's SENDER_NAME_MAX. */
+const SENDER_NAME_MAX = 60;
 
 /** Mirrors store-api's GIFT_MESSAGE_MAX; the server checks again (and counts lines). */
 export const GIFT_MESSAGE_MAX = 250;
@@ -232,6 +241,15 @@ function Checkout({
   const [quoted, setQuoted] = useState<QuoteState | null>(null);
   const [gift, setGift] = useState<GiftChoice>(null);
   const [pickedDay, setPickedDay] = useState<string | null>(null);
+  const [giftCard, setGiftCard] = useState<GiftCardChoice>({
+    email: "",
+    from: "",
+    message: "",
+    day: null,
+  });
+  const sold = cart.lines.filter((line) => line.available);
+  const ships = sold.some((line) => line.product.fulfillment !== "digital");
+  const hasGiftCards = sold.some((line) => line.product.fulfillment === "digital");
 
   useEffect(() => {
     const controller = new AbortController();
@@ -247,12 +265,14 @@ function Checkout({
 
   const saved = addresses.status === "ready" ? addresses.data : [];
   // The newest address until the customer picks one: usually the one they just used.
-  const addressId = saved.some((a) => a.id === selectedId) ? selectedId : (saved[0]?.id ?? null);
+  const chosenId = saved.some((a) => a.id === selectedId) ? selectedId : (saved[0]?.id ?? null);
+  const addressId = ships ? chosenId : null; // e-gift cards alone go nowhere by post
+  const quotable = !ships || !!addressId;
 
   // Quote again whenever the address or the cart changes. The numbers come from the server, the
   // same way checkout will compute them, so the page never adds up prices itself.
   useEffect(() => {
-    if (!addressId) return;
+    if (!quotable) return;
     const controller = new AbortController();
     const settle = (result: Omit<QuoteState, "addressId" | "basis">) => {
       if (!controller.signal.aborted) setQuoted({ addressId, basis: cart, ...result });
@@ -262,7 +282,7 @@ function Checkout({
       .then(({ data, error }) => settle(data ? { quote: data } : { error: errorMessage(error) }))
       .catch(() => settle({ error: UNREACHABLE }));
     return () => controller.abort();
-  }, [addressId, cart]);
+  }, [quotable, addressId, cart]);
 
   const current =
     quoted && quoted.addressId === addressId && quoted.basis === cart ? quoted : null;
@@ -294,49 +314,51 @@ function Checkout({
     // address and payment on the left, the summary beside them.
     <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_22rem] lg:items-start">
       <div className="flex min-w-0 flex-col gap-10">
-        <WhoFor gift={gift} onChange={setGift} />
-        <section className="flex min-w-0 flex-col gap-5" aria-labelledby="ship-to">
-          <h2 id="ship-to" className="text-xl font-semibold">
-            {gift ? "Their address" : "Ship to"}
-          </h2>
-          {addresses.status === "loading" && <AddressesSkeleton />}
-          {addresses.status === "error" && <Failed what="your addresses" />}
-          {addresses.status === "ready" && saved.length > 0 && (
-            <fieldset className="flex flex-col gap-3">
-              <legend className="sr-only">Saved addresses</legend>
-              {saved.map((address) => (
-                <label
-                  key={address.id}
-                  className="flex cursor-pointer gap-3 rounded-lg border p-4 transition-colors hover:bg-muted/50 has-[:checked]:border-primary has-[:checked]:bg-muted/40 has-[:focus-visible]:ring-[3px] has-[:focus-visible]:ring-ring/50"
-                >
-                  <input
-                    type="radio"
-                    name="address"
-                    value={address.id}
-                    checked={address.id === addressId}
-                    onChange={() => setSelectedId(address.id)}
-                    className="mt-1 size-4 shrink-0 accent-primary"
-                  />
-                  <AddressLines address={address} country={countryName(address.country)} />
-                </label>
+        {ships && <WhoFor gift={gift} onChange={setGift} />}
+        {ships && (
+          <section className="flex min-w-0 flex-col gap-5" aria-labelledby="ship-to">
+            <h2 id="ship-to" className="text-xl font-semibold">
+              {gift ? "Their address" : "Ship to"}
+            </h2>
+            {addresses.status === "loading" && <AddressesSkeleton />}
+            {addresses.status === "error" && <Failed what="your addresses" />}
+            {addresses.status === "ready" && saved.length > 0 && (
+              <fieldset className="flex flex-col gap-3">
+                <legend className="sr-only">Saved addresses</legend>
+                {saved.map((address) => (
+                  <label
+                    key={address.id}
+                    className="flex cursor-pointer gap-3 rounded-lg border p-4 transition-colors hover:bg-muted/50 has-[:checked]:border-primary has-[:checked]:bg-muted/40 has-[:focus-visible]:ring-[3px] has-[:focus-visible]:ring-ring/50"
+                  >
+                    <input
+                      type="radio"
+                      name="address"
+                      value={address.id}
+                      checked={address.id === addressId}
+                      onChange={() => setSelectedId(address.id)}
+                      className="mt-1 size-4 shrink-0 accent-primary"
+                    />
+                    <AddressLines address={address} country={countryName(address.country)} />
+                  </label>
+                ))}
+              </fieldset>
+            )}
+            {addresses.status === "ready" &&
+              (adding || saved.length === 0 ? (
+                <AddressForm
+                  countries={countries.status === "ready" ? countries.data : []}
+                  forGift={!!gift}
+                  onSaved={onSaved}
+                  onCancel={saved.length > 0 ? () => setAdding(false) : undefined}
+                />
+              ) : (
+                <Button variant="outline" className="self-start" onClick={() => setAdding(true)}>
+                  Add a new address
+                </Button>
               ))}
-            </fieldset>
-          )}
-          {addresses.status === "ready" &&
-            (adding || saved.length === 0 ? (
-              <AddressForm
-                countries={countries.status === "ready" ? countries.data : []}
-                forGift={!!gift}
-                onSaved={onSaved}
-                onCancel={saved.length > 0 ? () => setAdding(false) : undefined}
-              />
-            ) : (
-              <Button variant="outline" className="self-start" onClick={() => setAdding(true)}>
-                Add a new address
-              </Button>
-            ))}
-        </section>
-        {flowerWindow && deliveryDay && current?.quote && (
+          </section>
+        )}
+        {flowerWindow && deliveryDay && current?.quote?.ship_to && (
           <FlowerDay
             window={flowerWindow}
             day={deliveryDay}
@@ -345,19 +367,38 @@ function Checkout({
             onChange={setPickedDay}
           />
         )}
-        {gift && <GiftCard gift={gift} onChange={setGift} />}
+        {ships && gift && <GiftCard gift={gift} onChange={setGift} />}
+        {hasGiftCards && (
+          <GiftCardDetails
+            choice={giftCard}
+            window={current?.quote?.gift_card_window ?? null}
+            onChange={setGiftCard}
+          />
+        )}
       </div>
       <div className="lg:col-start-2 lg:row-span-2 lg:row-start-1">
         <OrderSummary
           cart={cart}
-          quoted={addressId ? current : null}
-          waiting={!!addressId && !current}
+          ships={ships}
+          quoted={quotable ? current : null}
+          waiting={quotable && !current}
         />
       </div>
       <PaymentStep
         addressId={addressId}
+        needsAddress={!quotable}
         quote={current?.quote}
-        gift={gift && { message: gift.message || null, hide_prices: gift.hidePrices }}
+        gift={ships && gift ? { message: gift.message || null, hide_prices: gift.hidePrices } : null}
+        giftCards={
+          hasGiftCards
+            ? {
+                recipient_email: giftCard.email,
+                sender_name: giftCard.from,
+                message: giftCard.message || null,
+                send_on: giftCard.day,
+              }
+            : null
+        }
         deliveryDate={deliveryDay}
         blocked={floristClosed} // the reason is shown next to the date
         onPlaced={onPlaced}
@@ -409,6 +450,104 @@ function WhoFor({ gift, onChange }: { gift: GiftChoice; onChange: (gift: GiftCho
         ))}
       </div>
     </fieldset>
+  );
+}
+
+/** E-gift cards: who they are emailed to, from whom, and when. */
+function GiftCardDetails({
+  choice,
+  window,
+  onChange,
+}: {
+  choice: GiftCardChoice;
+  window: Quote["gift_card_window"];
+  onChange: (choice: GiftCardChoice) => void;
+}) {
+  const id = useId();
+  return (
+    <section className="flex min-w-0 flex-col gap-5" aria-labelledby={`${id}-heading`}>
+      <h2 id={`${id}-heading`} className="text-xl font-semibold">
+        E-gift card
+      </h2>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <div className="flex flex-col gap-2">
+          <Label htmlFor={`${id}-to`}>Recipient&apos;s email</Label>
+          <Input
+            id={`${id}-to`}
+            type="email"
+            autoComplete="off"
+            value={choice.email}
+            onChange={(event) => onChange({ ...choice, email: event.target.value })}
+          />
+        </div>
+        <div className="flex flex-col gap-2">
+          <Label htmlFor={`${id}-from`}>Your name</Label>
+          <Input
+            id={`${id}-from`}
+            autoComplete="name"
+            maxLength={SENDER_NAME_MAX}
+            value={choice.from}
+            onChange={(event) => onChange({ ...choice, from: event.target.value })}
+          />
+        </div>
+      </div>
+      <div className="flex flex-col gap-2">
+        <Label htmlFor={`${id}-message`}>Message in the email (optional)</Label>
+        <Textarea
+          id={`${id}-message`}
+          value={choice.message}
+          maxLength={GIFT_MESSAGE_MAX}
+          rows={4}
+          aria-describedby={`${id}-count`}
+          onChange={(event) => onChange({ ...choice, message: event.target.value })}
+        />
+        <p id={`${id}-count`} className="self-end text-xs text-muted-foreground tabular-nums">
+          {`${choice.message.length}/${GIFT_MESSAGE_MAX}`}
+        </p>
+      </div>
+      <fieldset className="flex min-w-0 flex-col gap-3">
+        <legend className="mb-3 text-sm font-medium">When should we send it?</legend>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className={CHOICE}>
+            <input
+              type="radio"
+              name="send-gift-card"
+              checked={choice.day === null}
+              onChange={() => onChange({ ...choice, day: null })}
+              className="mt-0.5 size-4 shrink-0 accent-primary"
+            />
+            <span className="text-sm font-medium">Right after I pay</span>
+          </label>
+          <label className={CHOICE}>
+            <input
+              type="radio"
+              name="send-gift-card"
+              checked={choice.day !== null}
+              disabled={!window}
+              onChange={() => window && onChange({ ...choice, day: window.earliest })}
+              className="mt-0.5 size-4 shrink-0 accent-primary"
+            />
+            <span className="text-sm font-medium">On a later day</span>
+          </label>
+        </div>
+      </fieldset>
+      {choice.day !== null && window && (
+        <div className="flex flex-col gap-2">
+          <Label htmlFor={`${id}-day`}>Send it on</Label>
+          <Input
+            id={`${id}-day`}
+            type="date"
+            value={choice.day}
+            min={window.earliest}
+            max={window.latest}
+            className="w-auto self-start"
+            onChange={(event) =>
+              event.target.value && onChange({ ...choice, day: event.target.value })
+            }
+          />
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -666,10 +805,13 @@ function AddressForm({
 
 function OrderSummary({
   cart,
+  ships,
   quoted,
   waiting,
 }: {
   cart: Cart;
+  /** False for e-gift cards alone: there is no shipping to show. */
+  ships: boolean;
   quoted: QuoteState | null;
   waiting: boolean;
 }) {
@@ -711,11 +853,13 @@ function OrderSummary({
             value={`−${formatPrice(shown.discount_cents)}`}
           />
         )}
-        <Row
-          term={quote && quote.deliveries > 1 ? `Shipping (${quote.deliveries} deliveries)` : "Shipping"}
-          value={quote ? formatPrice(quote.shipping_cents) : waiting ? "…" : "Choose an address"}
-          muted={!quote}
-        />
+        {ships && (
+          <Row
+            term={quote && quote.deliveries > 1 ? `Shipping (${quote.deliveries} deliveries)` : "Shipping"}
+            value={quote ? formatPrice(quote.shipping_cents) : waiting ? "…" : "Choose an address"}
+            muted={!quote}
+          />
+        )}
         <div className="flex items-baseline justify-between gap-4 border-t pt-2">
           <dt className="text-base font-medium">Total</dt>
           <dd className="text-lg font-medium tabular-nums" aria-busy={waiting || undefined}>

@@ -31,6 +31,7 @@ from store_api.catalog_api import ProductSummary
 from store_api.clock import Clock, get_clock
 from store_api.db import get_db
 from store_api.errors import ApiError, ErrorResponse
+from store_api.gift_cards import days_to_pick
 from store_api.hashing import sha256_hex
 from store_api.models import Address, Cart, CartItem, Product, User
 from store_api.net import client_ip
@@ -96,7 +97,8 @@ class CartOut(BaseModel):
 
 class QuoteRequest(BaseModel):
     # Everything goes to one saved address (split pairs, two addresses, were cut: ADR-0009).
-    address_id: uuid.UUID
+    # None when nothing ships: a cart of e-gift cards.
+    address_id: uuid.UUID | None = None
 
 
 class FlowerWindowOut(BaseModel):
@@ -107,39 +109,72 @@ class FlowerWindowOut(BaseModel):
     delivers_on_sundays: bool
 
 
+class GiftCardWindowOut(BaseModel):
+    """The days to offer for sending e-gift cards later, instead of right after payment."""
+
+    earliest: date
+    latest: date
+
+
 class Quote(BaseModel):
     cart: CartOut
-    ship_to: AddressOut
+    ship_to: AddressOut | None  # None when nothing ships
     # How many deliveries the order splits into (ADR-0019); shipping_cents covers all of them.
     deliveries: int
     shipping_cents: int
     total_cents: int  # items total plus shipping: what checkout will charge if nothing changes
     # Only when the cart has flowers: the customer picks a date inside it.
     flower_window: FlowerWindowOut | None
+    # Only when the cart has gift cards.
+    gift_card_window: GiftCardWindowOut | None
 
 
 @dataclass(frozen=True)
 class Delivery:
-    """One shipment the order will have: its items and its flat price (ADR-0010)."""
+    """One shipment the order will have: its items, where to, and its flat price (ADR-0010)."""
 
     kind: Literal["parcel", "flowers"]
     lines: list[CartLine]
+    address: Address
     shipping_cents: int
 
 
-def plan_deliveries(cart: CartOut, country_code: str) -> list[Delivery]:
+def plan_deliveries(cart: CartOut, address: Address | None) -> list[Delivery]:
     """Split the cart by how its items travel (ADR-0019): a parcel, and the flowers on their
-    own, each at the flat price. The quote and checkout both use this, so they can't disagree."""
+    own, each at the flat price. E-gift cards travel by email: no delivery, and a cart with
+    nothing else needs no address. The quote and checkout both use this, so they can't
+    disagree."""
     available = [line for line in cart.lines if line.available]
-    fee = shipping_cents(country_code)
     flowers = [line for line in available if line.product.fulfillment == "flowers"]
-    parcel = [line for line in available if line.product.fulfillment != "flowers"]
+    parcel = [line for line in available if line.product.fulfillment == "ship"]
+    if not flowers and not parcel:
+        return []
+    if address is None:
+        raise ApiError(400, "address_required", "Choose an address to ship to.")
+    fee = shipping_cents(address.country)
     deliveries = []
     if parcel:
-        deliveries.append(Delivery("parcel", parcel, fee))
+        deliveries.append(Delivery("parcel", parcel, address, fee))
     if flowers:
-        deliveries.append(Delivery("flowers", flowers, fee))
+        deliveries.append(Delivery("flowers", flowers, address, fee))
     return deliveries
+
+
+def gift_card_lines(cart: CartOut) -> list[CartLine]:
+    return [line for line in cart.lines if line.available and line.product.fulfillment == "digital"]
+
+
+async def find_address(
+    db: AsyncSession, address_id: uuid.UUID | None, user: User
+) -> Address | None:
+    if address_id is None:
+        return None
+    address = await db.scalar(
+        select(Address).where(Address.id == address_id, Address.user_id == user.id)
+    )
+    if address is None:  # someone else's address looks the same as one that doesn't exist
+        raise ApiError(404, "address_not_found", "We couldn't find that address.")
+    return address
 
 
 _EMPTY = CartOut(
@@ -211,6 +246,16 @@ async def _open_cart(db: AsyncSession, owner: CartOwner, now: datetime) -> uuid.
     return cart_id
 
 
+def discountable_cents(lines: list[CartLine]) -> int:
+    """What a promo code applies to: everything but gift cards. 25% off a $200 card would be
+    $50 for free, over and over."""
+    return sum(
+        line.line_total_cents
+        for line in lines
+        if line.available and line.product.fulfillment != "digital"
+    )
+
+
 async def cart_view(db: AsyncSession, cart_id: uuid.UUID | None, now: datetime) -> CartOut:
     """The cart priced at `now`. The quote and checkout price it with this same function, so
     what the customer is shown and what an order records can't drift apart."""
@@ -237,9 +282,10 @@ async def cart_view(db: AsyncSession, cart_id: uuid.UUID | None, now: datetime) 
     ]
     available = [line for line in lines if line.available]
     subtotal = sum(line.line_total_cents for line in available)
+    discountable = discountable_cents(lines)
     code = await db.scalar(select(Cart.promo_code).where(Cart.id == cart_id))
     promo = await live_promo(db, code, now) if code else None
-    discount = discount_cents(subtotal, promo.percent_off) if promo else 0
+    discount = discount_cents(discountable, promo.percent_off) if promo else 0
     return CartOut(
         lines=lines,
         item_count=sum(line.quantity for line in available),
@@ -522,30 +568,33 @@ async def quote(body: QuoteRequest, db: Db, clock: ClockDep, user: CurrentUser) 
     same way, so a stale page can't decide what gets charged. POST because the body will grow
     (S3 shipments), not because anything changes; nothing is written.
     """
-    address = await db.scalar(
-        select(Address).where(Address.id == body.address_id, Address.user_id == user.id)
-    )
-    if address is None:  # someone else's address looks the same as one that doesn't exist
-        raise ApiError(404, "address_not_found", "We couldn't find that address.")
+    now = clock.now()
+    address = await find_address(db, body.address_id, user)
     cart_id = await find_open_cart(db, CartOwner(user_id=user.id))
-    cart = await cart_view(db, cart_id, clock.now())
+    cart = await cart_view(db, cart_id, now)
     if cart.item_count == 0:
         raise ApiError(409, "cart_empty", "Add something to your cart first.")
-    deliveries = plan_deliveries(cart, address.country)
+    deliveries = plan_deliveries(cart, address)
     shipping = sum(delivery.shipping_cents for delivery in deliveries)
     window = None
-    if any(delivery.kind == "flowers" for delivery in deliveries):
-        found = flower_window(address.country, clock.now().date())
+    if address and any(delivery.kind == "flowers" for delivery in deliveries):
+        found = flower_window(address.country, now.date())
         window = FlowerWindowOut(
             earliest=found.earliest,
             latest=found.latest,
             delivers_on_sundays=found.delivers_on_sundays,
         )
+    first, last = days_to_pick(now)
     return Quote(
         cart=cart,
-        ship_to=AddressOut.model_validate(address, from_attributes=True),
+        ship_to=AddressOut.model_validate(address, from_attributes=True)
+        if address and deliveries
+        else None,
         deliveries=len(deliveries),
         shipping_cents=shipping,
         total_cents=cart.items_total_cents + shipping,
         flower_window=window,
+        gift_card_window=GiftCardWindowOut(earliest=first, latest=last)
+        if gift_card_lines(cart)
+        else None,
     )

@@ -123,7 +123,7 @@ clock, presigned uploads, validating untrusted files.
 ## Phase S4 — Gift cards (2 weeks)
 **Concepts:** stored value, append-only ledgers, reservations, race conditions and row locking,
 enumeration attacks, why fraudsters love gift cards.
-- [ ] Buy e-gift cards with recipient email, message, send date; codes hashed, shown once
+- [x] Buy e-gift cards with recipient email, message, send date; codes hashed, shown once (`gift_cards.py`; the code is made when the email is sent, ADR-0021; no address, shipping or promo discount for them)
 - [ ] `gift_card_ledger`; balance = sum of entries; reserve on apply, spend on payment, release on failure
 - [ ] Redeem at checkout (partial or full); orders paid fully by gift card
 - [ ] Balance check with strict rate limits; failed lookups recorded
