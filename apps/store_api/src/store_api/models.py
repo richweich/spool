@@ -627,7 +627,7 @@ class GiftCard(Base):
     out; `canceled` with an order that didn't happen. Only an issued card has a code, and only
     the code's hash is here (ADR-0021).
 
-    There is no balance column: the balance will be the sum of the card's ledger entries.
+    There is no balance column: the balance is the sum of the card's entries (GiftCardEntry).
     """
 
     __tablename__ = "gift_cards"
@@ -654,6 +654,46 @@ class GiftCard(Base):
     issued_at: Mapped[datetime | None]
     code_hash: Mapped[str | None] = mapped_column(String(64))
     code_last4: Mapped[str | None] = mapped_column(String(4))  # to tell cards apart on a page
+
+
+GIFT_CARD_ENTRY_KINDS = ("issue", "reserve", "release", "spend", "void")
+
+
+class GiftCardEntry(Base):
+    """One change to a gift card's balance (gift_card_ledger.py). Rows are only ever added: a
+    trigger refuses updates and deletes, and a mistake is corrected with another entry."""
+
+    __tablename__ = "gift_card_ledger"
+    __table_args__ = (
+        CheckConstraint(_in("kind", GIFT_CARD_ENTRY_KINDS), name="gift_card_ledger_kind_valid"),
+        CheckConstraint(
+            "CASE WHEN kind IN ('issue', 'release') THEN amount_cents > 0"
+            " ELSE amount_cents < 0 END",
+            name="gift_card_ledger_sign_matches_kind",
+        ),
+        CheckConstraint(
+            "(kind IN ('reserve', 'release', 'spend')) = (order_id IS NOT NULL)",
+            name="gift_card_ledger_order_when_paying",
+        ),
+        Index("gift_card_ledger_card_idx", "gift_card_id"),
+        Index("gift_card_ledger_order_idx", "order_id"),
+        Index(
+            "gift_card_ledger_issued_once",
+            "gift_card_id",
+            unique=True,
+            postgresql_where=text("kind = 'issue'"),
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    gift_card_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("gift_cards.id", ondelete="RESTRICT")
+    )
+    # The order that holds or spends the money; none for issue and void.
+    order_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("orders.id", ondelete="RESTRICT"))
+    kind: Mapped[str]
+    amount_cents: Mapped[int]  # signed: what it does to the balance
+    at: Mapped[datetime]
 
 
 EMAIL_KINDS = ("order_confirmation", "gift_card")

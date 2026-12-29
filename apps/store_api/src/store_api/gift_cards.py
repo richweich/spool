@@ -18,6 +18,7 @@ from sqlalchemy import update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from store_api.gift_card_ledger import open_account
 from store_api.hashing import sha256_hex
 from store_api.models import Email, GiftCard
 
@@ -91,9 +92,11 @@ async def cancel(db: AsyncSession, order_id: uuid.UUID) -> None:
     )
 
 
-def issue(card: GiftCard, code: str, now: datetime) -> None:
-    """The email with `code` was sent: from now on this code, and only this one, is the card."""
+def issue(db: AsyncSession, card: GiftCard, code: str, now: datetime) -> None:
+    """The email with `code` was sent: from now on this code, and only this one, is the card,
+    and the card is worth its value. Doesn't commit."""
     card.status = "issued"
     card.code_hash = code_hash(code)
     card.code_last4 = code[-4:]
     card.issued_at = now
+    open_account(db, card, now)
