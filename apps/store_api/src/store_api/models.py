@@ -374,6 +374,7 @@ class CartItem(Base):
 SHIPMENT_STATUSES = ("pending", "on_hold", "processing", "shipped", "delivered", "canceled")
 # Room for a card: a few short lines (text.clean_text also caps lines).
 GIFT_MESSAGE_MAX = 250
+SENDER_NAME_MAX = 60  # who a gift card is from
 # How a shipment travels (ADR-0019): a parcel by carrier, or flowers by a local florist on a date.
 SHIPMENT_KINDS = ("parcel", "flowers")
 
@@ -615,7 +616,47 @@ class IdempotencyKey(Base):
     created_at: Mapped[datetime]
 
 
-EMAIL_KINDS = ("order_confirmation",)  # S3: shipped and delivered; S4: gift card delivery
+GIFT_CARD_STATUSES = ("pending", "scheduled", "issued", "canceled")
+
+
+class GiftCard(Base):
+    """One e-gift card, bought in an order and emailed to someone (gift_cards.py). Three $50
+    cards are three rows, each with its own code.
+
+    `pending` with its order, `scheduled` once paid, `issued` when the email with its code went
+    out; `canceled` with an order that didn't happen. Only an issued card has a code, and only
+    the code's hash is here (ADR-0021).
+
+    There is no balance column: the balance will be the sum of the card's ledger entries.
+    """
+
+    __tablename__ = "gift_cards"
+    __table_args__ = (
+        CheckConstraint("initial_cents > 0", name="gift_cards_initial_positive"),
+        CheckConstraint(_in("status", GIFT_CARD_STATUSES), name="gift_cards_status_valid"),
+        CheckConstraint(
+            "(status IN ('pending', 'scheduled', 'canceled')) = (code_hash IS NULL)",
+            name="gift_cards_code_only_once_issued",
+        ),
+        UniqueConstraint("code_hash", name="gift_cards_code_hash_key"),
+        Index("gift_cards_order_id_idx", "order_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, server_default=func.gen_random_uuid())
+    order_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orders.id", ondelete="CASCADE"))
+    initial_cents: Mapped[int]
+    status: Mapped[str] = mapped_column(server_default="pending")
+    recipient_email: Mapped[str] = mapped_column(String(320))
+    sender_name: Mapped[str] = mapped_column(String(SENDER_NAME_MAX))
+    message: Mapped[str | None] = mapped_column(String(GIFT_MESSAGE_MAX))
+    send_at: Mapped[datetime]
+    created_at: Mapped[datetime]
+    issued_at: Mapped[datetime | None]
+    code_hash: Mapped[str | None] = mapped_column(String(64))
+    code_last4: Mapped[str | None] = mapped_column(String(4))  # to tell cards apart on a page
+
+
+EMAIL_KINDS = ("order_confirmation", "gift_card")
 EMAIL_STATUSES = ("pending", "sent", "failed")
 
 
@@ -628,8 +669,9 @@ class Email(Base):
     and body are not stored: the worker builds the message from the order when it sends, so
     customer details aren't copied into another table.
 
-    One email of each kind per order (a unique constraint): a repeated webhook, or /pay and the
-    webhook both reporting the payment, can never queue a second confirmation. Delivery is at
+    One confirmation per order and one email per gift card (a unique constraint): a repeated
+    webhook, or /pay and the webhook both reporting the payment, can never queue a second.
+    Delivery is at
     least once: a worker that crashes after sending but before committing sends it again.
     """
 
@@ -637,7 +679,17 @@ class Email(Base):
     __table_args__ = (
         CheckConstraint(_in("kind", EMAIL_KINDS), name="emails_kind_valid"),
         CheckConstraint(_in("status", EMAIL_STATUSES), name="emails_status_valid"),
-        UniqueConstraint("order_id", "kind", name="emails_order_id_kind_key"),
+        CheckConstraint(
+            "(kind = 'gift_card') = (gift_card_id IS NOT NULL)",
+            name="emails_gift_card_has_its_card",
+        ),
+        UniqueConstraint(
+            "order_id",
+            "kind",
+            "gift_card_id",
+            name="emails_one_of_each",
+            postgresql_nulls_not_distinct=True,
+        ),
         # The worker's queue: only pending rows, in the order they can be sent.
         Index("emails_pending_idx", "send_after", postgresql_where=text("status = 'pending'")),
     )
@@ -646,6 +698,9 @@ class Email(Base):
     # CASCADE: an email is part of its order, like a shipment. Orders themselves are never deleted.
     order_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orders.id", ondelete="CASCADE"))
     kind: Mapped[str] = mapped_column(String(50))
+    gift_card_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("gift_cards.id", ondelete="CASCADE")
+    )
     status: Mapped[str] = mapped_column(server_default="pending")
     attempts: Mapped[int] = mapped_column(server_default="0")
     last_error: Mapped[str | None]

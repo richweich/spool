@@ -139,7 +139,7 @@ dedupe on `event_id`.
      characters and 6 lines, no control characters or bidirectional overrides, emoji kept),
      stored as typed and escaped wherever shown;
    - for split pairs, which items go to which of the two addresses;
-   - flower delivery date; gift card recipient email and send date.
+   - flower delivery date; gift card recipient email, sender's name and send date.
    The order splits into deliveries (ADR-0019): flowers in their own shipment, delivered by a
    local florist on the chosen date, everything else in a parcel, each at the flat price. The
    quote returns the flower window for the address (earliest 1-2 days ahead, no Sundays where
@@ -228,6 +228,10 @@ order's are canceled. A parcel is packed for a day, then takes the country's `tr
 flowers go out at 08:00 UTC on their date and arrive at 12:00. Each move is stamped with the time
 it was due, not when the worker got to it (ADR-0020), so the history is the same at any replay
 speed.
+E-gift cards aren't shipped: a cart with nothing else needs no address and pays no shipping. An
+order's cards all go to one person. Promo codes don't apply to them (25% off a $200 card would be
+$50 for free).
+
 **Gift card states:** `pending` (order in review) → `scheduled` → `issued` → `partially_redeemed`
 → `redeemed`, or `voided`.
 
@@ -306,7 +310,7 @@ dates all use it too.
 | `orders` | id, user_id, cart_id, subtotal_cents, shipping_cents, discount_cents, gift_card_cents, total_cents, card_amount_cents, currency, status, is_gift, promo_code, device_id, ip, created_at | |
 | `order_items` | id, order_id, product_id, quantity, unit_price_cents, personalization, shipment_id | Price and engraving snapshot |
 | `shipments` | id, order_id, recipient_name, address (snapshot), address_hash, country, shipping_cents, kind (`parcel`/`flowers`), delivery_date (flowers only), is_gift, gift_message, hide_prices, status, next_move_at, shipped_at, delivered_at | Up to two per order (ADR-0019). `next_move_at` is the worker's queue. Items reach their shipment by a composite FK, so a shipment always belongs to the item's own order |
-| `gift_cards` | id, code_hash, code_last4, initial_cents, balance_cents, purchaser_order_id, recipient_email_hash, send_at, status | Codes stored hashed, shown once |
+| `gift_cards` | id, order_id, initial_cents, status (`pending`/`scheduled`/`issued`/`canceled`), recipient_email, sender_name, message, send_at, issued_at, code_hash, code_last4 | One row per card. No code until its email is sent, then only the hash (ADR-0021). No balance column: it is the sum of the ledger |
 | `gift_card_ledger` | gift_card_id, order_id, amount_cents, type (`reserve`/`spend`/`release`/`void`), at | Balance = sum of ledger; never update balances in place |
 | `payments` | id, order_id (unique), provider, provider_payment_id, status, amount_cents, currency, card_brand, card_country, card_funding, card_fingerprint_hash, decline_code, created_at, captured_at | No card numbers, ever. One per order: a declined order is never retried, the customer checks out again (ADR-0011). Fingerprint stored as a keyed hash. `decline_code` is never shown to the customer |
 | `risk_decisions` | order_id, decision, score, rules_fired, reasons, model_version, latency_ms, fallback_used | What PayGuard returned |

@@ -1,0 +1,99 @@
+"""E-gift cards: bought at checkout, emailed by the worker on the chosen day (S4).
+
+A card is created with its order (`pending`), scheduled when the order is paid, and canceled
+with an order that won't happen. **It has no code until its email goes out** (ADR-0021): each
+send makes a new one and only the hash of the code that was sent is kept, so there is never a
+spendable code in the database, not even for a card due in a month.
+
+The code is random (30^16, about 78 bits), so its plain SHA-256 can't be reversed by guessing,
+unlike an email's or a phone number's (hashing.py).
+"""
+
+import re
+import secrets
+import uuid
+from datetime import UTC, date, datetime, time, timedelta
+
+from sqlalchemy import update
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from store_api.hashing import sha256_hex
+from store_api.models import Email, GiftCard
+
+DAYS_AHEAD = 365
+SEND_AT = time(9, tzinfo=UTC)  # on a chosen day; "today" goes out as soon as it is paid
+
+_PREFIX = "SPOOL"
+# No 0/O, 1/I/L or U: easy to read out and type back.
+_ALPHABET = "23456789ABCDEFGHJKMNPQRSTVWXYZ"
+_GROUPS, _GROUP_SIZE = 4, 4
+
+
+def new_code() -> str:
+    """Like SPOOL-7K3M-Q9TX-2BHV-W4PC. Returned to be emailed, never stored or logged."""
+    groups = [
+        "".join(secrets.choice(_ALPHABET) for _ in range(_GROUP_SIZE)) for _ in range(_GROUPS)
+    ]
+    return "-".join([_PREFIX, *groups])
+
+
+def code_hash(code: str) -> str:
+    """What identifies a code. Case, spaces, dashes and the prefix don't matter, so a code
+    typed by hand still matches."""
+    characters = re.sub(r"[^0-9A-Z]", "", code.upper())
+    return sha256_hex(characters.removeprefix(_PREFIX))
+
+
+def send_at(send_on: date | None, now: datetime) -> datetime:
+    """When a card's email is due: now, or the morning of a later day."""
+    if send_on is None or send_on <= now.date():
+        return now
+    return datetime.combine(send_on, SEND_AT)
+
+
+def days_to_pick(now: datetime) -> tuple[date, date]:
+    """The first and last day to offer for a later send. From tomorrow (UTC): today's morning
+    may be over, and "now" is its own choice."""
+    return now.date() + timedelta(days=1), now.date() + timedelta(days=DAYS_AHEAD)
+
+
+async def schedule(db: AsyncSession, order_id: uuid.UUID, now: datetime) -> None:
+    """The order is paid: queue each card's email for its day. Doesn't commit."""
+    cards = await db.execute(
+        update(GiftCard)
+        .where(GiftCard.order_id == order_id, GiftCard.status == "pending")
+        .values(status="scheduled")
+        .returning(GiftCard.id, GiftCard.send_at)
+    )
+    emails = [
+        {
+            "order_id": order_id,
+            "kind": "gift_card",
+            "gift_card_id": card_id,
+            "created_at": now,
+            "send_after": max(due, now),
+        }
+        for card_id, due in cards
+    ]
+    if emails:
+        await db.execute(
+            insert(Email).values(emails).on_conflict_do_nothing(constraint="emails_one_of_each")
+        )
+
+
+async def cancel(db: AsyncSession, order_id: uuid.UUID) -> None:
+    """The order won't happen: neither will its cards. Doesn't commit."""
+    await db.execute(
+        update(GiftCard)
+        .where(GiftCard.order_id == order_id, GiftCard.status == "pending")
+        .values(status="canceled")
+    )
+
+
+def issue(card: GiftCard, code: str, now: datetime) -> None:
+    """The email with `code` was sent: from now on this code, and only this one, is the card."""
+    card.status = "issued"
+    card.code_hash = code_hash(code)
+    card.code_last4 = code[-4:]
+    card.issued_at = now

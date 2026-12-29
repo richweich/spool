@@ -2131,8 +2131,15 @@
       "CheckoutRequest": {
         "properties": {
           "address_id": {
-            "type": "string",
-            "format": "uuid",
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Address Id"
           },
           "expected_total_cents": {
@@ -2161,11 +2168,20 @@
               }
             ],
             "title": "Delivery Date"
+          },
+          "gift_cards": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GiftCardDelivery"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
         "required": [
-          "address_id",
           "expected_total_cents"
         ],
         "title": "CheckoutRequest"
@@ -2316,6 +2332,120 @@
         "title": "Gift",
         "description": "Sent to someone else: the address is theirs (saved in the buyer's address book, so a\npartner abroad is picked again next time), with a card and a packing slip without prices."
       },
+      "GiftCardDelivery": {
+        "properties": {
+          "recipient_email": {
+            "type": "string",
+            "format": "email",
+            "title": "Recipient Email"
+          },
+          "sender_name": {
+            "type": "string",
+            "maxLength": 120,
+            "title": "Sender Name"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "send_on": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Send On"
+          }
+        },
+        "type": "object",
+        "required": [
+          "recipient_email",
+          "sender_name"
+        ],
+        "title": "GiftCardDelivery",
+        "description": "Who the order's e-gift cards are emailed to: one person, like its one address."
+      },
+      "GiftCardOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "initial_cents": {
+            "type": "integer",
+            "title": "Initial Cents"
+          },
+          "recipient_email": {
+            "type": "string",
+            "title": "Recipient Email"
+          },
+          "send_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Send At"
+          },
+          "code_last4": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code Last4"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "status",
+          "initial_cents",
+          "recipient_email",
+          "send_at",
+          "code_last4"
+        ],
+        "title": "GiftCardOut",
+        "description": "A gift card as its buyer sees it: never the code, which only the recipient gets."
+      },
+      "GiftCardWindowOut": {
+        "properties": {
+          "earliest": {
+            "type": "string",
+            "format": "date",
+            "title": "Earliest"
+          },
+          "latest": {
+            "type": "string",
+            "format": "date",
+            "title": "Latest"
+          }
+        },
+        "type": "object",
+        "required": [
+          "earliest",
+          "latest"
+        ],
+        "title": "GiftCardWindowOut",
+        "description": "The days to offer for sending e-gift cards later, instead of right after payment."
+      },
       "LoginRequest": {
         "properties": {
           "email": {
@@ -2390,6 +2520,13 @@
             "type": "array",
             "title": "Shipments"
           },
+          "gift_cards": {
+            "items": {
+              "$ref": "#/components/schemas/GiftCardOut"
+            },
+            "type": "array",
+            "title": "Gift Cards"
+          },
           "subtotal_cents": {
             "type": "integer",
             "title": "Subtotal Cents"
@@ -2429,6 +2566,7 @@
           "created_at",
           "items",
           "shipments",
+          "gift_cards",
           "subtotal_cents",
           "promo_code",
           "discount_cents",
@@ -2498,7 +2636,14 @@
             "title": "Items"
           },
           "ship_to": {
-            "$ref": "#/components/schemas/AddressOut"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AddressOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "gift": {
             "anyOf": [
@@ -2521,6 +2666,16 @@
               }
             ],
             "title": "Delivery Date"
+          },
+          "gift_cards": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GiftCardDelivery"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "subtotal_cents": {
             "type": "integer",
@@ -2562,6 +2717,7 @@
           "ship_to",
           "gift",
           "delivery_date",
+          "gift_cards",
           "subtotal_cents",
           "promo_code",
           "discount_cents",
@@ -2825,7 +2981,14 @@
             "$ref": "#/components/schemas/CartOut"
           },
           "ship_to": {
-            "$ref": "#/components/schemas/AddressOut"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AddressOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "deliveries": {
             "type": "integer",
@@ -2848,6 +3011,16 @@
                 "type": "null"
               }
             ]
+          },
+          "gift_card_window": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GiftCardWindowOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -2857,22 +3030,27 @@
           "deliveries",
           "shipping_cents",
           "total_cents",
-          "flower_window"
+          "flower_window",
+          "gift_card_window"
         ],
         "title": "Quote"
       },
       "QuoteRequest": {
         "properties": {
           "address_id": {
-            "type": "string",
-            "format": "uuid",
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Address Id"
           }
         },
         "type": "object",
-        "required": [
-          "address_id"
-        ],
         "title": "QuoteRequest"
       },
       "SessionInfo": {

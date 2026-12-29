@@ -13,7 +13,8 @@ person to look at; so is an event that contradicts the order (money for a declin
 Emails (ADR-0013) use the same queue mechanics: one due email at a time, skip-locked, built
 from the order and handed to SMTP, then marked `sent`. A send that fails (Mailpit down) waits
 with the same backoff. Delivery is at least once: a crash after SMTP accepted the message but
-before the commit sends it again on restart.
+before the commit sends it again on restart. Gift card emails wait for their day in the same
+queue; each send makes the card a new code (ADR-0021), so after a resend the newest one works.
 
 Shipments move on the same way, one due move per transaction (fulfillment.py).
 """
@@ -30,10 +31,11 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from store_api.clock import Clock, WallClock
 from store_api.db import create_engine, create_sessionmaker
-from store_api.emails import Mailer, SmtpMailer, order_confirmation
+from store_api.emails import Mailer, SmtpMailer, gift_card_email, order_confirmation
 from store_api.fulfillment import move_next_shipment
+from store_api.gift_cards import issue, new_code
 from store_api.log import configure_logging
-from store_api.models import Email, WebhookEvent
+from store_api.models import Email, GiftCard, WebhookEvent
 from store_api.payment_events import PaymentNotFound, apply_event
 from store_api.settings import Settings
 
@@ -129,8 +131,7 @@ async def send_next_email(
             return False
         email.attempts += 1
         try:
-            message = await order_confirmation(db, email.order_id, sender=sender, now=now)
-            await mailer.send(message)
+            await _send(db, email, mailer, sender, now)
         except Exception as exc:
             # No address in the log: it's personal data, and the email ID finds it if needed.
             log.warning("email_send_failed", email_id=str(email.id), error=type(exc).__name__)
@@ -157,6 +158,20 @@ async def send_next_email(
         attempts=email.attempts,
     )
     return True
+
+
+async def _send(db: AsyncSession, email: Email, mailer: Mailer, sender: str, now: datetime) -> None:
+    if email.gift_card_id is None:
+        message = await order_confirmation(db, email.order_id, sender=sender, now=now)
+        await mailer.send(message)
+        return
+    card = await db.get_one(GiftCard, email.gift_card_id)
+    if card.status != "scheduled":  # already issued: a second email would kill the first code
+        raise RuntimeError(f"gift card {card.id} is {card.status}")
+    code = new_code()
+    await mailer.send(gift_card_email(card, code, sender=sender, now=now))
+    # Only after the mail server took it: a failed send leaves no code behind (ADR-0021).
+    issue(card, code, now)
 
 
 async def advance_shipment(sessionmaker: async_sessionmaker[AsyncSession], clock: Clock) -> bool:

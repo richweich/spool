@@ -8,8 +8,7 @@ weights, carriers or tax (out of scope; production would use a carrier API and S
 **Deliveries** (ADR-0019): an order is split by how its items travel. Flowers go in their own
 shipment, delivered by a local florist on a date the customer picks; everything else goes in a
 parcel. Each is a shipment at the flat price, so a mixed cart pays shipping twice: two
-deliveries really cost more. (E-gift cards travel by email from S4; until then they ride in the
-parcel.)
+deliveries really cost more. E-gift cards go by email (gift_cards.py) and pay no shipping.
 
 **Flower dates** count from today's date (UTC) on the injected clock, never the wall clock:
 the earliest is `flower_lead_days` ahead, moved past a day the country's florists don't

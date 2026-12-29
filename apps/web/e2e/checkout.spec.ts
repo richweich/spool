@@ -260,3 +260,42 @@ test("two engravings of one bracelet stay two lines, from the product page to th
   expect(text).toContain("Engraved: 52.52° N, 13.40° E");
   expect(text).toContain("Engraved: 14.59° N, 120.98° E");
 });
+
+test("an e-gift card is emailed to its recipient, with no address and no shipping", async ({
+  page,
+  request,
+}) => {
+  const buyer = await signUp(page);
+  const recipient = `sam-${randomUUID()}@example.com`;
+  await page.goto("/p/gift-card-50");
+  await page.getByRole("button", { name: "Add to cart" }).click();
+  await expect(page.getByRole("link", { name: "Cart, 1 item" })).toBeVisible();
+
+  await page.goto("/checkout");
+  await page.getByLabel("Recipient's email").fill(recipient);
+  await page.getByLabel("Your name").fill("Robin");
+  await page.getByLabel("Message in the email (optional)").fill("Happy birthday!");
+  await page.getByRole("button", { name: "Place order · $50" }).click();
+  const placed = page.getByRole("main").getByRole("status");
+  await expect(placed).toContainText(`We'll email the gift card to ${recipient} right away.`);
+
+  await expect
+    .poll(async () => (await emailsTo(request, recipient)).map((m) => m.Subject), {
+      timeout: 15_000,
+    })
+    .toEqual(["Robin sent you a $50 Spool gift card"]);
+  const textOf = async (address: string) => {
+    const [message] = await emailsTo(request, address);
+    return (await request.get(`${MAILPIT}/view/${message?.ID}.txt`)).text();
+  };
+  const gift = await textOf(recipient);
+  expect(gift).toContain("Happy birthday!");
+  const code = /SPOOL(-[2-9A-Z]{4}){4}/.exec(gift)?.[0] ?? "";
+  expect(code).not.toBe("");
+
+  // The buyer hears where it went, but never sees the code.
+  await expect.poll(async () => (await emailsTo(request, buyer)).length, { timeout: 15_000 }).toBe(1);
+  const confirmation = await textOf(buyer);
+  expect(confirmation).toContain(`Your gift card goes to ${recipient} right away.`);
+  expect(confirmation).not.toContain(code);
+});

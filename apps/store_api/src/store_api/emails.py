@@ -12,6 +12,7 @@ Locally every message goes to Mailpit, which catches it and sends nothing on.
 import asyncio
 import smtplib
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from email.message import EmailMessage
@@ -22,7 +23,7 @@ from typing import Protocol
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from store_api.models import Order, OrderItem, Product, Shipment, User
+from store_api.models import GiftCard, Order, OrderItem, Product, Shipment, User
 from store_api.shipping import COUNTRIES
 
 TAGLINE = "However far apart, still on the same thread."
@@ -90,6 +91,7 @@ async def order_confirmation(
             select(Shipment).where(Shipment.order_id == order_id).order_by(Shipment.created_at)
         )
     ).all()
+    cards = (await db.scalars(select(GiftCard).where(GiftCard.order_id == order_id))).all()
 
     number = order_number(order.id)
     placed = f"{order.created_at:%B} {order.created_at.day}, {order.created_at.year}"
@@ -116,8 +118,63 @@ async def order_confirmation(
     # The same ID on every attempt: a resend after a worker crash is the same message, and
     # clients that de-duplicate by Message-ID (Gmail does) show it once.
     message["Message-ID"] = f"<order-confirmation-{order.id}@spool.test>"
-    message.set_content(_text(number, placed, lines, totals, total, addresses))
-    message.add_alternative(_html(number, placed, lines, totals, total, addresses), subtype="html")
+    notes = [_gift_cards_line(cards)] if cards else []
+    message.set_content(_text(number, placed, lines, totals, total, addresses, notes))
+    message.add_alternative(
+        _html(number, placed, lines, totals, total, addresses, notes), subtype="html"
+    )
+    return message
+
+
+def _gift_cards_line(cards: Sequence[GiftCard]) -> str:
+    """All of an order's cards go to one person on one day (checkout_api.GiftCardDelivery)."""
+    card = cards[0]
+    subject = f"Your {len(cards)} gift cards go" if len(cards) > 1 else "Your gift card goes"
+    day = card.send_at
+    when = "right away" if day <= card.created_at else f"on {day:%B} {day.day}, {day.year}"
+    return f"{subject} to {card.recipient_email} {when}."
+
+
+def gift_card_email(card: GiftCard, code: str, *, sender: str, now: datetime) -> EmailMessage:
+    """The gift itself, to the recipient: the only place the code is ever written."""
+    amount = money(card.initial_cents).removesuffix(".00")
+    title = f"{card.sender_name} sent you a {amount} Spool gift card"
+    note = card.message.split("\n") if card.message else []
+    use = "Enter the code when you check out. It never expires."
+    care = "Keep this email: anyone with the code can spend it."
+
+    message = EmailMessage()
+    message["Subject"] = title
+    message["From"] = sender
+    message["To"] = card.recipient_email
+    message["Date"] = format_datetime(now)
+    # Unlike a confirmation, a new ID every time: a resend has another code, and a mail client
+    # that hides duplicates would show the first one, whose code doesn't work.
+    message["Message-ID"] = f"<gift-card-{uuid.uuid4()}@spool.test>"
+    parts = [f"{title}.", ""]
+    if note:
+        parts += [*(f"  {line}" for line in note), ""]
+    parts += [f"Your code: {code}", "", use, care, "", TAGLINE, "Spool"]
+    message.set_content("\n".join(parts) + "\n")
+
+    quote = ""
+    if note:
+        quote = (
+            f'<p style="margin:20px 0 24px;padding:2px 0 2px 12px;border-left:2px solid {_LINE};'
+            f'font-family:{_SERIF};font-style:italic;line-height:1.5;">'
+            f"{'<br>'.join(escape(line) for line in note)}</p>"
+        )
+    body = f"""\
+{quote}
+<p style="margin:20px 0 4px;color:{_MUTED};font-size:13px;">Your code</p>
+<p style="margin:0 0 24px;padding:14px 8px;background:{_PAPER};border:1px solid {_LINE};
+  border-radius:8px;text-align:center;font-size:17px;font-family:Menlo, Consolas, monospace;">
+{escape(code)}</p>
+<p style="margin:0 0 8px;line-height:1.5;">{use}</p>
+<p style="margin:0;color:{_MUTED};font-size:13px;line-height:1.5;">{care}</p>
+"""
+    heading = f"A {amount} gift card, from {card.sender_name}"
+    message.add_alternative(_page(title=title, heading=heading, body=body), subtype="html")
     return message
 
 
@@ -161,6 +218,7 @@ def _text(
     totals: list[Row],
     total: Row,
     addresses: list[Destination],
+    notes: list[str],
 ) -> str:
     width = max(len(label) for label, _ in [*lines, *totals, total]) + 4
 
@@ -189,6 +247,8 @@ def _text(
             ]
         if address.hide_prices:
             parts += ["", "Prices are left off the packing slip."]
+    for note in notes:
+        parts += ["", note]
     parts += ["", TAGLINE, "Spool"]
     return "\n".join(parts) + "\n"
 
@@ -200,6 +260,7 @@ def _html(
     totals: list[Row],
     total: Row,
     addresses: list[Destination],
+    notes: list[str],
 ) -> str:
     def row(label: str, amount: str, *, muted: bool = False, strong: bool = False) -> str:
         color = _MUTED if muted else _INK
@@ -239,26 +300,10 @@ def _html(
         return html
 
     shipping = "".join(destination(address) for address in addresses)
-    return f"""\
-<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="light">
-<title>Your Spool order {escape(number)}</title>
-</head>
-<body style="margin:0;padding:0;background:{_PAPER};">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0"
-  style="background:{_PAPER};">
-<tr><td align="center" style="padding:32px 16px;">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0"
-  style="max-width:520px;font-family:{_SANS};font-size:15px;color:{_INK};">
-<tr><td style="padding:0 0 20px;font-family:{_SERIF};font-size:24px;font-weight:600;
-  letter-spacing:-0.01em;color:{_INK};">spool</td></tr>
-<tr><td style="background:{_CARD};border:1px solid {_LINE};border-radius:12px;padding:28px;">
-<h1 style="margin:0 0 6px;font-family:{_SERIF};font-size:24px;font-weight:600;">
-Thank you for your order.</h1>
+    shipping += "".join(
+        f'<p style="margin:24px 0 0;line-height:1.5;">{escape(note)}</p>' for note in notes
+    )
+    body = f"""\
 <p style="margin:0 0 24px;color:{_MUTED};font-size:14px;">
 Order <span style="font-family:Menlo, Consolas, monospace;">{escape(number)}</span>,
 placed {escape(placed)}</p>
@@ -270,7 +315,34 @@ placed {escape(placed)}</p>
 {row(*total, strong=True)}
 </table>
 {shipping}
-</td></tr>
+"""
+    heading = "Thank you for your order."
+    return _page(title=f"Your Spool order {number}", heading=heading, body=body)
+
+
+def _page(*, title: str, heading: str, body: str) -> str:
+    """The frame every email shares. `title` and `heading` are text; `body` is HTML."""
+    return f"""\
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>{escape(title)}</title>
+</head>
+<body style="margin:0;padding:0;background:{_PAPER};">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0"
+  style="background:{_PAPER};">
+<tr><td align="center" style="padding:32px 16px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0"
+  style="max-width:520px;font-family:{_SANS};font-size:15px;color:{_INK};">
+<tr><td style="padding:0 0 20px;font-family:{_SERIF};font-size:24px;font-weight:600;
+  letter-spacing:-0.01em;color:{_INK};">spool</td></tr>
+<tr><td style="background:{_CARD};border:1px solid {_LINE};border-radius:12px;padding:28px;">
+<h1 style="margin:0 0 6px;font-family:{_SERIF};font-size:24px;font-weight:600;">
+{escape(heading)}</h1>
+{body}</td></tr>
 <tr><td style="padding:20px 4px 0;color:{_MUTED};font-size:13px;font-family:{_SERIF};
   font-style:italic;">{escape(TAGLINE)}</td></tr>
 </table>

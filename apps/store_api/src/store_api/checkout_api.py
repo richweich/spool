@@ -18,7 +18,7 @@ from datetime import date, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request, status
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, EmailStr, Field, field_validator
 from pydantic_core import PydanticCustomError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -30,7 +30,10 @@ from store_api.cart_api import (
     CartOwner,
     Delivery,
     cart_view,
+    discountable_cents,
+    find_address,
     find_open_cart,
+    gift_card_lines,
     plan_deliveries,
 )
 from store_api.carts import discount_cents, reserve_promo_use
@@ -38,7 +41,16 @@ from store_api.clock import Clock, get_clock
 from store_api.db import get_db
 from store_api.devices import touch_device
 from store_api.errors import ApiError, ErrorResponse
-from store_api.models import GIFT_MESSAGE_MAX, Address, Cart, Order, OrderItem, Shipment
+from store_api.gift_cards import days_to_pick, send_at
+from store_api.models import (
+    GIFT_MESSAGE_MAX,
+    SENDER_NAME_MAX,
+    Cart,
+    GiftCard,
+    Order,
+    OrderItem,
+    Shipment,
+)
 from store_api.net import stored_client_ip
 from store_api.orders import cancel_unpaid_order
 from store_api.payments import Provider
@@ -56,6 +68,16 @@ ClockDep = Annotated[Clock, Depends(get_clock)]
 GIFT_MESSAGE_MAX_LINES = 6
 
 
+def _clean_gift_message(value: str | None) -> str | None:
+    if value is None:
+        return None
+    try:
+        return clean_text(value, max_length=GIFT_MESSAGE_MAX, max_lines=GIFT_MESSAGE_MAX_LINES)
+    except UnsafeText as unsafe:
+        # A custom error, so the field's message is just this (no "Value error, " prefix).
+        raise PydanticCustomError("unsafe_text", str(unsafe)) from None
+
+
 class Gift(BaseModel):
     """Sent to someone else: the address is theirs (saved in the buyer's address book, so a
     partner abroad is picked again next time), with a card and a packing slip without prices."""
@@ -64,21 +86,35 @@ class Gift(BaseModel):
     message: str | None = Field(default=None, max_length=GIFT_MESSAGE_MAX * 2)
     hide_prices: bool = False
 
-    @field_validator("message")
+    _clean_message = field_validator("message")(_clean_gift_message)
+
+
+class GiftCardDelivery(BaseModel):
+    """Who the order's e-gift cards are emailed to: one person, like its one address."""
+
+    recipient_email: EmailStr
+    sender_name: str = Field(max_length=SENDER_NAME_MAX * 2)
+    message: str | None = Field(default=None, max_length=GIFT_MESSAGE_MAX * 2)
+    # None: right after payment. Otherwise a day from the quote's gift_card_window.
+    send_on: date | None = None
+
+    @field_validator("sender_name")
     @classmethod
-    def _clean(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
+    def _clean_name(cls, value: str) -> str:
         try:
-            return clean_text(value, max_length=GIFT_MESSAGE_MAX, max_lines=GIFT_MESSAGE_MAX_LINES)
+            name = clean_text(value, max_length=SENDER_NAME_MAX, max_lines=1)
         except UnsafeText as unsafe:
-            # A custom error, so the field's message is just this (no "Value error, " prefix).
             raise PydanticCustomError("unsafe_text", str(unsafe)) from None
+        if name is None:
+            raise PydanticCustomError("missing", "Enter your name, so they know who it's from.")
+        return name
+
+    _clean_message = field_validator("message")(_clean_gift_message)
 
 
 class CheckoutRequest(BaseModel):
-    # One shipment to one saved address, as for the quote.
-    address_id: uuid.UUID
+    # One saved address, as for the quote; None when nothing ships.
+    address_id: uuid.UUID | None = None
     # The total from the quote the customer saw. If anything moved since (a price, a promo code
     # running out), checkout refuses instead of charging an amount they never saw.
     expected_total_cents: int = Field(ge=0)
@@ -86,6 +122,8 @@ class CheckoutRequest(BaseModel):
     gift: Gift | None = None
     # Required when the cart has flowers, inside the quote's flower_window; refused otherwise.
     delivery_date: date | None = None
+    # Required when the cart has e-gift cards; refused otherwise.
+    gift_cards: GiftCardDelivery | None = None
 
 
 class OrderItemOut(BaseModel):
@@ -100,9 +138,10 @@ class OrderOut(BaseModel):
     id: uuid.UUID
     status: str
     items: list[OrderItemOut]
-    ship_to: AddressOut
+    ship_to: AddressOut | None  # None when nothing ships
     gift: Gift | None
     delivery_date: date | None  # the flowers', when there are any
+    gift_cards: GiftCardDelivery | None
     subtotal_cents: int
     promo_code: str | None
     discount_cents: int
@@ -111,19 +150,32 @@ class OrderOut(BaseModel):
     currency: str
 
 
-def _check_delivery_date(
-    day: date | None, deliveries: list[Delivery], country_code: str, now: datetime
-) -> None:
+def _check_gift_cards(details: GiftCardDelivery | None, cart: CartOut, now: datetime) -> None:
+    if not gift_card_lines(cart):
+        if details is not None:
+            raise ApiError(400, "gift_cards_invalid", "There is no gift card in your cart.")
+        return
+    if details is None:
+        raise ApiError(400, "gift_cards_invalid", "Say who the gift card is for.")
+    # Today is fine too: the day may have turned since the page showed the window.
+    last = days_to_pick(now)[1]
+    if details.send_on is not None and not now.date() <= details.send_on <= last:
+        raise ApiError(
+            400, "gift_cards_invalid", "Gift cards can be sent from today up to a year ahead."
+        )
+
+
+def _check_delivery_date(day: date | None, deliveries: list[Delivery], now: datetime) -> None:
     """Flowers need a day inside their window (the quote showed it); nothing else takes one."""
-    has_flowers = any(delivery.kind == "flowers" for delivery in deliveries)
-    if not has_flowers:
+    flowers = next((delivery for delivery in deliveries if delivery.kind == "flowers"), None)
+    if flowers is None:
         if day is not None:
             raise ApiError(400, "delivery_date_invalid", "Only flowers have a delivery date.")
         return
     if day is None:
         raise ApiError(400, "delivery_date_invalid", "Choose a delivery date for your flowers.")
-    window = flower_window(country_code, now.date())
-    problem = window.problem(day, country(country_code).in_sentence)
+    code = flowers.address.country
+    problem = flower_window(code, now.date()).problem(day, country(code).in_sentence)
     if problem is not None:
         raise ApiError(400, "delivery_date_invalid", problem)
 
@@ -170,11 +222,7 @@ async def checkout(
     paid. If the one it replaces turns out to be paid already, checkout says so instead (409).
     """
     now = clock.now()
-    address = await db.scalar(
-        select(Address).where(Address.id == body.address_id, Address.user_id == user.id)
-    )
-    if address is None:
-        raise ApiError(404, "address_not_found", "We couldn't find that address.")
+    address = await find_address(db, body.address_id, user)
 
     cart_id = await find_open_cart(db, CartOwner(user_id=user.id))
     if cart_id is not None:
@@ -187,12 +235,15 @@ async def checkout(
     items = _priced_items(cart)
     if cart_id is None or not items:
         raise ApiError(409, "cart_empty", "Add something to your cart first.")
-    deliveries = plan_deliveries(cart, address.country)
-    _check_delivery_date(body.delivery_date, deliveries, address.country, now)
+    deliveries = plan_deliveries(cart, address)
+    _check_delivery_date(body.delivery_date, deliveries, now)
+    _check_gift_cards(body.gift_cards, cart, now)
+    gift = body.gift if deliveries else None  # a card in the box needs a box
 
     discount = 0
     promo_code: str | None = None
-    if cart.promo is not None:
+    discountable = discountable_cents(cart.lines)
+    if cart.promo is not None and discountable:  # nothing to discount: don't use up the code
         percent_off = await reserve_promo_use(db, cart.promo.code, now)
         if percent_off is None:  # its last use went to someone else since the cart was read
             await db.rollback()
@@ -201,7 +252,7 @@ async def checkout(
                 "promo_unavailable",
                 "Your promo code just ran out. Check your total and try again.",
             )
-        discount = discount_cents(cart.subtotal_cents, percent_off)
+        discount = discount_cents(discountable, percent_off)
         promo_code = cart.promo.code
     shipping = sum(delivery.shipping_cents for delivery in deliveries)
     total = cart.subtotal_cents - discount + shipping
@@ -235,21 +286,22 @@ async def checkout(
     # One shipment per delivery, all to the one address, each with the gift's card (ADR-0019).
     shipment_of: dict[uuid.UUID, uuid.UUID] = {}  # product -> the shipment it travels in
     for delivery in deliveries:
+        to = delivery.address
         shipment = Shipment(
             order_id=order.id,
-            recipient_name=address.name,
-            line1=address.line1,
-            line2=address.line2,
-            city=address.city,
-            region=address.region,
-            postal_code=address.postal_code,
-            country=address.country,
-            address_hash=address.normalized_hash,
+            recipient_name=to.name,
+            line1=to.line1,
+            line2=to.line2,
+            city=to.city,
+            region=to.region,
+            postal_code=to.postal_code,
+            country=to.country,
+            address_hash=to.normalized_hash,
             shipping_cents=delivery.shipping_cents,
             created_at=now,
-            is_gift=body.gift is not None,
-            gift_message=body.gift.message if body.gift else None,
-            hide_prices=body.gift.hide_prices if body.gift else False,
+            is_gift=gift is not None,
+            gift_message=gift.message if gift else None,
+            hide_prices=gift.hide_prices if gift else False,
             kind=delivery.kind,
             delivery_date=body.delivery_date if delivery.kind == "flowers" else None,
         )
@@ -260,21 +312,38 @@ async def checkout(
         OrderItem(
             order_id=order.id,
             product_id=item.product_id,
-            shipment_id=shipment_of[item.product_id],
+            shipment_id=shipment_of.get(item.product_id),  # none for an e-gift card
             quantity=item.quantity,
             unit_price_cents=item.unit_price_cents,
             personalization={"engraving": item.engraving} if item.engraving else None,
         )
         for item in items
     )
+    if details := body.gift_cards:
+        db.add_all(
+            GiftCard(
+                order_id=order.id,
+                initial_cents=line.product.price_cents,
+                recipient_email=details.recipient_email,
+                sender_name=details.sender_name,
+                message=details.message,
+                send_at=send_at(details.send_on, now),
+                created_at=now,
+            )
+            for line in gift_card_lines(cart)
+            for _ in range(line.quantity)  # each card has its own code
+        )
     await db.commit()
     return OrderOut(
         id=order.id,
         status="pending_payment",
         items=items,
-        ship_to=AddressOut.model_validate(address, from_attributes=True),
-        gift=body.gift,
+        ship_to=AddressOut.model_validate(address, from_attributes=True)
+        if address and deliveries
+        else None,
+        gift=gift,
         delivery_date=body.delivery_date,
+        gift_cards=body.gift_cards,
         subtotal_cents=cart.subtotal_cents,
         promo_code=order.promo_code,
         discount_cents=discount,

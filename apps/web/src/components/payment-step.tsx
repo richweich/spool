@@ -19,6 +19,8 @@ type PaymentsConfig = components["schemas"]["PaymentsConfig"];
 type Quote = components["schemas"]["Quote"];
 /** What checkout sends for a gift (store-api checkout_api.Gift); null when it's for me. */
 export type Gift = components["schemas"]["Gift"];
+/** Who the order's e-gift cards go to (checkout_api.GiftCardDelivery); null without any. */
+export type GiftCards = components["schemas"]["GiftCardDelivery"];
 
 /** An order that left checkout: paid, or waiting for the bank (3D Secure). `giftFor`: the
  * recipient's name, when it was sent as a gift. */
@@ -27,6 +29,8 @@ export type Placed = {
   status: "paid" | "requires_action";
   totalCents: number;
   giftFor?: string;
+  /** Where its e-gift cards go, as a sentence. */
+  giftCards?: string;
 };
 
 /** The order a "Place order" created; kept in case its answer was lost but it got paid. */
@@ -58,6 +62,30 @@ function stripeFor(key: string) {
   return stripe;
 }
 
+/** The fields the customer types on this page; the server's reason follows the label, or stands
+ * alone. An email address has one way to be wrong here. */
+const FIELD_ERRORS: Record<string, (reason: string) => string> = {
+  "gift.message": (reason) => `Gift message: ${reason}`,
+  "gift_cards.message": (reason) => `Gift card message: ${reason}`,
+  "gift_cards.sender_name": (reason) => reason,
+  "gift_cards.recipient_email": () => "Enter the email address the gift card should go to.",
+};
+
+/** "We'll email the gift card to sam@example.com on February 14." */
+function giftCardsSentence(details: GiftCards, quote: Quote): string {
+  const count = quote.cart.lines
+    .filter((line) => line.available && line.product.fulfillment === "digital")
+    .reduce((n, line) => n + line.quantity, 0);
+  const when = details.send_on
+    ? `on ${new Date(`${details.send_on}T00:00:00`).toLocaleDateString("en-US", {
+        month: "long",
+        day: "numeric",
+        year: "numeric",
+      })}`
+    : "right away";
+  return `We'll email the gift ${count === 1 ? "card" : "cards"} to ${details.recipient_email} ${when}.`;
+}
+
 /** Checkout, then pay. The card was already turned into a token by Stripe.js (or is a fake
  * token), so the store never sees it. Checkout sends the total the customer was shown; the
  * server refuses if it moved. Pay may answer paid, declined, or "ask the bank" (3D Secure).
@@ -66,10 +94,10 @@ function stripeFor(key: string) {
  * was paid after all (its answer was lost), checkout says `order_paid` instead of charging
  * again (ADR-0017), and the customer gets that order's thank-you page. */
 async function placeOrder(
-  addressId: string,
+  addressId: string | null,
   quote: Quote,
   token: string,
-  details: { gift: Gift | null; deliveryDate: string | null },
+  details: { gift: Gift | null; deliveryDate: string | null; giftCards: GiftCards | null },
   attempt: { current: Attempt | null },
 ): Promise<Outcome> {
   try {
@@ -79,6 +107,7 @@ async function placeOrder(
         expected_total_cents: quote.total_cents,
         gift: details.gift,
         delivery_date: details.deliveryDate,
+        gift_cards: details.giftCards,
       },
     });
     if (!checkout.data) {
@@ -86,9 +115,10 @@ async function placeOrder(
       if (detail?.code === "order_paid" && attempt.current) {
         return { kind: "placed", placed: { ...attempt.current, status: "paid" } };
       }
-      // The gift message is the one field the customer types here: say what's wrong with it.
-      const giftMessage = detail?.fields?.find((f) => f.field === "gift.message")?.message;
-      if (giftMessage) return { kind: "failed", message: `Gift message: ${giftMessage}` };
+      for (const { field, message } of detail?.fields ?? []) {
+        const explain = FIELD_ERRORS[field];
+        if (explain) return { kind: "failed", message: explain(message) };
+      }
       const totalChanged = detail?.code === "total_changed";
       return { kind: "failed", message: errorMessage(checkout.error), totalChanged };
     }
@@ -96,7 +126,8 @@ async function placeOrder(
     attempt.current = {
       orderId: order.id,
       totalCents: order.total_cents,
-      giftFor: order.gift ? order.ship_to.name : undefined,
+      giftFor: order.gift ? order.ship_to?.name : undefined,
+      giftCards: order.gift_cards ? giftCardsSentence(order.gift_cards, quote) : undefined,
     };
     const { data, error } = await api.POST("/api/orders/{order_id}/pay", {
       params: { path: { order_id: order.id } },
@@ -119,11 +150,15 @@ async function placeOrder(
 type CheckoutError = { code?: string; fields?: { field: string; message: string }[] };
 
 type StepProps = {
+  /** Null until one is chosen, or when nothing ships. */
   addressId: string | null;
+  /** Something ships and no address is chosen yet. */
+  needsAddress: boolean;
   quote: Quote | undefined;
   gift: Gift | null;
   /** The flowers' day (YYYY-MM-DD), when the cart has flowers. */
   deliveryDate: string | null;
+  giftCards: GiftCards | null;
   /** Something above has to be fixed first; the page says what. */
   blocked: boolean;
   onPlaced: (placed: Placed) => void;
@@ -164,16 +199,16 @@ export function PaymentStep(props: StepProps) {
           {"We couldn't load the payment form. Please try again in a moment."}
         </p>
       )}
-      {config !== null && config !== "error" && !props.quote && (
+      {config !== null && config !== "error" && props.needsAddress && (
         <p className="text-muted-foreground">Choose an address to see your total.</p>
       )}
-      {config !== null && config !== "error" && props.quote && props.addressId && (
+      {config !== null && config !== "error" && props.quote && (
         config.provider === "stripe" && config.publishable_key ? (
           <StripeElements publishableKey={config.publishable_key} amount={props.quote.total_cents}>
-            <StripeCardForm {...props} addressId={props.addressId} quote={props.quote} />
+            <StripeCardForm {...props} quote={props.quote} />
           </StripeElements>
         ) : (
-          <FakeCardForm {...props} addressId={props.addressId} quote={props.quote} />
+          <FakeCardForm {...props} quote={props.quote} />
         )
       )}
     </section>
@@ -245,7 +280,7 @@ function StripeElements({
   );
 }
 
-type FormProps = StepProps & { addressId: string; quote: Quote };
+type FormProps = StepProps & { quote: Quote };
 
 /** Reports an attempt that ended without the bank: the message to show, or null when the order
  * left checkout (the page moves on). */
@@ -295,7 +330,7 @@ function StripeCardForm(props: FormProps) {
       props.addressId,
       props.quote,
       created.confirmationToken.id,
-      { gift: props.gift, deliveryDate: props.deliveryDate },
+      { gift: props.gift, deliveryDate: props.deliveryDate, giftCards: props.giftCards },
       attempt,
     );
     if (outcome.kind === "action") {
@@ -338,7 +373,7 @@ function StripeCardForm(props: FormProps) {
           // store records (brand, country, fingerprint) would no longer be the card typed here.
           wallets: { link: "never" },
           // Billing country starts as the shipping country, not Stripe's guess from the IP.
-          defaultValues: { billingDetails: { address: { country: props.quote.ship_to.country } } },
+          defaultValues: { billingDetails: { address: { country: props.quote.ship_to?.country } } },
         }}
         onReady={() => setLoaded("ready")}
         onLoadError={() => setLoaded("failed")}
@@ -363,7 +398,7 @@ function FakeCardForm(props: FormProps) {
       props.addressId,
       props.quote,
       token,
-      { gift: props.gift, deliveryDate: props.deliveryDate },
+      { gift: props.gift, deliveryDate: props.deliveryDate, giftCards: props.giftCards },
       attempt,
     );
     if (outcome.kind === "action") {

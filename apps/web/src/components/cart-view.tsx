@@ -58,6 +58,9 @@ export function CartView() {
 
 function Summary({ cart }: { cart: Cart }) {
   const { removePromo } = useCart();
+  const sold = cart.lines.filter((line) => line.available);
+  const hasGiftCards = sold.some((line) => line.product.fulfillment === "digital");
+  const ships = sold.some((line) => line.product.fulfillment !== "digital");
   const [removing, setRemoving] = useState(false);
   const [removeError, setRemoveError] = useState<string | null>(null);
 
@@ -108,7 +111,16 @@ function Summary({ cart }: { cart: Cart }) {
         </p>
       )}
       {!cart.promo && <PromoForm />}
-      <p className="text-sm text-muted-foreground">Shipping is calculated at checkout.</p>
+      {cart.promo && hasGiftCards && (
+        <p className="text-sm text-muted-foreground">
+          Promo codes don&apos;t apply to gift cards.
+        </p>
+      )}
+      <p className="text-sm text-muted-foreground">
+        {hasGiftCards && !ships
+          ? "Sent by email, so there's no shipping."
+          : "Shipping is calculated at checkout."}
+      </p>
       <Button size="lg" asChild>
         <Link href="/checkout">Checkout</Link>
       </Button>
