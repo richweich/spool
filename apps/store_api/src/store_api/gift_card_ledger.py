@@ -1,7 +1,7 @@
 """The gift card ledger: every cent a card gained or lost, one row each, never changed.
 
 A card's balance is the sum of its rows. There is no balance column to update, so there is
-nothing to update wrongly, and a balance that looks off can be read back row by row.
+nothing to update wrongly, and a balance that looks off can be read back row by row (ADR-0022).
 
 What each kind of entry means (the database checks the signs):
 
