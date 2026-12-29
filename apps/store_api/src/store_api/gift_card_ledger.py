@@ -15,8 +15,9 @@ A paid order releases its hold and spends the same amount, together. So the sum 
 can be used right now, `spend` adds up to what was really redeemed, and reserve plus release is
 what is still held.
 
-Nothing here stops two orders from spending the same money: reading a balance and then writing
-an entry is only safe while the card's row is locked.
+Reading a balance and then writing an entry is only safe while the card's row is locked
+(`reserve`). No constraint can check that a sum of rows stays above zero, so the lock is what stops
+two orders from spending the same money.
 """
 
 import uuid
@@ -42,4 +43,36 @@ def open_account(db: AsyncSession, card: GiftCard, now: datetime) -> None:
     """The first entry: the card was issued, with its full value. Doesn't commit."""
     db.add(
         GiftCardEntry(gift_card_id=card.id, kind="issue", amount_cents=card.initial_cents, at=now)
+    )
+
+
+class NotEnoughBalance(Exception):
+    def __init__(self, balance: int, wanted: int) -> None:
+        super().__init__(f"gift card has {balance} cents, order wants {wanted}")
+        self.balance = balance
+        self.wanted = wanted
+
+
+async def reserve(
+    db: AsyncSession, gift_card_id: uuid.UUID, order_id: uuid.UUID, amount_cents: int, now: datetime
+) -> None:
+    """Hold `amount_cents` of the card for an order. Raises NotEnoughBalance if the card can't
+    cover it. Doesn't commit: the hold and whatever the caller does with the order are one
+    transaction.
+    """
+    # Lock first, so the balance read below is still true when the entry is written: another
+    # order for this card waits here until we commit, and then reads a balance that has our hold
+    # in it. Locking after the read would be too late: both would have read the old balance.
+    await db.execute(select(GiftCard.id).where(GiftCard.id == gift_card_id).with_for_update())
+    balance = await balance_cents(db, gift_card_id)
+    if balance < amount_cents:
+        raise NotEnoughBalance(balance, amount_cents)
+    db.add(
+        GiftCardEntry(
+            gift_card_id=gift_card_id,
+            order_id=order_id,
+            kind="reserve",
+            amount_cents=-amount_cents,
+            at=now,
+        )
     )

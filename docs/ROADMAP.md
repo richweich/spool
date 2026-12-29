@@ -126,12 +126,14 @@ enumeration attacks, why fraudsters love gift cards.
 - [x] Buy e-gift cards with recipient email, message, send date; codes hashed, shown once (`gift_cards.py`; the code is made when the email is sent, ADR-0021; no address, shipping or promo discount for them)
 - [ ] `gift_card_ledger`; balance = sum of entries; reserve on apply, spend on payment, release on failure
   - [x] The ledger: append-only (a trigger refuses changes), signed entries, balance = their sum, opened when the code is sent (`gift_card_ledger.py`)
-  - [ ] Reserve, release and spend entries (the reservation is the `(you)` task below)
+  - [x] `reserve`: locks the card, then reads, checks and writes (the `(you)` task below)
+  - [ ] Release and spend, when the order fails or is paid
 - [ ] Redeem at checkout (partial or full); orders paid fully by gift card
 - [ ] Balance check with strict rate limits; failed lookups recorded
 - [ ] Admin void; void unspent balance on dispute
-- [ ] (you, by hand) Write the reservation logic with a row lock, and a test that redeems the
-      same card on two orders concurrently
+- [x] (you, by hand) Write the reservation logic with a row lock, and a test that redeems the
+      same card on two orders concurrently (written by Claude on request, step by step; explain
+      `reserve` in `gift_card_ledger.py` for the M0 review)
 - [ ] **Drill:** concurrent redemption: the balance never goes negative.
 **Done when:** I buy a gift card, redeem it on another account, and check its balance.
 
