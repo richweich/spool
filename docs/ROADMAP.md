@@ -131,6 +131,7 @@ enumeration attacks, why fraudsters love gift cards.
 - [ ] Redeem at checkout (partial or full); orders paid fully by gift card
 - [ ] Balance check with strict rate limits; failed lookups recorded
 - [ ] Admin void; void unspent balance on dispute
+- [ ] Resend a lost gift card email: a new code that retires the old one (nobody can look a code up, ADR-0021)
 - [x] (you, by hand) Write the reservation logic with a row lock, and a test that redeems the
       same card on two orders concurrently (written by Claude on request, step by step; explain
       `reserve` in `gift_card_ledger.py` for the M0 review)

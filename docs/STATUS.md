@@ -3,29 +3,29 @@
 Kept short on purpose: this file is loaded into every Claude Code session. Claude updates it at the
 end of each session. History lives in git, not here.
 
-**Current phase:** S4 - Gift cards, not started. S3 (gifting) is closed: every box ticked.
+**Current phase:** S4 - Gift cards. Buying, the ledger and `reserve` are done; redeeming is next.
 **Next milestone:** M0 - the Spool gift store working end to end with rules-based fraud review
 and a simulator (end of Phase S7), then the M0 catch-up review.
 
-## Last session (2026-12-27: #77 to #80 merged)
-- Shipment state machine, 8 moves, pure (#77). Design and first draft mine; Claude fixed it and
-  wrote the tests on request.
-- Fulfillment simulator in the worker (#78): paid shipments move on the injected clock, stamped
-  with the time they were due (ADR-0020). Declined and replaced orders cancel their shipments.
-- Engraving, from the product page to the email (#79); "Place order" disabled on a closed
-  flower day (#80).
+## Last session (2026-12-28: #82 to #84 merged)
+- Buy e-gift cards (#82): recipient, message, send date. The code is made when the email is sent
+  and only its hash is kept (ADR-0021). No address, shipping or promo discount for gift cards.
+- The ledger (#83): append-only signed entries, balance = their sum (ADR-0022).
+- `reserve` (#84): locks the card, reads, checks, writes. Tested with two orders at once.
 
 ## Next up
-- S4 concept briefing first: stored value, append-only ledger, reservations, row locks.
-- Then the first S4 task: buy an e-gift card (recipient email, message, send date; code hashed).
-  Today gift cards still ship in the parcel (ADR-0019); S4 changes that.
+- **Redeem at checkout** (Claude): enter a code, reserve with the order, spend when it is paid,
+  release when it fails or is replaced; an order fully covered needs no card payment. Touches
+  checkout, `/pay`, `orders.settle` and the webhook. Lock order: cart, order, then gift card.
+- Then: balance check with strict rate limits, the concurrent-redemption drill, void.
 
 ## In progress / half-done
-- (nothing) `main` is clean and green. Compose stopped, Docker Desktop running.
+- Nothing calls `reserve` yet, and the gift card email already says "enter the code when you
+  check out". `main` is clean and green. Compose stopped, Docker Desktop running.
 - Local DB is migrated to `main`'s head; checking out an older branch fails `store-api-migrate`.
 
 ## My open `(you)` tasks
-- S4, by hand: the reservation logic with a row lock, and the concurrent-redemption test.
+- None in S4 (the reservation was written by Claude on request). Next one: S6, a fraud rule.
 
 ## Standing decisions
 - Data comes from **Spool**, our own store + simulator (no Kaggle). Versions: ADR-0001.
@@ -40,6 +40,8 @@ and a simulator (end of Phase S7), then the M0 catch-up review.
 - `~/.claude/spool-about-me.md` and `spool-how-we-work.md` are outside git: back them up.
 
 ## Review queue (for the M0 catch-up review)
+- **`reserve` (Claude's, was mine to write):** why the lock comes before the read, why it locks
+  the card and not the ledger rows, what the balance was without it.
 - Argon2 vs SHA-256; test isolation; `NULLS NOT DISTINCT`; `carts.py` adopt vs merge, savepoint.
 - Payments: ADR-0015 (commit between steps, lock twice), ADR-0017 (cancel beats read-then-decide).
 - ADR-0018: I agreed "refuse edits during 3DS"; Claude built "cancel it" (abandoned 3DS stuck carts).
