@@ -128,9 +128,9 @@ enumeration attacks, why fraudsters love gift cards.
   - [x] The ledger: append-only (a trigger refuses changes), signed entries, balance = their sum, opened when the code is sent (`gift_card_ledger.py`)
   - [x] `reserve`: locks the card, then reads, checks and writes (the `(you)` task below)
   - [x] Release and spend, when the order fails or is paid
-- [ ] Redeem at checkout (partial or full); orders paid fully by gift card (ADR-0023)
+- [x] Redeem at checkout (partial or full); orders paid fully by gift card (ADR-0023)
   - [x] API: the quote shows it, checkout reserves it, `/pay` needs no card when nothing is left
-  - [ ] The code field on the checkout page
+  - [x] The code field on the checkout page, and no card form when nothing is left to pay
 - [ ] End abandoned unpaid orders after a while (worker): an unfinished 3D Secure keeps gift card
       money and promo uses held (found while building ADR-0023)
 - [ ] Balance check with strict rate limits; failed lookups recorded

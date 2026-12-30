@@ -299,3 +299,71 @@ test("an e-gift card is emailed to its recipient, with no address and no shippin
   expect(confirmation).toContain(`Your gift card goes to ${recipient} right away.`);
   expect(confirmation).not.toContain(code);
 });
+
+test("a gift card pays for all of one order and part of the next, on the recipient's account", async ({
+  page,
+  browser,
+  request,
+}) => {
+  // Someone buys Sam a $50 card.
+  const buying = await browser.newContext();
+  const buyer = await buying.newPage();
+  await signUp(buyer);
+  await buyer.goto("/p/gift-card-50");
+  await buyer.getByRole("button", { name: "Add to cart" }).click();
+  await expect(buyer.getByRole("link", { name: "Cart, 1 item" })).toBeVisible();
+  const recipient = `sam-${randomUUID()}@example.com`;
+  await buyer.goto("/checkout");
+  await buyer.getByLabel("Recipient's email").fill(recipient);
+  await buyer.getByLabel("Your name").fill("Robin");
+  await buyer.getByRole("button", { name: "Place order · $50" }).click();
+  await expect(buyer.getByRole("main").getByRole("status").getByRole("heading")).toHaveText(
+    "Thank you, your order is placed.",
+  );
+  await buying.close();
+  await expect
+    .poll(async () => (await emailsTo(request, recipient)).length, { timeout: 15_000 })
+    .toBe(1);
+  const [gift] = await emailsTo(request, recipient);
+  const text = await (await request.get(`${MAILPIT}/view/${gift?.ID}.txt`)).text();
+  const code = /SPOOL(-[2-9A-Z]{4}){4}/.exec(text)?.[0] ?? "";
+  expect(code).not.toBe("");
+
+  // Sam, on another account, spends it. A typo first.
+  const sam = await signUp(page);
+  await addToCartAndCheckOut(page); // $40
+  const summary = page.getByRole("complementary", { name: "Order summary" });
+  await summary.getByLabel("Gift card code").fill("SPOOL-2222-2222-2222-2222");
+  await summary.getByRole("button", { name: "Apply" }).click();
+  await expect(summary.getByRole("alert")).toHaveText("That gift card code isn't valid.");
+  await summary.getByLabel("Gift card code").fill(code.toLowerCase());
+  await summary.getByRole("button", { name: "Apply" }).click();
+  await expect(summary).toContainText(`Gift card ending in ${code.slice(-4)}`);
+  await expect(summary).toContainText("$10 stays on your gift card for next time.");
+  await expect(page.getByLabel("Test card")).toHaveCount(0);
+  await page.getByRole("button", { name: "Place order", exact: true }).click();
+  const placed = page.getByRole("main").getByRole("status");
+  await expect(placed).toContainText("Your gift card paid for all of it: $40.");
+
+  // The next order: $10 is left, and the card pays the rest. Only by links, so nothing reloads
+  // and a checkout that remembered the first order would show.
+  await page.getByRole("link", { name: "Keep browsing" }).click();
+  await page.getByRole("main").getByRole("link", { name: /Keepsakes/ }).click();
+  await page.getByRole("link", { name: /Open-when letter set/ }).click();
+  await page.getByRole("button", { name: "Add to cart" }).click();
+  await page.getByRole("link", { name: "Cart, 1 item" }).click();
+  await page.getByRole("link", { name: "Checkout" }).click();
+  await expect(page.getByRole("button", { name: "Place order · $40" })).toBeEnabled();
+  await summary.getByLabel("Gift card code").fill(code);
+  await summary.getByRole("button", { name: "Apply" }).click();
+  await page.getByLabel("Test card").selectOption({ label: "Mastercard - declined" });
+  await page.getByRole("button", { name: "Place order · $30" }).click();
+  await expect(page.getByRole("form", { name: "Payment" }).getByRole("alert")).toHaveText(
+    "Your card was declined. Try another card.",
+  );
+  await page.getByLabel("Test card").selectOption({ label: "Visa - pays" });
+  await page.getByRole("button", { name: "Place order · $30" }).click();
+  await expect(placed).toContainText("Your gift card paid $10, and we charged $30 to your card.");
+
+  await expect.poll(async () => (await emailsTo(request, sam)).length, { timeout: 15_000 }).toBe(2);
+});

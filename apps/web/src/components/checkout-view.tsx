@@ -39,6 +39,8 @@ export function CheckoutView() {
   const { session } = useSession();
   const { state, reload } = useCart();
   const [placed, setPlaced] = useState<Placed | null>(null);
+  // Here, not in the form: after a payment the bank refused, "Back to checkout" still has it.
+  const [giftCode, setGiftCode] = useState<string | null>(null);
   const reloadCart = useCallback(() => void reload(), [reload]);
 
   // First: a paid order closes the cart, and the empty cart below must not replace the thanks.
@@ -68,6 +70,8 @@ export function CheckoutView() {
   return (
     <Checkout
       cart={state.cart}
+      giftCode={giftCode}
+      onGiftCode={setGiftCode}
       onPlaced={(order) => {
         setPlaced(order);
         void reload(); // the header badge: a paid order's cart is closed, a new one is empty
@@ -129,10 +133,17 @@ function useSettledStatus(placed: Placed, onPaid: () => void): Shown {
   return shown;
 }
 
-const PLACED_COPY: Record<Shown, { title: string; body: (total: string) => string }> = {
+/** Who paid what, as a sentence. */
+function charged({ cardCents, giftCardCents }: Placed): string {
+  if (giftCardCents === 0) return `We charged ${formatPrice(cardCents)} to your card.`;
+  if (cardCents === 0) return `Your gift card paid for all of it: ${formatPrice(giftCardCents)}.`;
+  return `Your gift card paid ${formatPrice(giftCardCents)}, and we charged ${formatPrice(cardCents)} to your card.`;
+}
+
+const PLACED_COPY: Record<Shown, { title: string; body: (placed: Placed) => string }> = {
   paid: {
     title: "Thank you, your order is placed.",
-    body: (total) => `We charged ${total} to your card.`,
+    body: charged,
   },
   requires_action: {
     title: "We're confirming your payment.",
@@ -145,7 +156,8 @@ const PLACED_COPY: Record<Shown, { title: string; body: (total: string) => strin
   },
   declined: {
     title: "Your bank didn't confirm the payment.",
-    body: () => "Nothing was charged, and your cart is still here. Try again or use another card.",
+    body: ({ giftCardCents }) =>
+      `Nothing was charged${giftCardCents ? ", your gift card has its money back," : ","} and your cart is still here. Try again or use another card.`,
   },
 };
 
@@ -163,7 +175,7 @@ function OrderPlaced({
   return (
     <div className="flex max-w-lg flex-col items-start gap-4" role="status">
       <h2 className="text-2xl font-semibold">{copy.title}</h2>
-      <p className="text-muted-foreground">{copy.body(formatPrice(placed.totalCents))}</p>
+      <p className="text-muted-foreground">{copy.body(placed)}</p>
       {placed.giftCards && shown !== "declined" && (
         <p className="break-words text-muted-foreground">{placed.giftCards}</p>
       )}
@@ -210,7 +222,14 @@ function Failed({ what }: { what: string }) {
   );
 }
 
-type QuoteState = { addressId: string | null; basis: Cart; quote?: Quote; error?: string };
+type QuoteState = {
+  addressId: string | null;
+  basis: Cart;
+  /** The gift card code it was made with. */
+  giftCode: string | null;
+  quote?: Quote;
+  error?: string;
+};
 
 /** "Who is this for?": null for me, or the gift's card and packing slip. */
 type GiftChoice = { message: string; hidePrices: boolean } | null;
@@ -226,10 +245,15 @@ export const GIFT_MESSAGE_MAX = 250;
 
 function Checkout({
   cart,
+  giftCode,
+  onGiftCode,
   onPlaced,
   onTotalChanged,
 }: {
   cart: Cart;
+  /** A gift card to pay with: applied, or being checked by the next quote. */
+  giftCode: string | null;
+  onGiftCode: (code: string | null) => void;
   onPlaced: (placed: Placed) => void;
   onTotalChanged: () => void;
 }) {
@@ -239,6 +263,7 @@ function Checkout({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [quoted, setQuoted] = useState<QuoteState | null>(null);
+  const [giftCodeError, setGiftCodeError] = useState<string | null>(null);
   const [gift, setGift] = useState<GiftChoice>(null);
   const [pickedDay, setPickedDay] = useState<string | null>(null);
   const [giftCard, setGiftCard] = useState<GiftCardChoice>({
@@ -269,23 +294,37 @@ function Checkout({
   const addressId = ships ? chosenId : null; // e-gift cards alone go nowhere by post
   const quotable = !ships || !!addressId;
 
-  // Quote again whenever the address or the cart changes. The numbers come from the server, the
-  // same way checkout will compute them, so the page never adds up prices itself.
+  // Quote again whenever the address, the cart or the gift card changes. The numbers come from the
+  // server, the same way checkout will compute them, so the page never adds up prices itself.
   useEffect(() => {
     if (!quotable) return;
     const controller = new AbortController();
-    const settle = (result: Omit<QuoteState, "addressId" | "basis">) => {
-      if (!controller.signal.aborted) setQuoted({ addressId, basis: cart, ...result });
+    const settle = (result: Pick<QuoteState, "quote" | "error">) => {
+      if (controller.signal.aborted) return;
+      if (result.error && giftCode) {
+        // Drop the code and say why; the quote without it follows. So a bad code, or a card
+        // emptied elsewhere, never stands between the customer and a total they can pay.
+        setGiftCodeError(result.error);
+        onGiftCode(null);
+        return;
+      }
+      setQuoted({ addressId, basis: cart, giftCode, ...result });
     };
     api
-      .POST("/api/cart/quote", { body: { address_id: addressId }, signal: controller.signal })
+      .POST("/api/cart/quote", {
+        body: { address_id: addressId, gift_card_code: giftCode },
+        signal: controller.signal,
+      })
       .then(({ data, error }) => settle(data ? { quote: data } : { error: errorMessage(error) }))
       .catch(() => settle({ error: UNREACHABLE }));
     return () => controller.abort();
-  }, [quotable, addressId, cart]);
+  }, [quotable, addressId, cart, giftCode, onGiftCode]);
 
+  // While a gift card is checked, the quote without it stays: replacing it would unmount the
+  // payment form, and with it the card number the customer typed. Paying waits, though.
   const current =
     quoted && quoted.addressId === addressId && quoted.basis === cart ? quoted : null;
+  const checkingCode = !!current && current.giftCode !== giftCode;
   // Flowers: the customer's day while it fits this address's window, else the earliest one.
   const flowerWindow = current?.quote?.flower_window ?? null;
   const deliveryDay = flowerWindow
@@ -382,12 +421,32 @@ function Checkout({
           ships={ships}
           quoted={quotable ? current : null}
           waiting={quotable && !current}
-        />
+        >
+          <PayWithGiftCard
+            applied={current?.quote?.gift_card ?? null}
+            toPayCents={current?.quote?.card_amount_cents ?? 0}
+            usable={ships}
+            mixed={hasGiftCards}
+            pending={checkingCode || (!!giftCode && !current)}
+            disabled={!quotable}
+            error={giftCodeError}
+            onApply={(code) => {
+              setGiftCodeError(null);
+              onGiftCode(code);
+            }}
+            onRemove={() => onGiftCode(null)}
+          />
+        </OrderSummary>
       </div>
       <PaymentStep
         addressId={addressId}
         needsAddress={!quotable}
         quote={current?.quote}
+        payWithGiftCard={
+          current?.giftCode && current.quote?.gift_card
+            ? { code: current.giftCode, expected_cents: current.quote.gift_card.amount_cents }
+            : null
+        }
         gift={ships && gift ? { message: gift.message || null, hide_prices: gift.hidePrices } : null}
         giftCards={
           hasGiftCards
@@ -400,7 +459,8 @@ function Checkout({
             : null
         }
         deliveryDate={deliveryDay}
-        blocked={floristClosed} // the reason is shown next to the date
+        // A closed florist: the reason is shown next to the date.
+        blocked={floristClosed || checkingCode}
         onPlaced={onPlaced}
         onTotalChanged={(message) => {
           setNotice(message);
@@ -808,12 +868,15 @@ function OrderSummary({
   ships,
   quoted,
   waiting,
+  children,
 }: {
   cart: Cart;
   /** False for e-gift cards alone: there is no shipping to show. */
   ships: boolean;
   quoted: QuoteState | null;
   waiting: boolean;
+  /** The gift card code, below the total. */
+  children: React.ReactNode;
 }) {
   const quote = quoted?.quote;
   // The quote's own copy of the cart when there is one, so every number comes from one answer.
@@ -872,7 +935,116 @@ function OrderSummary({
           {quoted.error}
         </p>
       )}
+      {children}
     </aside>
+  );
+}
+
+/** Mirrors store-api's redemption.CODE_MAX: a code, with room for spaces. */
+const GIFT_CODE_MAX = 64;
+
+/** Paying with a gift card: the code, or what the applied one covers and what is left to pay. */
+function PayWithGiftCard({
+  applied,
+  toPayCents,
+  usable,
+  mixed,
+  pending,
+  disabled,
+  error,
+  onApply,
+  onRemove,
+}: {
+  applied: Quote["gift_card"];
+  /** What the payment card still has to pay. */
+  toPayCents: number;
+  /** False when the cart has only e-gift cards: a gift card can't pay for those. */
+  usable: boolean;
+  /** The cart has e-gift cards next to other things. */
+  mixed: boolean;
+  pending: boolean;
+  /** There is no total yet. */
+  disabled: boolean;
+  error: string | null;
+  onApply: (code: string) => void;
+  onRemove: () => void;
+}) {
+  const inputId = useId();
+  const errorId = useId();
+  const [code, setCode] = useState("");
+  const rule = (
+    <p className="text-sm text-muted-foreground">Gift cards can&apos;t pay for other gift cards.</p>
+  );
+
+  if (!usable) return rule;
+  if (applied) {
+    return (
+      <div className="flex flex-col gap-3" aria-busy={pending || undefined}>
+        <dl className="flex flex-col gap-2 text-sm">
+          <div className="flex items-baseline justify-between gap-4">
+            <dt className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-muted-foreground">
+              {`Gift card ending in ${applied.code_last4}`}
+              <Button
+                variant="link"
+                size="sm"
+                className="h-auto px-0 text-xs text-muted-foreground"
+                aria-label="Remove gift card"
+                disabled={pending}
+                onClick={() => {
+                  setCode("");
+                  onRemove();
+                }}
+              >
+                Remove
+              </Button>
+            </dt>
+            <dd className="tabular-nums">{`−${formatPrice(applied.amount_cents)}`}</dd>
+          </div>
+          <div className="flex items-baseline justify-between gap-4 border-t pt-2">
+            <dt className="text-base font-medium">Left to pay</dt>
+            <dd className="text-lg font-medium tabular-nums">{formatPrice(toPayCents)}</dd>
+          </div>
+        </dl>
+        {applied.left_cents > 0 && (
+          <p className="text-sm text-muted-foreground">
+            {`${formatPrice(applied.left_cents)} stays on your gift card for next time.`}
+          </p>
+        )}
+        {mixed && rule}
+      </div>
+    );
+  }
+  return (
+    <form
+      className="flex flex-col gap-2 border-t pt-4"
+      aria-label="Gift card"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (code.trim()) onApply(code.trim());
+      }}
+    >
+      <Label htmlFor={inputId}>Gift card code</Label>
+      {/* The whole width: people check a 25-character code against their email. */}
+      <Input
+        id={inputId}
+        value={code}
+        onChange={(event) => setCode(event.target.value)}
+        maxLength={GIFT_CODE_MAX}
+        autoComplete="off"
+        autoCapitalize="characters"
+        spellCheck={false}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={error ? errorId : undefined}
+      />
+      {error && (
+        <p id={errorId} role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      )}
+      <Button type="submit" variant="outline" disabled={disabled || pending || !code.trim()}>
+        Apply
+      </Button>
+    </form>
   );
 }
 

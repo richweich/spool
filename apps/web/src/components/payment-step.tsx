@@ -21,13 +21,17 @@ type Quote = components["schemas"]["Quote"];
 export type Gift = components["schemas"]["Gift"];
 /** Who the order's e-gift cards go to (checkout_api.GiftCardDelivery); null without any. */
 export type GiftCards = components["schemas"]["GiftCardDelivery"];
+/** The gift card that pays, and what the quote said it covers (checkout_api.PayWithGiftCard). */
+type PayWithGiftCard = components["schemas"]["PayWithGiftCard"];
 
 /** An order that left checkout: paid, or waiting for the bank (3D Secure). `giftFor`: the
  * recipient's name, when it was sent as a gift. */
 export type Placed = {
   orderId: string;
   status: "paid" | "requires_action";
-  totalCents: number;
+  /** Who pays what: the payment card, and the customer's gift card. */
+  cardCents: number;
+  giftCardCents: number;
   giftFor?: string;
   /** Where its e-gift cards go, as a sentence. */
   giftCards?: string;
@@ -96,8 +100,9 @@ function giftCardsSentence(details: GiftCards, quote: Quote): string {
 async function placeOrder(
   addressId: string | null,
   quote: Quote,
-  token: string,
-  details: { gift: Gift | null; deliveryDate: string | null; giftCards: GiftCards | null },
+  /** Null when a gift card covers everything: there is no card to charge. */
+  token: string | null,
+  details: Pick<StepProps, "gift" | "deliveryDate" | "giftCards" | "payWithGiftCard">,
   attempt: { current: Attempt | null },
 ): Promise<Outcome> {
   try {
@@ -108,6 +113,7 @@ async function placeOrder(
         gift: details.gift,
         delivery_date: details.deliveryDate,
         gift_cards: details.giftCards,
+        pay_with_gift_card: details.payWithGiftCard,
       },
     });
     if (!checkout.data) {
@@ -119,13 +125,19 @@ async function placeOrder(
         const explain = FIELD_ERRORS[field];
         if (explain) return { kind: "failed", message: explain(message) };
       }
+      if (detail?.code?.startsWith("gift_card_")) {
+        // Used up since the quote. The new quote drops it and says why, next to the code.
+        const message = "Your gift card can't be used anymore. Check your total and try again.";
+        return { kind: "failed", message, totalChanged: true };
+      }
       const totalChanged = detail?.code === "total_changed";
       return { kind: "failed", message: errorMessage(checkout.error), totalChanged };
     }
     const order = checkout.data;
     attempt.current = {
       orderId: order.id,
-      totalCents: order.total_cents,
+      cardCents: order.card_amount_cents,
+      giftCardCents: order.gift_card_cents,
       giftFor: order.gift ? order.ship_to?.name : undefined,
       giftCards: order.gift_cards ? giftCardsSentence(order.gift_cards, quote) : undefined,
     };
@@ -159,6 +171,7 @@ type StepProps = {
   /** The flowers' day (YYYY-MM-DD), when the cart has flowers. */
   deliveryDate: string | null;
   giftCards: GiftCards | null;
+  payWithGiftCard: PayWithGiftCard | null;
   /** Something above has to be fixed first; the page says what. */
   blocked: boolean;
   onPlaced: (placed: Placed) => void;
@@ -203,8 +216,10 @@ export function PaymentStep(props: StepProps) {
         <p className="text-muted-foreground">Choose an address to see your total.</p>
       )}
       {config !== null && config !== "error" && props.quote && (
-        config.provider === "stripe" && config.publishable_key ? (
-          <StripeElements publishableKey={config.publishable_key} amount={props.quote.total_cents}>
+        props.quote.card_amount_cents === 0 ? (
+          <NoCardForm {...props} quote={props.quote} />
+        ) : config.provider === "stripe" && config.publishable_key ? (
+          <StripeElements publishableKey={config.publishable_key} amount={props.quote.card_amount_cents}>
             <StripeCardForm {...props} quote={props.quote} />
           </StripeElements>
         ) : (
@@ -330,7 +345,7 @@ function StripeCardForm(props: FormProps) {
       props.addressId,
       props.quote,
       created.confirmationToken.id,
-      { gift: props.gift, deliveryDate: props.deliveryDate, giftCards: props.giftCards },
+      props,
       attempt,
     );
     if (outcome.kind === "action") {
@@ -382,6 +397,41 @@ function StripeCardForm(props: FormProps) {
   );
 }
 
+/** A gift card covers the whole order: nothing to fill in, only the button. */
+function NoCardForm(props: FormProps) {
+  const attempt = useRef<Attempt | null>(null);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setPending(true);
+    setError(null);
+    props.onAttempt();
+    const outcome = await placeOrder(props.addressId, props.quote, null, props, attempt);
+    if (outcome.kind === "action") return; // only a card can ask the bank
+    const message = settle(outcome, props);
+    if (message) {
+      setError(message);
+      setPending(false);
+    }
+  }
+
+  return (
+    <PayForm
+      onSubmit={onSubmit}
+      pending={pending}
+      ready={!props.blocked}
+      error={error}
+      quote={props.quote}
+    >
+      <p className="text-muted-foreground">
+        Your gift card covers this order, so you don&apos;t need a card.
+      </p>
+    </PayForm>
+  );
+}
+
 function FakeCardForm(props: FormProps) {
   const id = useId();
   const attempt = useRef<Attempt | null>(null);
@@ -398,7 +448,7 @@ function FakeCardForm(props: FormProps) {
       props.addressId,
       props.quote,
       token,
-      { gift: props.gift, deliveryDate: props.deliveryDate, giftCards: props.giftCards },
+      props,
       attempt,
     );
     if (outcome.kind === "action") {
@@ -454,6 +504,8 @@ function PayForm({
   children: React.ReactNode;
 }) {
   const errorId = useId();
+  const toPay = quote.card_amount_cents;
+  const label = toPay ? `Place order · ${formatPrice(toPay)}` : "Place order";
   return (
     <form
       className="flex flex-col gap-5"
@@ -468,7 +520,7 @@ function PayForm({
         </p>
       )}
       <Button type="submit" size="lg" className="self-start" disabled={!ready || pending}>
-        {pending ? "Placing order…" : `Place order · ${formatPrice(quote.total_cents)}`}
+        {pending ? "Placing order…" : label}
       </Button>
     </form>
   );
