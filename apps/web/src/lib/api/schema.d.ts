@@ -365,7 +365,8 @@ export interface paths {
         put?: never;
         /**
          * Pay
-         * @description Charge the card for an order waiting for payment.
+         * @description Charge the card for an order waiting for payment. An order a gift card covers completely
+         *     has nothing to charge: it is paid here too, without a card or the payment provider.
          *
          *     `paid` closes the cart. `declined` ends the order and gives back its promo code use; the
          *     customer checks out again to retry (ADR-0011). `requires_action` means 3D Secure: the
@@ -526,6 +527,15 @@ export interface components {
              */
             country: "US" | "CA" | "MX" | "GB" | "IE" | "FR" | "DE" | "NL" | "ES" | "IT" | "PH" | "JP" | "SG" | "IN" | "AU" | "BR";
         };
+        /** AppliedGiftCard */
+        AppliedGiftCard: {
+            /** Code Last4 */
+            code_last4: string;
+            /** Amount Cents */
+            amount_cents: number;
+            /** Left Cents */
+            left_cents: number;
+        };
         /** AppliedPromo */
         AppliedPromo: {
             /** Code */
@@ -586,6 +596,7 @@ export interface components {
             /** Delivery Date */
             delivery_date?: string | null;
             gift_cards?: components["schemas"]["GiftCardDelivery"] | null;
+            pay_with_gift_card?: components["schemas"]["PayWithGiftCard"] | null;
         };
         /** CountryOut */
         CountryOut: {
@@ -758,6 +769,10 @@ export interface components {
             shipping_cents: number;
             /** Total Cents */
             total_cents: number;
+            /** Gift Card Cents */
+            gift_card_cents: number;
+            /** Card Amount Cents */
+            card_amount_cents: number;
             /** Currency */
             currency: string;
         };
@@ -803,6 +818,10 @@ export interface components {
             shipping_cents: number;
             /** Total Cents */
             total_cents: number;
+            /** Gift Card Cents */
+            gift_card_cents: number;
+            /** Card Amount Cents */
+            card_amount_cents: number;
             /** Currency */
             currency: string;
         };
@@ -826,7 +845,17 @@ export interface components {
         /** PayRequest */
         PayRequest: {
             /** Confirmation Token */
-            confirmation_token: string;
+            confirmation_token?: string | null;
+        };
+        /**
+         * PayWithGiftCard
+         * @description A gift card that pays for the order, or for part of it.
+         */
+        PayWithGiftCard: {
+            /** Code */
+            code: string;
+            /** Expected Cents */
+            expected_cents: number;
         };
         /** PaymentsConfig */
         PaymentsConfig: {
@@ -921,6 +950,9 @@ export interface components {
             shipping_cents: number;
             /** Total Cents */
             total_cents: number;
+            gift_card: components["schemas"]["AppliedGiftCard"] | null;
+            /** Card Amount Cents */
+            card_amount_cents: number;
             flower_window: components["schemas"]["FlowerWindowOut"] | null;
             gift_card_window: components["schemas"]["GiftCardWindowOut"] | null;
         };
@@ -928,6 +960,8 @@ export interface components {
         QuoteRequest: {
             /** Address Id */
             address_id?: string | null;
+            /** Gift Card Code */
+            gift_card_code?: string | null;
         };
         /** SessionInfo */
         SessionInfo: {
@@ -1742,6 +1776,15 @@ export interface operations {
                     "application/json": components["schemas"]["Quote"];
                 };
             };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description Unauthorized */
             401: {
                 headers: {
@@ -1776,6 +1819,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ValidationErrorResponse"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -1804,6 +1856,15 @@ export interface operations {
                     "application/json": components["schemas"]["OrderOut"];
                 };
             };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description Unauthorized */
             401: {
                 headers: {
@@ -1838,6 +1899,24 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ValidationErrorResponse"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };

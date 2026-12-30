@@ -21,6 +21,9 @@ from typing import Annotated, Literal, Protocol
 
 from fastapi import Depends, Request
 
+# Stripe refuses to charge less than this (docs.stripe.com/currencies, for USD).
+MIN_CHARGE_CENTS = 50
+
 PaymentStatus = Literal["succeeded", "requires_action", "declined"]
 # What a payment ended as after `cancel`: canceled for good, or already charged.
 CancelOutcome = Literal["canceled", "succeeded"]
@@ -164,6 +167,8 @@ class FakeProvider:
         self, *, amount_cents: int, currency: str, order_id: uuid.UUID, idempotency_key: str
     ) -> str:
         self._check_up()
+        if amount_cents < MIN_CHARGE_CENTS:  # like Stripe's amount_too_small: our bug
+            raise RuntimeError(f"can't charge {amount_cents} cents")
         payment = self._by_key.get(idempotency_key)
         if payment is None:
             payment = _FakePayment(f"fake_pi_{uuid.uuid4().hex}", "requires_payment_method")

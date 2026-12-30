@@ -34,6 +34,7 @@ from store_api.cart_api import (
     find_address,
     find_open_cart,
     gift_card_lines,
+    payable_by_gift_card_cents,
     plan_deliveries,
 )
 from store_api.carts import discount_cents, reserve_promo_use
@@ -41,6 +42,7 @@ from store_api.clock import Clock, get_clock
 from store_api.db import get_db
 from store_api.devices import touch_device
 from store_api.errors import ApiError, ErrorResponse
+from store_api.gift_card_ledger import NotEnoughBalance, reserve
 from store_api.gift_cards import days_to_pick, send_at
 from store_api.models import (
     GIFT_MESSAGE_MAX,
@@ -54,6 +56,7 @@ from store_api.models import (
 from store_api.net import stored_client_ip
 from store_api.orders import cancel_unpaid_order
 from store_api.payments import Provider
+from store_api.redemption import CODE_MAX, apply_card, find_card
 from store_api.settings import Settings
 from store_api.shipping import country, flower_window
 from store_api.text import UnsafeText, clean_text
@@ -112,6 +115,15 @@ class GiftCardDelivery(BaseModel):
     _clean_message = field_validator("message")(_clean_gift_message)
 
 
+class PayWithGiftCard(BaseModel):
+    """A gift card that pays for the order, or for part of it."""
+
+    code: str = Field(min_length=1, max_length=CODE_MAX)
+    # What the quote said it covers. Like the total: if the card was used elsewhere since,
+    # checkout refuses instead of charging the payment card more than the customer saw.
+    expected_cents: int = Field(gt=0)
+
+
 class CheckoutRequest(BaseModel):
     # One saved address, as for the quote; None when nothing ships.
     address_id: uuid.UUID | None = None
@@ -124,6 +136,7 @@ class CheckoutRequest(BaseModel):
     delivery_date: date | None = None
     # Required when the cart has e-gift cards; refused otherwise.
     gift_cards: GiftCardDelivery | None = None
+    pay_with_gift_card: PayWithGiftCard | None = None
 
 
 class OrderItemOut(BaseModel):
@@ -147,6 +160,8 @@ class OrderOut(BaseModel):
     discount_cents: int
     shipping_cents: int
     total_cents: int
+    gift_card_cents: int  # paid by gift card: reserved now, spent when the order is paid
+    card_amount_cents: int  # what /pay charges the payment card; 0 when nothing is left
     currency: str
 
 
@@ -180,6 +195,15 @@ def _check_delivery_date(day: date | None, deliveries: list[Delivery], now: date
         raise ApiError(400, "delivery_date_invalid", problem)
 
 
+def _gift_card_changed() -> ApiError:
+    # The same code as a changed total: the page's answer to both is a fresh quote.
+    return ApiError(
+        409,
+        "total_changed",
+        "What your gift card covers just changed. Check your total and place your order again.",
+    )
+
+
 def _dollars(cents: int) -> str:
     return f"${cents // 100:,}" if cents % 100 == 0 else f"${cents / 100:,.2f}"
 
@@ -202,9 +226,12 @@ def _priced_items(cart: CartOut) -> list[OrderItemOut]:
     "/checkout",
     status_code=status.HTTP_201_CREATED,
     responses={
+        400: {"model": ErrorResponse},
         401: {"model": ErrorResponse},
         404: {"model": ErrorResponse},
         409: {"model": ErrorResponse},
+        429: {"model": ErrorResponse},
+        503: {"model": ErrorResponse},
     },
 )
 async def checkout(
@@ -223,6 +250,8 @@ async def checkout(
     """
     now = clock.now()
     address = await find_address(db, body.address_id, user)
+    paying = body.pay_with_gift_card
+    gift_card = await find_card(request, db, user.id, paying.code) if paying else None
 
     cart_id = await find_open_cart(db, CartOwner(user_id=user.id))
     if cart_id is not None:
@@ -266,6 +295,20 @@ async def checkout(
             f"Your total is now {_dollars(total)}. Check it and place your order again.",
         )
 
+    gift_card_cents = 0
+    if paying and gift_card:
+        applied = await apply_card(
+            db,
+            gift_card,
+            cart_id,
+            total_cents=total,
+            payable_cents=payable_by_gift_card_cents(cart, total),
+        )
+        gift_card_cents = applied.amount_cents
+        if gift_card_cents != paying.expected_cents:
+            await db.rollback()
+            raise _gift_card_changed()
+
     settings: Settings = request.app.state.settings
     order = Order(
         user_id=user.id,
@@ -274,7 +317,8 @@ async def checkout(
         shipping_cents=shipping,
         discount_cents=discount,
         total_cents=total,
-        card_amount_cents=total,  # gift cards (S4) will pay part of it
+        gift_card_cents=gift_card_cents,
+        card_amount_cents=total - gift_card_cents,
         currency=CURRENCY,
         promo_code=promo_code,
         device_id=await touch_device(db, request, clock),
@@ -283,6 +327,12 @@ async def checkout(
     )
     db.add(order)
     await db.flush()  # the order's id, for its shipments and items
+    if gift_card:
+        try:
+            await reserve(db, gift_card.id, order.id, gift_card_cents, now)
+        except NotEnoughBalance:  # another order got to it since it was read above
+            await db.rollback()
+            raise _gift_card_changed() from None
     # One shipment per delivery, all to the one address, each with the gift's card (ADR-0019).
     shipment_of: dict[uuid.UUID, uuid.UUID] = {}  # product -> the shipment it travels in
     for delivery in deliveries:
@@ -349,5 +399,7 @@ async def checkout(
         discount_cents=discount,
         shipping_cents=shipping,
         total_cents=total,
+        gift_card_cents=order.gift_card_cents,
+        card_amount_cents=order.card_amount_cents,
         currency=CURRENCY,
     )

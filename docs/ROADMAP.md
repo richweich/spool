@@ -124,11 +124,15 @@ clock, presigned uploads, validating untrusted files.
 **Concepts:** stored value, append-only ledgers, reservations, race conditions and row locking,
 enumeration attacks, why fraudsters love gift cards.
 - [x] Buy e-gift cards with recipient email, message, send date; codes hashed, shown once (`gift_cards.py`; the code is made when the email is sent, ADR-0021; no address, shipping or promo discount for them)
-- [ ] `gift_card_ledger`; balance = sum of entries; reserve on apply, spend on payment, release on failure
+- [x] `gift_card_ledger`; balance = sum of entries; reserve on apply, spend on payment, release on failure
   - [x] The ledger: append-only (a trigger refuses changes), signed entries, balance = their sum, opened when the code is sent (`gift_card_ledger.py`)
   - [x] `reserve`: locks the card, then reads, checks and writes (the `(you)` task below)
-  - [ ] Release and spend, when the order fails or is paid
-- [ ] Redeem at checkout (partial or full); orders paid fully by gift card
+  - [x] Release and spend, when the order fails or is paid
+- [ ] Redeem at checkout (partial or full); orders paid fully by gift card (ADR-0023)
+  - [x] API: the quote shows it, checkout reserves it, `/pay` needs no card when nothing is left
+  - [ ] The code field on the checkout page
+- [ ] End abandoned unpaid orders after a while (worker): an unfinished 3D Secure keeps gift card
+      money and promo uses held (found while building ADR-0023)
 - [ ] Balance check with strict rate limits; failed lookups recorded
 - [ ] Admin void; void unspent balance on dispute
 - [ ] Resend a lost gift card email: a new code that retires the old one (nobody can look a code up, ADR-0021)

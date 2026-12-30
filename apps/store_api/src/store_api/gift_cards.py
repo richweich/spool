@@ -14,7 +14,7 @@ import secrets
 import uuid
 from datetime import UTC, date, datetime, time, timedelta
 
-from sqlalchemy import update
+from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -44,6 +44,14 @@ def code_hash(code: str) -> str:
     typed by hand still matches."""
     characters = re.sub(r"[^0-9A-Z]", "", code.upper())
     return sha256_hex(characters.removeprefix(_PREFIX))
+
+
+async def find_by_code(db: AsyncSession, code: str) -> GiftCard | None:
+    """The card this code opens. Only an issued card has a code (a database CHECK)."""
+    card: GiftCard | None = await db.scalar(
+        select(GiftCard).where(GiftCard.code_hash == code_hash(code))
+    )
+    return card
 
 
 def send_at(send_on: date | None, now: datetime) -> datetime:

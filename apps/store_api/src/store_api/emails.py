@@ -105,6 +105,11 @@ async def order_confirmation(
         totals.append((f"Discount ({order.promo_code})", "-" + money(order.discount_cents)))
     totals.append(("Shipping", money(order.shipping_cents)))
     total = ("Total", money(order.total_cents))
+    paid = []  # only when a gift card paid: otherwise the total says it all
+    if order.gift_card_cents:
+        paid.append(("Paid by gift card", money(order.gift_card_cents)))
+        if order.card_amount_cents:
+            paid.append(("Paid by card", money(order.card_amount_cents)))
     # Every shipment of an order goes to the one address with the same card (ADR-0019): show
     # it once, with the flowers' day when there are flowers.
     flowers_on = next((s.delivery_date for s in shipments if s.kind == "flowers"), None)
@@ -119,9 +124,9 @@ async def order_confirmation(
     # clients that de-duplicate by Message-ID (Gmail does) show it once.
     message["Message-ID"] = f"<order-confirmation-{order.id}@spool.test>"
     notes = [_gift_cards_line(cards)] if cards else []
-    message.set_content(_text(number, placed, lines, totals, total, addresses, notes))
+    message.set_content(_text(number, placed, lines, totals, total, paid, addresses, notes))
     message.add_alternative(
-        _html(number, placed, lines, totals, total, addresses, notes), subtype="html"
+        _html(number, placed, lines, totals, total, paid, addresses, notes), subtype="html"
     )
     return message
 
@@ -217,10 +222,11 @@ def _text(
     lines: list[Row],
     totals: list[Row],
     total: Row,
+    paid: list[Row],
     addresses: list[Destination],
     notes: list[str],
 ) -> str:
-    width = max(len(label) for label, _ in [*lines, *totals, total]) + 4
+    width = max(len(label) for label, _ in [*lines, *totals, total, *paid]) + 4
 
     def row(label: str, amount: str) -> str:
         return f"{label:<{width}}{amount:>10}".rstrip()
@@ -234,6 +240,7 @@ def _text(
         "",
         *(row(*line) for line in totals),
         row(*total),
+        *(row(*line) for line in paid),
     ]
     for address in addresses:
         parts += ["", f"{address.heading}:", *address.lines]
@@ -259,6 +266,7 @@ def _html(
     lines: list[Row],
     totals: list[Row],
     total: Row,
+    paid: list[Row],
     addresses: list[Destination],
     notes: list[str],
 ) -> str:
@@ -313,6 +321,8 @@ placed {escape(placed)}</p>
 {"".join(row(*line, muted=True) for line in totals)}
 <tr><td colspan="2" style="padding:6px 0 0;"></td></tr>
 {row(*total, strong=True)}
+{'<tr><td colspan="2" style="padding:4px 0 0;"></td></tr>' if paid else ""}
+{"".join(row(*line, muted=True) for line in paid)}
 </table>
 {shipping}
 """

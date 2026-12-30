@@ -1,7 +1,8 @@
 """How an order moves after checkout, shared by `/pay` (the answer Stripe gives right away), the
 webhook worker (the answer that comes later, e.g. after 3D Secure), and checkout (which cancels
 the attempt it replaces). One place, so every path closes the cart, gives back promo uses and
-queues the confirmation email the same way, and releases or cancels the shipments.
+queues the confirmation email the same way, releases or cancels the shipments, and spends or
+gives back the gift card money the order held.
 
 The allowed moves are written out below; anything else is refused. That refusal is what makes
 a replayed or late event harmless: "paid" can't be applied to an order that is already paid,
@@ -11,7 +12,7 @@ come later.)
 **Locks:** every path that changes an order locks its cart first, then the order
 (`lock_cart_and_order`). Checkout starts from the cart and `settle("paid")` writes to it, so with
 two lock orders a checkout and a payment for the same cart could each hold one row and wait
-forever for the other.
+forever for the other. A gift card that pays for the order comes last (`gift_card_ledger.reserve`).
 """
 
 import contextlib
@@ -25,7 +26,7 @@ from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from store_api import fulfillment, gift_cards
+from store_api import fulfillment, gift_card_ledger, gift_cards
 from store_api.carts import release_promo_use
 from store_api.errors import ApiError
 from store_api.models import Cart, Email, Order, Payment
@@ -69,15 +70,18 @@ async def settle(db: AsyncSession, order: Order, to: Outcome, now: datetime) -> 
         )
         await fulfillment.release(db, order.id, now)
         await gift_cards.schedule(db, order.id, now)
+        await gift_card_ledger.spend(db, order.id, now)
     elif to == "declined":
-        await _give_back(db, order)
+        await _give_back(db, order, now)
 
 
-async def _give_back(db: AsyncSession, order: Order) -> None:
-    """What an order that won't happen was holding: its promo use, shipments and gift cards."""
+async def _give_back(db: AsyncSession, order: Order, now: datetime) -> None:
+    """What an order that won't happen was holding: its promo use, its shipments, the gift cards
+    it was buying, and the gift card money it was going to pay with."""
     await release_promo_use(db, order.promo_code)
     await fulfillment.cancel(db, order.id)
     await gift_cards.cancel(db, order.id)
+    await gift_card_ledger.release(db, order.id, now)
 
 
 # Not paid yet, so checkout may replace them. An order further along (in review, paid) can't be.
@@ -140,7 +144,7 @@ async def cancel_unpaid_order(
         )
         if payment is None or payment.status not in ("pending", "requires_action"):
             order.status = "canceled"
-            await _give_back(db, order)
+            await _give_back(db, order, now)
             return  # nothing on the provider's side: the caller's transaction decides
 
         if payment.provider != provider.name:
@@ -164,7 +168,7 @@ async def cancel_unpaid_order(
             )
         payment.status = "canceled"
         order.status = "canceled"
-        await _give_back(db, order)
+        await _give_back(db, order, now)
         await db.commit()
         # The commit ended the cart lock. Take it again and look once more: another checkout
         # may have created an order in between.

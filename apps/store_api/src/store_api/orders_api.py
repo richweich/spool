@@ -76,7 +76,8 @@ async def payments_config(request: Request, provider: Provider) -> PaymentsConfi
 
 
 class PayRequest(BaseModel):
-    confirmation_token: str = Field(min_length=1, max_length=255)
+    # The payment card. Left out when a gift card covers the whole order (card_amount_cents 0).
+    confirmation_token: str | None = Field(default=None, min_length=1, max_length=255)
 
 
 PayStatus = Literal["paid", "requires_action", "declined"]
@@ -147,6 +148,8 @@ class OrderDetailOut(BaseModel):
     discount_cents: int
     shipping_cents: int
     total_cents: int
+    gift_card_cents: int
+    card_amount_cents: int
     currency: str
 
 
@@ -202,6 +205,8 @@ async def get_order(order_id: uuid.UUID, db: Db, user: CurrentUser) -> OrderDeta
         discount_cents=order.discount_cents,
         shipping_cents=order.shipping_cents,
         total_cents=order.total_cents,
+        gift_card_cents=order.gift_card_cents,
+        card_amount_cents=order.card_amount_cents,
         currency=order.currency,
     )
 
@@ -227,7 +232,8 @@ async def pay(
     provider: Provider,
     idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ) -> PayOut:
-    """Charge the card for an order waiting for payment.
+    """Charge the card for an order waiting for payment. An order a gift card covers completely
+    has nothing to charge: it is paid here too, without a card or the payment provider.
 
     `paid` closes the cart. `declined` ends the order and gives back its promo code use; the
     customer checks out again to retry (ADR-0011). `requires_action` means 3D Secure: the
@@ -253,6 +259,14 @@ async def pay(
     if isinstance(locked, PayOut):
         return locked
     order = locked
+    if order.card_amount_cents == 0:
+        await settle(db, order, "paid", now)  # spends the gift card money the order holds
+        response = PayOut(order_id=order.id, status="paid", message=_MESSAGES["paid"])
+        await _save_answer(db, user.id, idempotency_key, request_hash, response, now)
+        await db.commit()
+        return response
+    if token is None:
+        raise ApiError(400, "payment_card_required", "Enter a card to pay for this order.")
     with provider_errors():
         card = await provider.card_preview(token)
     # S6: the risk decision goes here, between seeing the card and charging it.
@@ -308,25 +322,38 @@ async def pay(
         client_secret=result.client_secret,
         message=_MESSAGES[status],
     )
-    if idempotency_key is not None:
-        # An expired row with this key would block the insert (unique per user and key).
-        await db.execute(
-            delete(IdempotencyKey).where(
-                IdempotencyKey.user_id == user.id, IdempotencyKey.key == idempotency_key
-            )
-        )
-        db.add(
-            IdempotencyKey(
-                user_id=user.id,
-                key=idempotency_key,
-                request_hash=request_hash,
-                response_status=200,
-                response_body=response.model_dump(mode="json"),
-                created_at=now,
-            )
-        )
+    await _save_answer(db, user.id, idempotency_key, request_hash, response, now)
     await db.commit()
     return response
+
+
+async def _save_answer(
+    db: AsyncSession,
+    user_id: uuid.UUID,
+    idempotency_key: str | None,
+    request_hash: str,
+    response: PayOut,
+    now: datetime,
+) -> None:
+    """Keep the answer for a retry with the same Idempotency-Key. Doesn't commit."""
+    if idempotency_key is None:
+        return
+    # An expired row with this key would block the insert (unique per user and key).
+    await db.execute(
+        delete(IdempotencyKey).where(
+            IdempotencyKey.user_id == user_id, IdempotencyKey.key == idempotency_key
+        )
+    )
+    db.add(
+        IdempotencyKey(
+            user_id=user_id,
+            key=idempotency_key,
+            request_hash=request_hash,
+            response_status=200,
+            response_body=response.model_dump(mode="json"),
+            created_at=now,
+        )
+    )
 
 
 async def _limit_attempts(request: Request, user_id: uuid.UUID) -> None:

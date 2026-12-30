@@ -161,9 +161,11 @@ dedupe on `event_id`.
    is replaced.
    Changing the cart (lines, quantities, promo code) cancels an unpaid order the same way, so
    a live order always matches its cart (ADR-0018); an order in review refuses the change.
-2. **Gift card redemption** (optional, before paying): `POST /orders/{id}/gift-card` applies a code.
-   The balance is **reserved**, not spent, until payment succeeds. If it covers the total, no
-   card payment is needed (still goes through `/decide`).
+2. **Gift card redemption** (optional, ADR-0023): the code goes with the quote, which shows what it
+   covers, and with checkout, which **reserves** that amount in the order's own transaction. It is
+   spent when the order is paid and given back when the order fails or is replaced. It can't pay
+   for other gift cards, and leaves the payment card either nothing or at least $0.50 (Stripe's
+   minimum). If it covers the total, `/pay` needs no card (still goes through `/decide`).
 3. The browser shows the Payment Element for the remaining amount (deferred mode), with the
    publishable key from `GET /api/payments/config` (read at runtime, not baked into the build).
    Cards only, Link off: the card the store records (brand, country, fingerprint) is the card
@@ -232,8 +234,8 @@ E-gift cards aren't shipped: a cart with nothing else needs no address and pays 
 order's cards all go to one person. Promo codes don't apply to them (25% off a $200 card would be
 $50 for free).
 
-**Gift card states:** `pending` (order in review) → `scheduled` → `issued` → `partially_redeemed`
-→ `redeemed`, or `voided`.
+**Gift card states:** `pending` (order unpaid or in review) → `scheduled` → `issued`, or `canceled`
+with its order. How much of an issued card is used or voided is in the ledger, not in its status.
 
 ## 5. Simulator and simulated time
 There are no real customers, so a simulator drives the store through its **public API**, the same
@@ -393,16 +395,14 @@ the submitted values.
 | DELETE | `/cart/items/{item_id}` | |
 | PUT / DELETE | `/cart/promo` | `{code}` → applies it to the cart (one answer for unknown, expired, used up; failures rate-limited per IP) / removes it |
 | POST | `/uploads/voice-message` | Returns a presigned upload URL and a `voice_message_id`; max 30 s, 2 MB, audio types only |
-| POST | `/cart/quote` | Requires login. `{address_id}` → cart, shipping and total, without creating an order (S3: `{shipments, gift options}`) |
-| POST | `/cart/checkout` | Requires login. S2: `{address_id, expected_total_cents}` → order in `pending_payment` (409 `total_changed`, `order_in_progress`, `cart_empty`). S3: `{shipments: [{recipient, address_id or address, is_gift, gift_message, hide_prices, delivery_date, item_ids}], gift_card_deliveries: [...]}` |
+| POST | `/cart/quote` | Requires login. `{address_id, gift_card_code?}` → cart, shipping and total, without creating an order (S3: `{shipments, gift options}`) |
+| POST | `/cart/checkout` | Requires login. S2: `{address_id, expected_total_cents}`, S4: `pay_with_gift_card: {code, expected_cents}` → order in `pending_payment` (409 `total_changed`, `order_in_progress`, `cart_empty`). S3: `{shipments: [{recipient, address_id or address, is_gift, gift_message, hide_prices, delivery_date, item_ids}], gift_card_deliveries: [...]}` |
 | POST | `/buy-now` | `{product_id, ...}` → one-item checkout |
 
 **Payment, orders, gift cards**
 | Method | Path | Notes |
 |---|---|---|
-| POST | `/orders/{id}/gift-card` | `{code}` → reserves balance against the order |
-| DELETE | `/orders/{id}/gift-card` | Release the reservation |
-| POST | `/orders/{id}/pay` | `{confirmation_token?}` + `Idempotency-Key` → `paid` / `in_review` / `declined` / `requires_action` |
+| POST | `/orders/{id}/pay` | `{confirmation_token?}` (none when a gift card covers it all) + `Idempotency-Key` → `paid` / `in_review` / `declined` / `requires_action` |
 | GET | `/orders`, `/orders/{id}` | With shipments and tracking status |
 | POST | `/gift-cards/balance` | `{code}` → balance. **Strict rate limit** per IP and device; failed lookups are an event |
 | GET | `/gift-cards/sent` | Cards I bought and their status |

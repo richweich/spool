@@ -38,6 +38,7 @@ from store_api.net import client_ip
 from store_api.orders import cancel_unpaid_order
 from store_api.payments import PaymentProvider, Provider
 from store_api.ratelimit import Limit, RateLimiter
+from store_api.redemption import CODE_MAX, AppliedGiftCard, apply_card, find_card
 from store_api.settings import Settings
 from store_api.shipping import flower_window, shipping_cents
 from store_api.text import UnsafeText, clean_engraving
@@ -99,6 +100,8 @@ class QuoteRequest(BaseModel):
     # Everything goes to one saved address (split pairs, two addresses, were cut: ADR-0009).
     # None when nothing ships: a cart of e-gift cards.
     address_id: uuid.UUID | None = None
+    # A gift card to pay with. The quote says what it covers; only checkout reserves it.
+    gift_card_code: str | None = Field(default=None, min_length=1, max_length=CODE_MAX)
 
 
 class FlowerWindowOut(BaseModel):
@@ -122,7 +125,9 @@ class Quote(BaseModel):
     # How many deliveries the order splits into (ADR-0019); shipping_cents covers all of them.
     deliveries: int
     shipping_cents: int
-    total_cents: int  # items total plus shipping: what checkout will charge if nothing changes
+    total_cents: int  # items total plus shipping: what the order costs if nothing changes
+    gift_card: AppliedGiftCard | None  # what the code in the request covers of that
+    card_amount_cents: int  # the rest, for the payment card; 0 when the gift card covers it all
     # Only when the cart has flowers: the customer picks a date inside it.
     flower_window: FlowerWindowOut | None
     # Only when the cart has gift cards.
@@ -254,6 +259,11 @@ def discountable_cents(lines: list[CartLine]) -> int:
         for line in lines
         if line.available and line.product.fulfillment != "digital"
     )
+
+
+def payable_by_gift_card_cents(cart: CartOut, total_cents: int) -> int:
+    """What a gift card may pay for: everything, shipping too, except other gift cards."""
+    return total_cents - sum(line.line_total_cents for line in gift_card_lines(cart))
 
 
 async def cart_view(db: AsyncSession, cart_id: uuid.UUID | None, now: datetime) -> CartOut:
@@ -556,12 +566,16 @@ async def remove_promo(
 @router.post(
     "/quote",
     responses={
+        400: {"model": ErrorResponse},
         401: {"model": ErrorResponse},
         404: {"model": ErrorResponse},
         409: {"model": ErrorResponse},
+        429: {"model": ErrorResponse},
     },
 )
-async def quote(body: QuoteRequest, db: Db, clock: ClockDep, user: CurrentUser) -> Quote:
+async def quote(
+    body: QuoteRequest, request: Request, db: Db, clock: ClockDep, user: CurrentUser
+) -> Quote:
     """What the cart costs shipped to one of the user's addresses, without creating an order.
 
     The browser never adds up prices: it shows these numbers, and checkout recomputes them the
@@ -572,7 +586,7 @@ async def quote(body: QuoteRequest, db: Db, clock: ClockDep, user: CurrentUser) 
     address = await find_address(db, body.address_id, user)
     cart_id = await find_open_cart(db, CartOwner(user_id=user.id))
     cart = await cart_view(db, cart_id, now)
-    if cart.item_count == 0:
+    if cart_id is None or cart.item_count == 0:
         raise ApiError(409, "cart_empty", "Add something to your cart first.")
     deliveries = plan_deliveries(cart, address)
     shipping = sum(delivery.shipping_cents for delivery in deliveries)
@@ -584,6 +598,17 @@ async def quote(body: QuoteRequest, db: Db, clock: ClockDep, user: CurrentUser) 
             latest=found.latest,
             delivers_on_sundays=found.delivers_on_sundays,
         )
+    total = cart.items_total_cents + shipping
+    applied = None
+    if body.gift_card_code is not None:
+        card = await find_card(request, db, user.id, body.gift_card_code)
+        applied = await apply_card(
+            db,
+            card,
+            cart_id,
+            total_cents=total,
+            payable_cents=payable_by_gift_card_cents(cart, total),
+        )
     first, last = days_to_pick(now)
     return Quote(
         cart=cart,
@@ -592,7 +617,9 @@ async def quote(body: QuoteRequest, db: Db, clock: ClockDep, user: CurrentUser) 
         else None,
         deliveries=len(deliveries),
         shipping_cents=shipping,
-        total_cents=cart.items_total_cents + shipping,
+        total_cents=total,
+        gift_card=applied,
+        card_amount_cents=total - (applied.amount_cents if applied else 0),
         flower_window=window,
         gift_card_window=GiftCardWindowOut(earliest=first, latest=last)
         if gift_card_lines(cart)

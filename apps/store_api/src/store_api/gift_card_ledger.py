@@ -26,7 +26,9 @@ from datetime import datetime
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from store_api.models import GiftCard, GiftCardEntry
+from store_api.models import GiftCard, GiftCardEntry, Order
+
+_HOLDS = ("reserve", "release")  # for one order, these add up to minus what it still holds
 
 
 async def balance_cents(db: AsyncSession, gift_card_id: uuid.UUID) -> int:
@@ -63,16 +65,67 @@ async def reserve(
     # Lock first, so the balance read below is still true when the entry is written: another
     # order for this card waits here until we commit, and then reads a balance that has our hold
     # in it. Locking after the read would be too late: both would have read the old balance.
-    await db.execute(select(GiftCard.id).where(GiftCard.id == gift_card_id).with_for_update())
+    #
+    # key_share=True is FOR NO KEY UPDATE: it still makes two reservations wait for each other,
+    # but not for a transaction that only added an entry (whose foreign key check shares the
+    # card's row). With a plain FOR UPDATE, two checkouts that each release an old hold on this
+    # card and then reserve would wait for each other: a deadlock.
+    await db.execute(
+        select(GiftCard.id).where(GiftCard.id == gift_card_id).with_for_update(key_share=True)
+    )
     balance = await balance_cents(db, gift_card_id)
     if balance < amount_cents:
         raise NotEnoughBalance(balance, amount_cents)
-    db.add(
-        GiftCardEntry(
-            gift_card_id=gift_card_id,
-            order_id=order_id,
-            kind="reserve",
-            amount_cents=-amount_cents,
-            at=now,
+    db.add(_entry(gift_card_id, order_id, "reserve", -amount_cents, now))
+
+
+async def held_for_cart(db: AsyncSession, gift_card_id: uuid.UUID, cart_id: uuid.UUID) -> int:
+    """What this cart's own orders hold of the card. Checking out again replaces an unpaid order
+    and frees its hold, so for that customer this money is still there to use."""
+    total = await db.scalar(
+        select(func.coalesce(func.sum(GiftCardEntry.amount_cents), 0))
+        .join(Order, Order.id == GiftCardEntry.order_id)
+        .where(
+            GiftCardEntry.gift_card_id == gift_card_id,
+            GiftCardEntry.kind.in_(_HOLDS),
+            Order.cart_id == cart_id,
         )
+    )
+    return -int(total or 0)
+
+
+async def release(db: AsyncSession, order_id: uuid.UUID, now: datetime) -> None:
+    """The order won't happen: give back what it held. Doesn't commit.
+
+    The caller holds the order's lock, so an order's hold ends once. Nothing left to end is fine:
+    most orders use no gift card."""
+    for card_id, cents in await _held_by_order(db, order_id):
+        db.add(_entry(card_id, order_id, "release", cents, now))
+
+
+async def spend(db: AsyncSession, order_id: uuid.UUID, now: datetime) -> None:
+    """The order is paid: what it held is gone for good. The hold ends and the same amount is
+    spent in one transaction, so nobody ever sees the money as free in between. Doesn't commit.
+    """
+    for card_id, cents in await _held_by_order(db, order_id):
+        db.add(_entry(card_id, order_id, "release", cents, now))
+        db.add(_entry(card_id, order_id, "spend", -cents, now))
+
+
+async def _held_by_order(db: AsyncSession, order_id: uuid.UUID) -> list[tuple[uuid.UUID, int]]:
+    """Each card the order still holds money on, and how much."""
+    rows = await db.execute(
+        select(GiftCardEntry.gift_card_id, -func.sum(GiftCardEntry.amount_cents))
+        .where(GiftCardEntry.order_id == order_id, GiftCardEntry.kind.in_(_HOLDS))
+        .group_by(GiftCardEntry.gift_card_id)
+        .having(func.sum(GiftCardEntry.amount_cents) < 0)
+    )
+    return [(card_id, int(cents)) for card_id, cents in rows]
+
+
+def _entry(
+    card_id: uuid.UUID, order_id: uuid.UUID, kind: str, amount_cents: int, now: datetime
+) -> GiftCardEntry:
+    return GiftCardEntry(
+        gift_card_id=card_id, order_id=order_id, kind=kind, amount_cents=amount_cents, at=now
     )
