@@ -17,6 +17,7 @@ from store_api import (
     csrf,
     devices,
     errors,
+    gift_cards_api,
     health,
     observability,
     orders_api,
@@ -85,6 +86,7 @@ def create_app(
     app.include_router(catalog_api.router)
     app.include_router(cart_api.router)
     app.include_router(checkout_api.router)
+    app.include_router(gift_cards_api.router)
     app.include_router(orders_api.router)
     app.include_router(orders_api.config_router)
     app.include_router(webhooks_api.router)

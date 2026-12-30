@@ -1,26 +1,30 @@
-"""Paying with a gift card: what a code covers, shared by the quote (which shows it) and checkout
-(which reserves it), so the two can't disagree (ADR-0023).
+"""Gift card codes that customers type: finding the card, and what it covers of an order. The
+quote (which shows that) and checkout (which reserves it) share it, so they can't disagree
+(ADR-0023).
 
 The quote holds nothing. Checkout creates the order and reserves the money in one transaction,
 and `orders.settle` spends it or gives it back.
 
 A code is money for whoever has it, so an endpoint that says whether one is valid is a place to
 guess them. Codes are long enough that guessing is hopeless (gift_cards.py), but a script that
-tries must still be slowed down and show up in the metrics: wrong codes are limited per customer
-and per IP, also while Redis is down (ADR-0016).
+tries must still be slowed down and leave a trace: wrong codes are limited per customer, device
+and IP, also while Redis is down (ADR-0016), and recorded in gift_card_lookups.
 """
 
 import uuid
+from typing import Literal
 
 from fastapi import Request
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from store_api.clock import Clock
+from store_api.devices import device_id, touch_device
 from store_api.errors import ApiError
 from store_api.gift_card_ledger import balance_cents, held_for_cart
 from store_api.gift_cards import find_by_code
-from store_api.models import GiftCard
-from store_api.net import client_ip
+from store_api.models import GiftCard, GiftCardLookup, User
+from store_api.net import client_ip, stored_client_ip
 from store_api.payments import MIN_CHARGE_CENTS
 from store_api.ratelimit import Limit, RateLimiter
 from store_api.settings import Settings
@@ -34,24 +38,52 @@ class AppliedGiftCard(BaseModel):
     left_cents: int  # what it is still worth afterwards
 
 
-async def find_card(request: Request, db: AsyncSession, user_id: uuid.UUID, code: str) -> GiftCard:
-    """The card a customer typed the code of. Wrong codes get one answer, and are counted."""
+async def find_card(
+    request: Request,
+    db: AsyncSession,
+    clock: Clock,
+    user: User | None,
+    code: str,
+    source: Literal["balance", "checkout"],
+) -> GiftCard:
+    """The card a customer typed the code of. Wrong codes get one answer, and are counted and
+    recorded, which commits: call it before changing anything."""
     settings: Settings = request.app.state.settings
     ratelimiter: RateLimiter = request.app.state.ratelimiter
     window = settings.gift_card_failures_window_seconds
-    limits = (
+    limits = [
         (
-            Limit("gift_card_failures_user", settings.gift_card_failures_per_user, window, "local"),
-            str(user_id),
+            Limit(
+                "gift_card_failures_device",
+                settings.gift_card_failures_per_device,
+                window,
+                "local",
+            ),
+            device_id(request),
         ),
         (
             Limit("gift_card_failures_ip", settings.gift_card_failures_per_ip, window, "local"),
             client_ip(request, settings.trusted_proxy_hops),
         ),
-    )
+    ]
+    if user is not None:
+        per_user = settings.gift_card_failures_per_user
+        limits.append((Limit("gift_card_failures_user", per_user, window, "local"), str(user.id)))
     for limit, identifier in limits:
         await ratelimiter.check(limit, identifier)
     card = await find_by_code(db, code)
+    if card is None or source == "balance":
+        db.add(
+            GiftCardLookup(
+                event_time=clock.now(),
+                source=source,
+                gift_card_id=card.id if card else None,
+                user_id=user.id if user else None,
+                device_id=await touch_device(db, request, clock),
+                ip=stored_client_ip(request, settings.trusted_proxy_hops),
+            )
+        )
+        await db.commit()
     if card is None:
         for limit, identifier in limits:
             await ratelimiter.hit(limit, identifier)

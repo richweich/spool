@@ -696,6 +696,37 @@ class GiftCardEntry(Base):
     at: Mapped[datetime]
 
 
+GIFT_CARD_LOOKUP_SOURCES = ("balance", "checkout")
+
+
+class GiftCardLookup(Base):
+    """Someone typed a gift card code: every balance check, and the wrong codes at checkout. The
+    signal for code guessing (many misses) and for draining stolen codes (one device, many
+    cards). Append-only. Like login_events, requests refused by a rate limit aren't recorded.
+
+    A miss has no card, and what was typed isn't stored: it may be a typo in a real code."""
+
+    __tablename__ = "gift_card_lookups"
+    __table_args__ = (
+        CheckConstraint(
+            _in("source", GIFT_CARD_LOOKUP_SOURCES), name="gift_card_lookups_source_valid"
+        ),
+        Index("gift_card_lookups_device_id_event_time_idx", "device_id", "event_time"),
+        Index("gift_card_lookups_gift_card_id_idx", "gift_card_id"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    event_time: Mapped[datetime]  # from the Clock (ADR-0006)
+    source: Mapped[str]
+    # None: no card has this code.
+    gift_card_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("gift_cards.id", ondelete="CASCADE")
+    )
+    user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    device_id: Mapped[str] = mapped_column(ForeignKey("devices.id"))
+    ip: Mapped[str | None] = mapped_column(INET)
+
+
 EMAIL_KINDS = ("order_confirmation", "gift_card")
 EMAIL_STATUSES = ("pending", "sent", "failed")
 

@@ -345,9 +345,14 @@ test("a gift card pays for all of one order and part of the next, on the recipie
   const placed = page.getByRole("main").getByRole("status");
   await expect(placed).toContainText("Your gift card paid for all of it: $40.");
 
+  await page.getByRole("link", { name: "Gift card balance" }).click();
+  await page.getByLabel("Gift card code").fill(code);
+  await page.getByRole("button", { name: "Check balance" }).click();
+  await expect(page.getByRole("main").getByRole("status")).toContainText("$10");
+  await page.getByRole("link", { name: "Browse gifts" }).click();
+
   // The next order: $10 is left, and the card pays the rest. Only by links, so nothing reloads
   // and a checkout that remembered the first order would show.
-  await page.getByRole("link", { name: "Keep browsing" }).click();
   await page.getByRole("main").getByRole("link", { name: /Keepsakes/ }).click();
   await page.getByRole("link", { name: /Open-when letter set/ }).click();
   await page.getByRole("button", { name: "Add to cart" }).click();

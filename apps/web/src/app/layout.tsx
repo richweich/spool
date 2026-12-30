@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Fraunces, Inter } from "next/font/google";
+import Link from "next/link";
 
 import { ApiStatus } from "@/components/api-status";
 import { CartBadge } from "@/components/cart-badge";
@@ -39,7 +40,15 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           <footer className="border-t">
             <div className="mx-auto flex max-w-6xl flex-col gap-2 px-4 py-6 sm:flex-row sm:items-center sm:justify-between sm:px-6">
               <p className="text-sm text-muted-foreground">Spool is a demo store. No real orders.</p>
-              <ApiStatus />
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-6">
+                <Link
+                  href="/gift-cards"
+                  className="self-start text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline sm:self-auto"
+                >
+                  Gift card balance
+                </Link>
+                <ApiStatus />
+              </div>
             </div>
           </footer>
           </CartProvider>

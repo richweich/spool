@@ -251,7 +251,9 @@ async def checkout(
     now = clock.now()
     address = await find_address(db, body.address_id, user)
     paying = body.pay_with_gift_card
-    gift_card = await find_card(request, db, user.id, paying.code) if paying else None
+    gift_card = (
+        await find_card(request, db, clock, user, paying.code, "checkout") if paying else None
+    )
 
     cart_id = await find_open_cart(db, CartOwner(user_id=user.id))
     if cart_id is not None:

@@ -14,6 +14,7 @@ import { PaymentStep, type Placed } from "@/components/payment-step";
 import { api } from "@/lib/api/client";
 import { errorMessage, UNREACHABLE } from "@/lib/api/errors";
 import type { components } from "@/lib/api/schema";
+import { GIFT_CODE_MAX } from "@/lib/gift-code";
 import { formatPrice } from "@/lib/money";
 import { withNext } from "@/lib/next-path";
 
@@ -939,9 +940,6 @@ function OrderSummary({
     </aside>
   );
 }
-
-/** Mirrors store-api's redemption.CODE_MAX: a code, with room for spaces. */
-const GIFT_CODE_MAX = 64;
 
 /** Paying with a gift card: the code, or what the applied one covers and what is left to pay. */
 function PayWithGiftCard({
