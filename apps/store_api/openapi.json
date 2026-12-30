@@ -1176,6 +1176,16 @@
               }
             }
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
           "401": {
             "content": {
               "application/json": {
@@ -1205,6 +1215,16 @@
               }
             },
             "description": "Conflict"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
           },
           "422": {
             "description": "Validation Error",
@@ -1266,6 +1286,16 @@
               }
             }
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
           "401": {
             "content": {
               "application/json": {
@@ -1295,6 +1325,26 @@
               }
             },
             "description": "Conflict"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
           },
           "422": {
             "description": "Validation Error",
@@ -1395,7 +1445,7 @@
           "orders"
         ],
         "summary": "Pay",
-        "description": "Charge the card for an order waiting for payment.\n\n`paid` closes the cart. `declined` ends the order and gives back its promo code use; the\ncustomer checks out again to retry (ADR-0011). `requires_action` means 3D Secure: the\nbrowser completes it and the payment webhook finishes the order.",
+        "description": "Charge the card for an order waiting for payment. An order a gift card covers completely\nhas nothing to charge: it is paid here too, without a card or the payment provider.\n\n`paid` closes the cart. `declined` ends the order and gives back its promo code use; the\ncustomer checks out again to retry (ADR-0011). `requires_action` means 3D Secure: the\nbrowser completes it and the payment webhook finishes the order.",
         "operationId": "pay_api_orders__order_id__pay_post",
         "parameters": [
           {
@@ -1987,6 +2037,29 @@
         ],
         "title": "AddressOut"
       },
+      "AppliedGiftCard": {
+        "properties": {
+          "code_last4": {
+            "type": "string",
+            "title": "Code Last4"
+          },
+          "amount_cents": {
+            "type": "integer",
+            "title": "Amount Cents"
+          },
+          "left_cents": {
+            "type": "integer",
+            "title": "Left Cents"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code_last4",
+          "amount_cents",
+          "left_cents"
+        ],
+        "title": "AppliedGiftCard"
+      },
       "AppliedPromo": {
         "properties": {
           "code": {
@@ -2173,6 +2246,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/GiftCardDelivery"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pay_with_gift_card": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PayWithGiftCard"
               },
               {
                 "type": "null"
@@ -2554,6 +2637,14 @@
             "type": "integer",
             "title": "Total Cents"
           },
+          "gift_card_cents": {
+            "type": "integer",
+            "title": "Gift Card Cents"
+          },
+          "card_amount_cents": {
+            "type": "integer",
+            "title": "Card Amount Cents"
+          },
           "currency": {
             "type": "string",
             "title": "Currency"
@@ -2572,6 +2663,8 @@
           "discount_cents",
           "shipping_cents",
           "total_cents",
+          "gift_card_cents",
+          "card_amount_cents",
           "currency"
         ],
         "title": "OrderDetailOut"
@@ -2704,6 +2797,14 @@
             "type": "integer",
             "title": "Total Cents"
           },
+          "gift_card_cents": {
+            "type": "integer",
+            "title": "Gift Card Cents"
+          },
+          "card_amount_cents": {
+            "type": "integer",
+            "title": "Card Amount Cents"
+          },
           "currency": {
             "type": "string",
             "title": "Currency"
@@ -2723,6 +2824,8 @@
           "discount_cents",
           "shipping_cents",
           "total_cents",
+          "gift_card_cents",
+          "card_amount_cents",
           "currency"
         ],
         "title": "OrderOut"
@@ -2770,17 +2873,43 @@
       "PayRequest": {
         "properties": {
           "confirmation_token": {
-            "type": "string",
-            "maxLength": 255,
-            "minLength": 1,
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Confirmation Token"
           }
         },
         "type": "object",
-        "required": [
-          "confirmation_token"
-        ],
         "title": "PayRequest"
+      },
+      "PayWithGiftCard": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Code"
+          },
+          "expected_cents": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Expected Cents"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "expected_cents"
+        ],
+        "title": "PayWithGiftCard",
+        "description": "A gift card that pays for the order, or for part of it."
       },
       "PaymentsConfig": {
         "properties": {
@@ -3002,6 +3131,20 @@
             "type": "integer",
             "title": "Total Cents"
           },
+          "gift_card": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AppliedGiftCard"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "card_amount_cents": {
+            "type": "integer",
+            "title": "Card Amount Cents"
+          },
           "flower_window": {
             "anyOf": [
               {
@@ -3030,6 +3173,8 @@
           "deliveries",
           "shipping_cents",
           "total_cents",
+          "gift_card",
+          "card_amount_cents",
           "flower_window",
           "gift_card_window"
         ],
@@ -3048,6 +3193,19 @@
               }
             ],
             "title": "Address Id"
+          },
+          "gift_card_code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gift Card Code"
           }
         },
         "type": "object",

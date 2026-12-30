@@ -55,6 +55,11 @@ class Settings(BaseSettings):
     # Wrong promo codes per IP: guessing codes is an enumeration attack, like guessing logins.
     promo_failures_per_ip: int = 10
     promo_failures_per_ip_window_seconds: int = 15 * 60
+    # Wrong gift card codes, per customer and IP: a code is money for whoever has it. Counted in
+    # each API process while Redis is down, like payment attempts.
+    gift_card_failures_per_user: int = 10
+    gift_card_failures_per_ip: int = 20
+    gift_card_failures_window_seconds: int = 60 * 60
     # Payment attempts: card testers run many stolen cards through /pay, so every attempt counts,
     # per customer, device and IP. While Redis is down these are counted in each API process
     # instead of being skipped (ADR-0016).
