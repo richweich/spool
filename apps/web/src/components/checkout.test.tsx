@@ -70,6 +70,8 @@ async function quoteFor(request: Request) {
     deliveries: 1,
     shipping_cents,
     total_cents: CART.items_total_cents + shipping_cents,
+    gift_card: null,
+    card_amount_cents: CART.items_total_cents + shipping_cents,
     flower_window: null,
   });
 }
@@ -110,7 +112,7 @@ describe("CheckoutView", () => {
     expect(await (await summary()).findByText("$36")).toBeTruthy(); // $30 + $6 in the US
     expect((await summary()).getByText("$6")).toBeTruthy();
     const quotes = server.to("/api/cart/quote");
-    expect(await quotes.at(-1)?.json()).toEqual({ address_id: BOSTON.id });
+    expect(await quotes.at(-1)?.json()).toEqual({ address_id: BOSTON.id, gift_card_code: null });
   });
 
   it("starts with the form when there are no saved addresses, and quotes the one saved", async () => {
@@ -187,6 +189,8 @@ describe("CheckoutView", () => {
       discount_cents: 0,
       shipping_cents: 2200,
       total_cents: 5200,
+      gift_card_cents: 0,
+      card_amount_cents: 5200,
       currency: "USD",
     };
     const PAY = `/api/orders/${ORDER_ID}/pay`;
@@ -220,6 +224,7 @@ describe("CheckoutView", () => {
         gift: null,
         delivery_date: null,
         gift_cards: null,
+        pay_with_gift_card: null,
       });
       expect(await server.to(PAY)[0]?.json()).toEqual({ confirmation_token: "fake_visa" });
       // The paid cart is closed: the header badge asks for the new, empty one.
@@ -253,6 +258,7 @@ describe("CheckoutView", () => {
         gift: { message: "Happy birthday!", hide_prices: true },
         delivery_date: null,
         gift_cards: null,
+        pay_with_gift_card: null,
       });
     });
 
@@ -295,6 +301,8 @@ describe("CheckoutView", () => {
           deliveries: 2,
           shipping_cents: 4400,
           total_cents: CART.items_total_cents + 4400,
+          gift_card: null,
+          card_amount_cents: CART.items_total_cents + 4400,
           flower_window: { earliest: "2027-01-09", latest: "2027-03-09", delivers_on_sundays: false },
         });
       const { user } = renderPage(<CheckoutView />);
@@ -354,7 +362,7 @@ describe("CheckoutView", () => {
             message: null,
             send_on: "2027-02-14",
           };
-          return json({ ...ORDER, ship_to: null, total_cents: 10000, gift_cards }, 201);
+          return json({ ...ORDER, ship_to: null, total_cents: 10000, card_amount_cents: 10000, gift_cards }, 201);
         },
       );
       server.routes["GET /api/cart"] = () => json(cart);
@@ -366,6 +374,8 @@ describe("CheckoutView", () => {
           deliveries: 0,
           shipping_cents: 0,
           total_cents: 10000,
+          gift_card: null,
+          card_amount_cents: 10000,
           flower_window: null,
           gift_card_window: { earliest: "2027-01-09", latest: "2028-01-08" },
         });
@@ -375,7 +385,7 @@ describe("CheckoutView", () => {
       expect(screen.queryByRole("heading", { name: "Ship to" })).toBeNull();
       expect(screen.queryByText("Who is this for?")).toBeNull();
       expect((await summary()).queryByText("Shipping")).toBeNull();
-      expect(await server.to("/api/cart/quote")[0]?.json()).toEqual({ address_id: null });
+      expect(await server.to("/api/cart/quote")[0]?.json()).toEqual({ address_id: null, gift_card_code: null });
 
       await user.click(place);
       expect(
@@ -407,6 +417,7 @@ describe("CheckoutView", () => {
           message: null,
           send_on: "2027-02-14",
         },
+        pay_with_gift_card: null,
       });
     });
 
@@ -486,6 +497,145 @@ describe("CheckoutView", () => {
       expect(screen.getByText("We charged $52 to your card.")).toBeTruthy();
       expect(screen.getByText(ORDER_ID.slice(0, 8))).toBeTruthy(); // the first order's number
       expect(server.to(PAY)).toHaveLength(1); // the retry paid nothing
+    });
+
+    describe("with a gift card", () => {
+      const CODE = "SPOOL-7K3M-Q9TX-2BHV-W4PC";
+      const PAID = { order_id: ORDER_ID, status: "paid", client_secret: null, message: "Order placed." };
+
+      /** A shop where CODE is worth `balance()` cents; every other code is wrong. */
+      function giftShop(balance: () => number, checkout?: () => Response) {
+        const covered = () => Math.min(balance(), 5200);
+        const server = shop(
+          () => json(PAID),
+          checkout ??
+            (() =>
+              json(
+                { ...ORDER, gift_card_cents: covered(), card_amount_cents: 5200 - covered() },
+                201,
+              )),
+        );
+        server.routes["POST /api/cart/quote"] = async (request) => {
+          const { gift_card_code: code } = (await request.clone().json()) as {
+            gift_card_code: string | null;
+          };
+          const plain = await quoteFor(request);
+          if (code === null) return plain;
+          if (code !== CODE) return apiError(400, "gift_card_invalid", "That gift card code isn't valid.");
+          if (!balance()) {
+            return apiError(400, "gift_card_empty", "There's no money left on this gift card.");
+          }
+          return json({
+            ...((await plain.json()) as object),
+            gift_card: { code_last4: "W4PC", amount_cents: covered(), left_cents: balance() - covered() },
+            card_amount_cents: 5200 - covered(),
+          });
+        };
+        return server;
+      }
+
+      async function apply(user: ReturnType<typeof renderPage>["user"], code: string) {
+        await placeOrder(); // the first quote is in
+        await user.type(screen.getByLabelText("Gift card code"), code);
+        await user.click(screen.getByRole("button", { name: "Apply" }));
+      }
+
+      it("shows what it covers, and charges the payment card the rest", async () => {
+        const server = giftShop(() => 5000);
+        const { user } = renderPage(<CheckoutView />);
+        await user.selectOptions(await screen.findByLabelText("Test card"), "fake_3ds");
+        const card = screen.getByLabelText("Test card");
+
+        await apply(user, CODE);
+
+        const numbers = await summary();
+        expect(await numbers.findByText("Gift card ending in W4PC")).toBeTruthy();
+        expect(numbers.getByText("−$50")).toBeTruthy();
+        expect(numbers.getByText("$52")).toBeTruthy(); // the total stays the total
+        expect(numbers.getByText("$2")).toBeTruthy();
+        // The very same field: what the customer typed survives applying a gift card.
+        expect(screen.getByLabelText("Test card")).toBe(card);
+
+        await user.selectOptions(card, "fake_visa");
+        await user.click(screen.getByRole("button", { name: "Place order · $2" }));
+
+        expect(
+          await screen.findByText("Your gift card paid $50, and we charged $2 to your card."),
+        ).toBeTruthy();
+        expect(await server.to("/api/cart/checkout")[0]?.json()).toMatchObject({
+          expected_total_cents: 5200,
+          pay_with_gift_card: { code: CODE, expected_cents: 5000 },
+        });
+      });
+
+      it("needs no card when it covers everything", async () => {
+        const server = giftShop(() => 8000);
+        const { user } = renderPage(<CheckoutView />);
+        await apply(user, CODE);
+
+        expect(
+          await screen.findByText("Your gift card covers this order, so you don't need a card."),
+        ).toBeTruthy();
+        expect(screen.getByText("$28 stays on your gift card for next time.")).toBeTruthy();
+        expect(screen.queryByLabelText("Test card")).toBeNull();
+        await user.click(screen.getByRole("button", { name: "Place order" }));
+
+        expect(await screen.findByText("Your gift card paid for all of it: $52.")).toBeTruthy();
+        expect(await server.to(PAY)[0]?.json()).toEqual({ confirmation_token: null });
+      });
+
+      it("can be taken off again", async () => {
+        giftShop(() => 8000);
+        const { user } = renderPage(<CheckoutView />);
+        await apply(user, CODE);
+
+        await user.click(await screen.findByRole("button", { name: "Remove gift card" }));
+
+        expect(await placeOrder()).toBeTruthy();
+        expect(screen.getByLabelText("Gift card code")).toHaveProperty("value", "");
+      });
+
+      it("says a wrong code is wrong, and leaves the rest of the page alone", async () => {
+        giftShop(() => 5000);
+        const { user } = renderPage(<CheckoutView />);
+        const card = await screen.findByLabelText("Test card");
+        await apply(user, "SPOOL-NOPE");
+
+        expect(await (await summary()).findByText("That gift card code isn't valid.")).toBeTruthy();
+        expect(screen.getByLabelText("Gift card code")).toHaveProperty("value", "SPOOL-NOPE");
+        expect(screen.getByLabelText("Test card")).toBe(card);
+        await vi.waitFor(() =>
+          expect(screen.getByRole("button", { name: "Place order · $52" })).toHaveProperty(
+            "disabled",
+            false,
+          ),
+        );
+      });
+
+      it("drops a card that was used up before Place order, and says why", async () => {
+        let balance = 5000;
+        const server = giftShop(
+          () => balance,
+          () => {
+            balance = 0;
+            return apiError(400, "gift_card_empty", "There's no money left on this gift card.");
+          },
+        );
+        const { user } = renderPage(<CheckoutView />);
+        await apply(user, CODE);
+        await user.click(await screen.findByRole("button", { name: "Place order · $2" }));
+
+        expect(
+          await screen.findByText(
+            "Your gift card can't be used anymore. Check your total and try again.",
+          ),
+        ).toBeTruthy();
+        expect(
+          await (await summary()).findByText("There's no money left on this gift card."),
+        ).toBeTruthy();
+        expect(await placeOrder()).toBeTruthy(); // the full total again
+        expect(server.to(PAY)).toHaveLength(0);
+      });
     });
 
     describe("after 3D Secure", () => {
