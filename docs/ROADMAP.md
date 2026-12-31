@@ -141,7 +141,7 @@ enumeration attacks, why fraudsters love gift cards.
 - [x] (you, by hand) Write the reservation logic with a row lock, and a test that redeems the
       same card on two orders concurrently (written by Claude on request, step by step; explain
       `reserve` in `gift_card_ledger.py` for the M0 review)
-- [ ] **Drill:** concurrent redemption: the balance never goes negative.
+- [x] **Drill:** concurrent redemption: the balance never goes negative.
 **Done when:** I buy a gift card, redeem it on another account, and check its balance.
 
 ## Phase S5 — Events (2 weeks)
