@@ -73,6 +73,9 @@ class Settings(BaseSettings):
     pay_attempts_per_device: int = 10
     pay_attempts_per_ip: int = 30
     pay_attempts_window_seconds: int = 60 * 60
+    # An order that isn't paid this long after checkout is ended by the worker (abandoned.py): it
+    # holds gift card money and a promo use. Longer than any bank's 3D Secure check takes.
+    unpaid_order_timeout_minutes: int = 60
     # X-Forwarded-For entries appended by proxies we control, counted from the right. With one
     # load balancer in front of the web app, the rightmost entry is the client it saw. Entries
     # further left were sent by the client and can be anything.

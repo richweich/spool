@@ -36,6 +36,8 @@ x-store-api: &store-api
     STORE_API_PAY_ATTEMPTS_PER_IP: ${STORE_PAY_ATTEMPTS_PER_IP:-30}
     STORE_API_GIFT_CARD_FAILURES_PER_IP: ${STORE_GIFT_CARD_FAILURES_PER_IP:-20}
     STORE_API_GIFT_CARD_CHECKS_PER_IP: ${STORE_GIFT_CARD_CHECKS_PER_IP:-30}
+    # Same default too; set it to 1 to watch the worker end an abandoned order.
+    STORE_API_UNPAID_ORDER_TIMEOUT_MINUTES: ${STORE_UNPAID_ORDER_TIMEOUT_MINUTES:-60}
     # The worker sends email here; Mailpit catches everything (UI on :8025).
     STORE_API_SMTP_HOST: mailpit
     STORE_API_SMTP_PORT: "1025"

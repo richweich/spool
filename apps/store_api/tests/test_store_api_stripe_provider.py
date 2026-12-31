@@ -284,12 +284,12 @@ def test_the_stripe_provider_needs_all_three_keys() -> None:
     )
 
 
-def test_cancel_cancels_with_a_key_per_intent() -> None:
+def test_cancel_cancels_without_a_fixed_key() -> None:
     stripe_provider, stub = provider(intent("canceled"))
     assert asyncio.run(stripe_provider.cancel(provider_payment_id="pi_1")) == "canceled"
     [(name, args, kwargs)] = stub.calls
-    assert (name, args) == ("cancel", ("pi_1",))
-    assert kwargs["options"] == {"idempotency_key": "cancel-pi_1"}
+    # A fixed idempotency key would replay a failed first answer to every retry.
+    assert (name, args, kwargs) == ("cancel", ("pi_1",), {})
 
 
 @pytest.mark.parametrize("status", ["succeeded", "canceled"])

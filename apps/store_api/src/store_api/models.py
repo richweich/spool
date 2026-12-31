@@ -138,6 +138,9 @@ ORDER_STATUSES = (
 # Failed checkout attempts. They stay on the cart as history (card testing shows up as many of
 # them); every other status is "live" and counts toward the one-live-order-per-cart index.
 ORDER_FAILED_STATUSES = ("declined", "canceled")
+# Still waiting for the customer: checkout may replace them, and the worker ends them after
+# `pay_by`. An order further along (in review, paid) can't be.
+ORDER_UNPAID_STATUSES = ("pending_payment", "requires_action")
 
 
 class Order(Base):
@@ -178,6 +181,11 @@ class Order(Base):
             unique=True,
             postgresql_where=text("NOT " + _in("status", ORDER_FAILED_STATUSES)),
         ),
+        Index(  # the worker's queue of abandoned orders
+            "orders_unpaid_pay_by_idx",
+            "pay_by",
+            postgresql_where=text(_in("status", ORDER_UNPAID_STATUSES)),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, server_default=func.gen_random_uuid())
@@ -200,6 +208,8 @@ class Order(Base):
     ip: Mapped[str | None] = mapped_column(INET)
     # From the Clock (ADR-0006), so no server default: forgetting it fails the insert.
     created_at: Mapped[datetime]
+    # If it isn't paid by then, the worker ends it (abandoned.py). Means nothing once it is.
+    pay_by: Mapped[datetime]
 
 
 class Product(Base):

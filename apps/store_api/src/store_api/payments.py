@@ -10,7 +10,8 @@ Stripe.js, and the API passes that token on. Paying is three calls (ADR-0015):
    same payment: if an earlier attempt already went through, the provider says so instead of
    charging again.
 
-And `cancel` (ADR-0017): before an order that may have been charged is replaced, its payment is
+And `cancel` (ADR-0017): before an order that may have been charged is replaced, or ended because
+nobody came back to pay it, its payment is
 canceled on the provider's side. Once canceled it can never be charged; if it already was, the
 provider says so and the order is paid instead.
 """
@@ -199,7 +200,11 @@ class FakeProvider:
 
     async def cancel(self, *, provider_payment_id: str) -> CancelOutcome:
         self._check_up()
-        payment = self._by_id[provider_payment_id]
+        payment = self._by_id.get(provider_payment_id)
+        if payment is None:
+            # Made by another process (the worker cancels what the API created) or before a
+            # restart: this one can't know how it went, and fake money never moved.
+            return "canceled"
         if payment.status != "succeeded":
             payment.status = "canceled"
         return "succeeded" if payment.status == "succeeded" else "canceled"

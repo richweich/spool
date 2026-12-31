@@ -14,7 +14,7 @@ earlier attempt may have been charged even though they never heard back.
 """
 
 import uuid
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request, status
@@ -326,6 +326,7 @@ async def checkout(
         device_id=await touch_device(db, request, clock),
         ip=stored_client_ip(request, settings.trusted_proxy_hops),
         created_at=now,
+        pay_by=now + timedelta(minutes=settings.unpaid_order_timeout_minutes),
     )
     db.add(order)
     await db.flush()  # the order's id, for its shipments and items

@@ -129,10 +129,9 @@ class StripeProvider:
 
     async def cancel(self, *, provider_payment_id: str) -> CancelOutcome:
         try:
-            intent = await self._client.v1.payment_intents.cancel_async(
-                provider_payment_id,
-                options={"idempotency_key": f"cancel-{provider_payment_id}"},
-            )
+            # No idempotency key of ours: canceling twice is harmless, and with a fixed key Stripe
+            # would answer a retry with the first answer for a day, even if that was a 500.
+            intent = await self._client.v1.payment_intents.cancel_async(provider_payment_id)
         except stripe.InvalidRequestError as error:
             if error.code != "payment_intent_unexpected_state":
                 raise

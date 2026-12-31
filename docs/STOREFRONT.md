@@ -211,9 +211,16 @@ pending_payment ─► requires_action ─► paid
        ├────► in_review ─┼─► paid (approved, captured)
        │                 └─► canceled (rejected)
        ├────► declined (blocked, or card declined)
-       └────► canceled (replaced by a new checkout; also from requires_action, ADR-0017)
+       └────► canceled (replaced by a new checkout, or not paid by `pay_by`; also from
+                        requires_action, ADR-0017)
 paid ─► partially_refunded | refunded | disputed
 ```
+**Abandoned orders** (`abandoned.py`): nothing tells us that a customer left, so checkout gives every
+order a deadline, `pay_by` (an hour, `STORE_UNPAID_ORDER_TIMEOUT_MINUTES`). After it the worker
+cancels the payment at Stripe, then the order, which gives back gift card money, promo use and
+shipments; the cart stays open. If Stripe says the payment went through, the order is paid instead.
+If Stripe doesn't answer, nothing changes and the worker tries again in 5 minutes, without limit.
+
 **Shipment states** (`shipments.ALLOWED`; anything else is refused):
 ```
 pending ─► processing ─► shipped ─► delivered
@@ -309,7 +316,7 @@ dates all use it too.
 | `carts` | id, user_id (nullable), guest_token_hash, status, promo_code, created_at, updated_at | One open cart per user or guest |
 | `cart_items` | cart_id, product_id, quantity, personalization (JSON: `{"engraving": "..."}` or NULL), added_at | One line per product and personalization |
 | `voice_messages` | id, user_id, object_key, duration_s, content_type, status (`uploaded`/`valid`/`rejected`) | Checked by the worker |
-| `orders` | id, user_id, cart_id, subtotal_cents, shipping_cents, discount_cents, gift_card_cents, total_cents, card_amount_cents, currency, status, is_gift, promo_code, device_id, ip, created_at | |
+| `orders` | id, user_id, cart_id, subtotal_cents, shipping_cents, discount_cents, gift_card_cents, total_cents, card_amount_cents, currency, status, is_gift, promo_code, device_id, ip, created_at, pay_by | `pay_by` is the worker's queue of unpaid orders |
 | `order_items` | id, order_id, product_id, quantity, unit_price_cents, personalization, shipment_id | Price and engraving snapshot |
 | `shipments` | id, order_id, recipient_name, address (snapshot), address_hash, country, shipping_cents, kind (`parcel`/`flowers`), delivery_date (flowers only), is_gift, gift_message, hide_prices, status, next_move_at, shipped_at, delivered_at | Up to two per order (ADR-0019). `next_move_at` is the worker's queue. Items reach their shipment by a composite FK, so a shipment always belongs to the item's own order |
 | `gift_cards` | id, order_id, initial_cents, status (`pending`/`scheduled`/`issued`/`canceled`), recipient_email, sender_name, message, send_at, issued_at, code_hash, code_last4 | One row per card. No code until its email is sent, then only the hash (ADR-0021). No balance column: it is the sum of the ledger |

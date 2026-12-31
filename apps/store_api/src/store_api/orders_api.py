@@ -414,7 +414,7 @@ async def _payable_order(
         raise ApiError(
             409,
             "order_canceled",
-            "This order was replaced by a newer one. Check your cart and place your order again.",
+            "This order was canceled before it was paid. Check your cart and place it again.",
         )
     if order.status != "pending_payment":
         raise ApiError(409, "order_not_payable", "This order can't be paid now. Check your orders.")

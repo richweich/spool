@@ -65,7 +65,7 @@ async def apply_event(db: AsyncSession, event: WebhookEvent, now: datetime) -> A
             return "applied"
         case "payment_intent.payment_failed":
             payment, order = await _payment_and_order(db, event.provider, str(intent["id"]))
-            if order.status == "declined":
+            if order.status in ("declined", "canceled"):  # ended already, nothing was charged
                 return "already_applied"
             try:
                 await settle(db, order, "declined", now)

@@ -110,7 +110,9 @@ function useSettledStatus(placed: Placed, onPaid: () => void): Shown {
           onPaid();
           return;
         }
-        if (data?.status === "declined") {
+        // Canceled: another tab checked out again, or the bank's check was left open for so long
+        // that the store ended the order. For the customer it's the same: nothing was charged.
+        if (data?.status === "declined" || data?.status === "canceled") {
           setShown("declined");
           return;
         }
