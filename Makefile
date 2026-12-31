@@ -77,7 +77,7 @@ check: py-check web-check ## Everything CI runs
 	fi
 	@touch .env
 
-up: .env ## Start a compose profile (PROFILE=core|store) and wait until healthy
+up: .env ## Start a compose profile (PROFILE=core|store|stream) and wait until healthy
 	$(COMPOSE) up -d --build --wait --wait-timeout 180
 ifeq ($(PROFILE),core)
 	$(COMPOSE) run --rm --no-deps lakekeeper-init

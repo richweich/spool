@@ -293,6 +293,67 @@ services:
         limits:
           memory: 128m
 
+  # One broker that is also its own controller (KRaft, no ZooKeeper). It joins the `store` profile
+  # once the worker publishes events. Two listeners, because Kafka tells clients which address to
+  # come back to: kafka:19092 for containers, 127.0.0.1:9092 for the Mac.
+  kafka:
+    profiles: [stream]
+    image: apache/kafka:4.4.0
+    environment:
+      CLUSTER_ID: c3Bvb2wta2Fma2EtbG9jYQ
+      KAFKA_NODE_ID: "1"
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: CONTROLLER://:29093,HOST://:9092,INTERNAL://:19092
+      KAFKA_ADVERTISED_LISTENERS: HOST://127.0.0.1:${KAFKA_PORT:-9092},INTERNAL://kafka:19092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,HOST:PLAINTEXT,INTERNAL:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:29093
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      # One broker can't hold the usual three copies of Kafka's own topics.
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "1"
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_REPLICATION_FACTOR: "1"
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_MIN_ISR: "1"
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: "0"
+      KAFKA_HEAP_OPTS: -Xms256m -Xmx512m
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    ports:
+      - 127.0.0.1:${KAFKA_PORT:-9092}:9092
+    healthcheck:
+      # Only that it listens: Kafka's own tools start a JVM each time, too heavy every few
+      # seconds. kafka-init is the real test, it creates topics.
+      test: [CMD, bash, -c, "exec 3<>/dev/tcp/localhost/19092"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          memory: 1g
+
+  # One-shot: creates the topics on every `up` (idempotent).
+  kafka-init:
+    profiles: [stream]
+    image: apache/kafka:4.4.0
+    entrypoint: [/bin/sh, /create-topics.sh]
+    environment:
+      KAFKA_HEAP_OPTS: -Xmx128m
+    volumes:
+      - ./kafka/create-topics.sh:/create-topics.sh:ro
+    depends_on:
+      kafka:
+        condition: service_healthy
+    restart: "no"
+    deploy:
+      resources:
+        limits:
+          memory: 256m
+
   # Catches every email the store sends; nothing leaves the machine. Inbox UI on :8025.
   # Messages live in a temp database inside the container and vanish on restart (by design).
   mailpit:
@@ -343,3 +404,4 @@ services:
 volumes:
   postgres-data:
   objectstore-data:
+  kafka-data:
