@@ -9,6 +9,7 @@ The code is random (30^16, about 78 bits), so its plain SHA-256 can't be reverse
 unlike an email's or a phone number's (hashing.py).
 """
 
+import contextlib
 import re
 import secrets
 import uuid
@@ -128,6 +129,18 @@ async def void(
     if balance > 0:
         take_back(db, card.id, balance, now)
     return card, balance
+
+
+async def void_bought(db: AsyncSession, order_id: uuid.UUID, now: datetime) -> None:
+    """The order's payment is disputed: void every card it bought (ADR-0024). Doesn't commit.
+
+    This is the one place that locks several cards. Someone who replaces an order paid with one
+    of them by an order paid with another, at this very moment, can deadlock with it. Postgres
+    then ends one of the two at once: the worker tries its event again, a customer their click."""
+    cards = select(GiftCard.id).where(GiftCard.order_id == order_id).order_by(GiftCard.id)
+    for card_id in (await db.scalars(cards)).all():
+        with contextlib.suppress(NothingToVoid):  # spent, or voided by an admin already
+            await void(db, card_id, now)
 
 
 def issue(db: AsyncSession, card: GiftCard, code: str, now: datetime) -> None:

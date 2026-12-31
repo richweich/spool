@@ -29,4 +29,7 @@ money may still be paid. If it isn't, the money it gives back is voided in the s
 - The trade-off I stated: **it's simpler and doesn't depend on Stripe.**
 - A thief who is already at checkout when the card is voided can still finish that one order.
 - A void isn't undone. If it was a mistake, the customer gets a new card.
-- Disputes will use the same rule: the void of a disputed order's gift cards.
+- Disputes use the same rule: a real dispute (not a bank's inquiry) voids every card the order
+  bought, without an admin. That locks several cards at once, which can deadlock with a customer
+  who swaps those same cards at that moment. Postgres ends one of the two: the
+  worker tries again by itself, a customer gets an error and has to click again.

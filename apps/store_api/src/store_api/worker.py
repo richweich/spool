@@ -39,7 +39,7 @@ from store_api.gift_card_ledger import lock_card
 from store_api.gift_cards import issue, new_code
 from store_api.log import configure_logging
 from store_api.models import Email, WebhookEvent
-from store_api.payment_events import PaymentNotFound, apply_event
+from store_api.payment_events import TooEarly, apply_event
 from store_api.payments import PaymentProvider
 from store_api.providers import create_payment_provider
 from store_api.settings import Settings
@@ -84,8 +84,8 @@ async def process_next(sessionmaker: async_sessionmaker[AsyncSession], clock: Cl
                 db.begin_nested()
             ):  # a failure undoes the event's changes, not the bookkeeping
                 outcome = await apply_event(db, event, now)
-        except PaymentNotFound as exc:
-            outcome = _retry_later(event, now, f"payment {exc} not found yet")
+        except TooEarly as exc:
+            outcome = _retry_later(event, now, str(exc))
         except Exception as exc:
             log.exception("webhook_event_failed", event_id=event.provider_event_id)
             outcome = _retry_later(event, now, f"{type(exc).__name__}: {exc}")
