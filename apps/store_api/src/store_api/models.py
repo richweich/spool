@@ -648,6 +648,9 @@ class GiftCard(Base):
             "(status IN ('pending', 'scheduled', 'canceled')) = (code_hash IS NULL)",
             name="gift_cards_code_only_once_issued",
         ),
+        CheckConstraint(
+            "voided_at IS NULL OR status = 'issued'", name="gift_cards_voided_after_issue"
+        ),
         UniqueConstraint("code_hash", name="gift_cards_code_hash_key"),
         Index("gift_cards_order_id_idx", "order_id"),
     )
@@ -664,6 +667,9 @@ class GiftCard(Base):
     issued_at: Mapped[datetime | None]
     code_hash: Mapped[str | None] = mapped_column(String(64))
     code_last4: Mapped[str | None] = mapped_column(String(4))  # to tell cards apart on a page
+    # Taken back (ADR-0024). Orders that hold money on the card may still be paid; what they give
+    # back instead is voided too.
+    voided_at: Mapped[datetime | None]
 
 
 GIFT_CARD_ENTRY_KINDS = ("issue", "reserve", "release", "spend", "void")
@@ -706,6 +712,28 @@ class GiftCardEntry(Base):
     at: Mapped[datetime]
 
 
+AUDIT_ACTIONS = ("gift_card.void",)
+AUDIT_NOTE_MAX = 500
+
+
+class AuditLogEntry(Base):
+    """Something an admin did: who, what, to which row, why (admin_api.py). Written in the same
+    transaction as the change. Append-only, enforced by a trigger."""
+
+    __tablename__ = "audit_log"
+    __table_args__ = (
+        CheckConstraint(_in("action", AUDIT_ACTIONS), name="audit_log_action_valid"),
+        Index("audit_log_target_id_idx", "target_id"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    at: Mapped[datetime]  # from the Clock (ADR-0006)
+    actor_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    action: Mapped[str]
+    target_id: Mapped[uuid.UUID]  # the action says of what; no foreign key, targets differ
+    note: Mapped[str] = mapped_column(String(AUDIT_NOTE_MAX))
+
+
 GIFT_CARD_LOOKUP_SOURCES = ("balance", "checkout")
 
 
@@ -738,7 +766,7 @@ class GiftCardLookup(Base):
 
 
 EMAIL_KINDS = ("order_confirmation", "gift_card")
-EMAIL_STATUSES = ("pending", "sent", "failed")
+EMAIL_STATUSES = ("pending", "sent", "failed", "canceled")
 
 
 class Email(Base):

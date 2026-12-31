@@ -281,3 +281,28 @@ def test_a_code_matches_however_it_is_typed() -> None:
 def test_today_means_right_away_and_a_later_day_its_morning() -> None:
     assert send_at(None, FRIDAY) == send_at(date(2027, 1, 8), FRIDAY) == FRIDAY
     assert send_at(date(2027, 1, 9), FRIDAY) == datetime(2027, 1, 9, 9, tzinfo=UTC)
+
+
+@pytest.mark.parametrize("line_break", ["\r\n", "\n", "\r"])
+def test_a_sender_name_cant_add_headers_to_the_email(
+    shop: TestClient, sql: Sql, line_break: str
+) -> None:
+    """The name goes in the subject: with a line break in it, it could add a Bcc."""
+    put_in_cart(shop, CARD_50)
+    name = f"Eve{line_break}Bcc: many@example.com"
+    refused = checkout(shop, gift_cards={**SAM, "sender_name": name})
+    assert refused.status_code == 422, refused.text
+    assert sql("SELECT count(*) FROM orders") == [(0,)]
+
+
+def test_what_the_sender_typed_is_only_ever_text(
+    shop: TestClient, sql: Sql, db_settings: Settings
+) -> None:
+    name = "'; DROP TABLE users;--<b>"
+    put_in_cart(shop, CARD_50)
+    buy(shop, sender_name=name)
+    [message] = gift_emails(db_settings, FakeMailer(), FRIDAY)
+    assert name in str(message["Subject"])
+    assert "<b>" not in body(message, "html")
+    assert "&lt;b&gt;" in body(message, "html")
+    assert sql("SELECT count(*) FROM users") == [(1,)]

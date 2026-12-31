@@ -136,7 +136,9 @@ enumeration attacks, why fraudsters love gift cards.
       checkout (`orders.pay_by`), payment canceled at Stripe first; one that went through after
       all is paid, so it also repairs a lost webhook
 - [x] Balance check with strict rate limits; failed lookups recorded (`gift_cards_api.py`, page `/gift-cards`; every check counts, right code or not; the Kafka event comes with S5)
-- [ ] Admin void; void unspent balance on dispute
+- [x] Admin void (`admin_api.py`, API only; `audit_log`, `make admin EMAIL=...`; money that an
+      unpaid order gives back later is voided too, ADR-0024)
+- [ ] Void the unspent balance on a dispute (`charge.dispute.created`; order becomes `disputed`)
 - [ ] Resend a lost gift card email: a new code that retires the old one (nobody can look a code up, ADR-0021)
 - [x] (you, by hand) Write the reservation logic with a row lock, and a test that redeems the
       same card on two orders concurrently (written by Claude on request, step by step; explain

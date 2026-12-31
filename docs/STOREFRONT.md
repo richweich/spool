@@ -242,7 +242,9 @@ order's cards all go to one person. Promo codes don't apply to them (25% off a $
 $50 for free).
 
 **Gift card states:** `pending` (order unpaid or in review) → `scheduled` → `issued`, or `canceled`
-with its order. How much of an issued card is used or voided is in the ledger, not in its status.
+with its order, or by a void before it was sent. How much of an issued card is used or voided is in
+the ledger, not in its status. A voided card has `voided_at`: orders that hold its money may still be
+paid, and what they give back is voided too (ADR-0024).
 
 ## 5. Simulator and simulated time
 There are no real customers, so a simulator drives the store through its **public API**, the same
@@ -319,7 +321,7 @@ dates all use it too.
 | `orders` | id, user_id, cart_id, subtotal_cents, shipping_cents, discount_cents, gift_card_cents, total_cents, card_amount_cents, currency, status, is_gift, promo_code, device_id, ip, created_at, pay_by | `pay_by` is the worker's queue of unpaid orders |
 | `order_items` | id, order_id, product_id, quantity, unit_price_cents, personalization, shipment_id | Price and engraving snapshot |
 | `shipments` | id, order_id, recipient_name, address (snapshot), address_hash, country, shipping_cents, kind (`parcel`/`flowers`), delivery_date (flowers only), is_gift, gift_message, hide_prices, status, next_move_at, shipped_at, delivered_at | Up to two per order (ADR-0019). `next_move_at` is the worker's queue. Items reach their shipment by a composite FK, so a shipment always belongs to the item's own order |
-| `gift_cards` | id, order_id, initial_cents, status (`pending`/`scheduled`/`issued`/`canceled`), recipient_email, sender_name, message, send_at, issued_at, code_hash, code_last4 | One row per card. No code until its email is sent, then only the hash (ADR-0021). No balance column: it is the sum of the ledger |
+| `gift_cards` | id, order_id, initial_cents, status (`pending`/`scheduled`/`issued`/`canceled`), recipient_email, sender_name, message, send_at, issued_at, voided_at, code_hash, code_last4 | One row per card. No code until its email is sent, then only the hash (ADR-0021). No balance column: it is the sum of the ledger |
 | `gift_card_ledger` | id, gift_card_id, order_id, kind (`issue`/`reserve`/`release`/`spend`/`void`), amount_cents (signed), at | Balance = sum of the entries. Append-only, enforced by a trigger. A paid order releases its hold and spends the same amount in one transaction |
 | `gift_card_lookups` | id, event_time, source (`balance`/`checkout`), gift_card_id (null: wrong code), user_id, device_id, ip | Every balance check, and wrong codes at checkout. What was typed isn't stored; 429s not recorded |
 | `payments` | id, order_id (unique), provider, provider_payment_id, status, amount_cents, currency, card_brand, card_country, card_funding, card_fingerprint_hash, decline_code, created_at, captured_at | No card numbers, ever. One per order: a declined order is never retried, the customer checks out again (ADR-0011). Fingerprint stored as a keyed hash. `decline_code` is never shown to the customer |
@@ -329,7 +331,7 @@ dates all use it too.
 | `subscriptions` *(optional)* | id, user_id, provider_subscription_id, address_id, status, current_period_end | Monthly care package |
 | `webhook_events` | provider_event_id (unique), type, payload, processed_at | Idempotency |
 | `outbox_events` | event_id, topic, key, payload, created_at, published_at | Transactional outbox |
-| `audit_log` | actor, action, target, at | Admin actions |
+| `audit_log` | id, at, actor_id, action (`gift_card.void`), target_id, note | Admin actions, written with the change. Append-only, enforced by a trigger |
 
 ## 7. Risk request contract (store → PayGuard)
 ```json
@@ -422,8 +424,8 @@ the submitted values.
 | GET | `/admin/reviews/{order_id}` | Order, shipments, risk reasons, user timeline, address reuse |
 | POST | `/admin/reviews/{order_id}/decision` | `{approve|reject, note}` → capture or cancel |
 | GET | `/admin/orders`, `/admin/shipments` | Filters by status, decision, country, date |
-| GET | `/admin/gift-cards` | Search by last 4, status |
-| POST | `/admin/gift-cards/{id}/void` | Voids the remaining balance; audited |
+| GET | `/admin/gift-cards` | Search by last 4, status. Built (S4), no page |
+| POST | `/admin/gift-cards/{id}/void` | `{note}` → voids the remaining balance; audited. Built (S4), no page |
 | GET | `/admin/users/{id}` | Logins, devices, addresses, orders, disputes |
 | GET | `/admin/metrics` | Order volume, allow/review/block rates, review SLA, gift card share |
 

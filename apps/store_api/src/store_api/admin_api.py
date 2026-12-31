@@ -1,0 +1,130 @@
+"""What only an admin can do, under `/api/admin`. No pages for it yet (ADR-0009): the API only.
+
+The router checks the role, so no endpoint here can forget to. Whatever changes something writes
+its `audit_log` row in the same transaction: no change without its record, and no record of a
+change that didn't happen.
+
+Nobody becomes an admin through the API: `store-api-make-admin` does it, for whoever can already
+reach the database.
+"""
+
+import uuid
+from datetime import datetime
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel, Field, StringConstraints
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from store_api.auth import AdminUser, admin_user
+from store_api.clock import Clock, get_clock
+from store_api.db import get_db
+from store_api.errors import ApiError, ErrorResponse
+from store_api.gift_card_ledger import balance_cents, held_cents
+from store_api.gift_cards import NothingToVoid, void
+from store_api.models import AUDIT_NOTE_MAX, AuditLogEntry, GiftCard
+
+router = APIRouter(
+    prefix="/api/admin",
+    tags=["admin"],
+    dependencies=[Depends(admin_user)],
+    responses={401: {"model": ErrorResponse}, 403: {"model": ErrorResponse}},
+)
+Db = Annotated[AsyncSession, Depends(get_db)]
+ClockDep = Annotated[Clock, Depends(get_clock)]
+
+_PAGE = 50
+
+GiftCardStatus = Literal["pending", "scheduled", "issued", "canceled"]
+
+
+class AdminGiftCard(BaseModel):
+    id: uuid.UUID
+    order_id: uuid.UUID  # the order that bought it
+    status: GiftCardStatus
+    code_last4: str | None  # none until its email is sent
+    recipient_email: str
+    initial_cents: int
+    balance_cents: int
+    held_cents: int  # reserved by orders that aren't paid yet
+    created_at: datetime
+    issued_at: datetime | None
+    voided_at: datetime | None
+
+
+class VoidRequest(BaseModel):
+    # Why, for whoever reads the audit log later.
+    note: Annotated[str, StringConstraints(strip_whitespace=True)] = Field(
+        min_length=1, max_length=AUDIT_NOTE_MAX
+    )
+
+
+class VoidedGiftCard(BaseModel):
+    # Now. What `gift_card.held_cents` says is voided later, unless those orders are paid.
+    voided_cents: int
+    gift_card: AdminGiftCard
+
+
+async def _shown(db: AsyncSession, card: GiftCard) -> AdminGiftCard:
+    return AdminGiftCard.model_validate(
+        {
+            "id": card.id,
+            "order_id": card.order_id,
+            "status": card.status,
+            "code_last4": card.code_last4,
+            "recipient_email": card.recipient_email,
+            "initial_cents": card.initial_cents,
+            "balance_cents": await balance_cents(db, card.id),
+            "held_cents": await held_cents(db, card.id),
+            "created_at": card.created_at,
+            "issued_at": card.issued_at,
+            "voided_at": card.voided_at,
+        }
+    )
+
+
+@router.get("/gift-cards")
+async def gift_cards(
+    db: Db,
+    last4: Annotated[str | None, Query(min_length=4, max_length=4)] = None,
+    status: GiftCardStatus | None = None,
+) -> list[AdminGiftCard]:
+    """The newest cards, to find the one a customer writes about. Nobody can look up a whole
+    code: only its last four characters are kept (ADR-0021)."""
+    query = select(GiftCard).order_by(GiftCard.created_at.desc(), GiftCard.id).limit(_PAGE)
+    if last4 is not None:
+        query = query.where(GiftCard.code_last4 == last4.upper())
+    if status is not None:
+        query = query.where(GiftCard.status == status)
+    return [await _shown(db, card) for card in await db.scalars(query)]
+
+
+@router.post(
+    "/gift-cards/{gift_card_id}/void",
+    responses={404: {"model": ErrorResponse}, 409: {"model": ErrorResponse}},
+)
+async def void_gift_card(
+    gift_card_id: uuid.UUID, body: VoidRequest, db: Db, clock: ClockDep, admin: AdminUser
+) -> VoidedGiftCard:
+    """Take back what is left on a card, or stop one that wasn't sent yet. What was already spent
+    stays spent, and money held by an unpaid order is only taken once that order ends unpaid."""
+    now = clock.now()
+    try:
+        voided = await void(db, gift_card_id, now)
+    except NothingToVoid:
+        raise ApiError(
+            409, "nothing_to_void", "There's nothing on this gift card to take back."
+        ) from None
+    if voided is None:
+        raise ApiError(404, "gift_card_not_found", "There's no such gift card.")
+    card, cents = voided
+    db.add(
+        AuditLogEntry(
+            at=now, actor_id=admin.id, action="gift_card.void", target_id=card.id, note=body.note
+        )
+    )
+    await db.flush()  # the answer reads the ledger as it is now
+    shown = await _shown(db, card)
+    await db.commit()
+    return VoidedGiftCard(voided_cents=cents, gift_card=shown)

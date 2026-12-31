@@ -38,7 +38,12 @@ FAILED_ORDERS = 4  # each shopper, before the crowd starts to pay
 @pytest.fixture
 def crowd(code: str, clean_state: Settings) -> Iterator[list[tuple[TestClient, str]]]:
     """Shoppers with a $58 order in the cart, and the address it goes to."""
-    limits = ("signups_per_ip", "pay_attempts_per_ip", "pay_attempts_per_user")
+    limits = (
+        "signups_per_ip",
+        "pay_attempts_per_ip",
+        "pay_attempts_per_user",
+        "pay_attempts_per_device",
+    )
     settings = clean_state.model_copy(update=dict.fromkeys(limits, 10_000))
     with ExitStack() as stack:
         shoppers = []
@@ -116,7 +121,7 @@ def test_a_card_adds_up_after_payments_declines_and_abandoned_orders_at_once(
     sql("UPDATE products SET price_cents = 1200 WHERE slug = 'lamp'")  # and $18 shipping
     give_up = time.monotonic() + 60
     everyone_failed = threading.Barrier(CROWD)
-    stop = threading.Event()
+    paying, stop = threading.Event(), threading.Event()
 
     def spent() -> int:
         [(cents,)] = sql(
@@ -138,12 +143,19 @@ def test_a_card_adds_up_after_payments_declines_and_abandoned_orders_at_once(
                     pay(client, order["id"], "fake_declined")
                 # Else abandoned: covered completely, never paid, the worker's to end.
         everyone_failed.wait(timeout=60)
+        paying.set()
         while spent() < 5000:
             if order := try_to_order(client, address_id):
                 pay(client, order["id"], "fake_visa")  # unless the worker ends it first
 
     def worker() -> None:
-        while not stop.wait(0.05):
+        """Ends every unpaid order, also one whose shopper is about to pay it. That race is the
+        point, but on a slow machine the worker could win it every time, so once the shoppers
+        pay for real it sweeps less and less often: a payment always gets through in the end."""
+        pause = 0.05
+        while not stop.wait(pause):
+            if paying.is_set():
+                pause *= 1.5
             sweep(db_settings, FakeProvider(), FRIDAY + HOUR, limit=1000)
 
     with ThreadPoolExecutor(CROWD + 1) as pool:

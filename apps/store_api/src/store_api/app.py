@@ -9,6 +9,7 @@ from redis.asyncio import Redis
 from store_api import (
     __version__,
     addresses_api,
+    admin_api,
     api,
     auth,
     cart_api,
@@ -81,6 +82,7 @@ def create_app(
     app.include_router(orders_api.config_router)
     app.include_router(webhooks_api.router)
     app.include_router(addresses_api.router)
+    app.include_router(admin_api.router)
     return app
 
 
