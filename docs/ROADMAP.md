@@ -152,7 +152,7 @@ enumeration attacks, why fraudsters love gift cards.
 **Concepts:** dual-write problem, transactional outbox, at-least-once delivery, event schemas and
 versioning, device identification.
 - [ ] Kafka in Compose (moves up from Phase 3); topic `store.events`
-- [ ] Device-ID cookie, `login_events`, IP capture
+- [x] Device-ID cookie, `login_events`, IP capture (built in S1: `devices.py`, `auth.py`; orders and gift card lookups have both too)
 - [ ] `outbox_events` written in the same transaction; worker publishes and marks sent
 - [ ] Event schemas (shared pydantic models) for every event in STOREFRONT.md §9
 - [ ] (you, by hand) Write the outbox relay loop yourself
@@ -167,6 +167,7 @@ capture, holding fulfillment, review SLAs, audit logs.
 - [ ] Store calls `/decide` with a timeout; fallback policy (ADR); `risk_decisions` table
 - [ ] `review` → manual-capture hold, shipments `on_hold`, gift cards not issued; approve →
       capture, release, issue; reject → cancel everything
+- [ ] Refunds (`charge.refunded`): order `refunded`, gift cards it bought voided like in a dispute (found in S4: today a refund at Stripe leaves its gift cards working)
 - [ ] Admin pages: review queue (flowers by delivery date first) and the review decision page
 - [ ] Admin view of `failed` webhook events (contradictions, gave up after retries) and `failed` emails (moved from S2)
 - [ ] (you) Write one rule yourself, with tests
