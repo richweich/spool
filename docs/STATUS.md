@@ -3,31 +3,30 @@
 Kept short on purpose: this file is loaded into every Claude Code session. Claude updates it at the
 end of each session. History lives in git, not here.
 
-**Current phase:** S4 - Gift cards. Buying and spending work end to end; the balance check is in
-an open PR.
+**Current phase:** S4 - Gift cards is **finished** (every box ticked). S5 - Events is next.
 **Next milestone:** M0 - the Spool gift store working end to end with rules-based fraud review
 and a simulator (end of Phase S7), then the M0 catch-up review.
 
-## Last session (2026-12-30: #86 and #87 merged, #88 open)
-- Pay with a gift card (#86, ADR-0023): the quote shows what a code covers, "Place order" reserves
-  it with the order, the order's end spends it or gives it back. Stripe's $0.50 minimum handled.
-- The code field at checkout (#87); no card form when nothing is left to pay. Checked against the
-  Stripe sandbox too.
-- `reserve`'s lock is now `FOR NO KEY UPDATE`: `FOR UPDATE` deadlocked with foreign key checks.
-- Balance check (#88): page `/gift-cards`, every check rate-limited, table `gift_card_lookups`.
+## Last session (2026-12-30/31: #88 and #90 to #94 merged, S4 done)
+- Balance check (#88). The worker ends abandoned unpaid orders after an hour (#90).
+- Drill: ten shoppers, one $50 code (#91). Without the row lock the card went to -$450.
+- Admin void (#92, ADR-0024): I picked "mark the card, void what comes back later". First admin
+  endpoints: role check on the router, append-only `audit_log`, `make admin EMAIL=...`.
+- A real dispute voids the gift cards an order bought and stops unsent boxes (#93). Bank
+  inquiries change nothing.
+- Resend a lost gift card: new code, original address only (#94).
 
 ## Next up
-- **Merge #88** (CI green, needs my OK; update the branch first, this wrap-up landed after it).
-- Then the rest of S4: the worker ends abandoned unpaid orders (they hold gift card money and
-  promo uses), the concurrent-redemption drill, admin void, resend a lost gift card email.
+- **Start S5** with the concept briefing: dual-write problem, transactional outbox, at-least-once,
+  schema versioning. Then the first task: Kafka in Compose and the topic `store.events`.
+  Check the current docs for the pinned `apache/kafka` image first.
 
 ## In progress / half-done
-- #88 is finished but not on `main`. My local DB already has its migration (`b3d7f1a86c24`), so
-  `make up` on `main` fails in `store-api-migrate` until #88 is merged.
-- Compose stopped, Docker Desktop running.
+- Nothing. Compose stopped, Docker Desktop running. My local DB is at `main`'s migration
+  (`c6d0f4a83b71`).
 
 ## My open `(you)` tasks
-- None in S4 (the reservation was written by Claude on request). Next one: S6, a fraud rule.
+- S5: write the outbox relay loop by hand (Claude coaches). After that, S6: a fraud rule.
 
 ## Standing decisions
 - Data comes from **Spool**, our own store + simulator (no Kaggle). Versions: ADR-0001.
@@ -37,16 +36,17 @@ and a simulator (end of Phase S7), then the M0 catch-up review.
 - E2E on the fake provider (ADR-0014), required on `main`. `make e2e-up` = fake payments.
 
 ## Open questions and blockers
+- Refunds aren't handled: a refund at Stripe leaves its gift cards working (S6 box added).
 - Running the store myself: `make up PROFILE=store`, `make stripe-listen` for 3DS, `make down`.
-- Docker Desktop keeps coming back "manually paused"; `docker desktop restart` clears it.
+- Docker Desktop sometimes comes back "manually paused"; `docker desktop restart` clears it.
 - `~/.claude/spool-about-me.md` and `spool-how-we-work.md` are outside git: back them up.
 
 ## Review queue (for the M0 catch-up review)
 - **`reserve` (Claude's, was mine to write):** why the lock comes before the read, why it locks
-  the card and not the ledger rows, what the balance was without it, and why the lock is
-  `FOR NO KEY UPDATE`.
-- `spend` (why it writes two rows). ADR-0023: Claude's pick and reason, I asked which is better.
-- Balance check (#88): why right codes count against the limit too.
+  the card and not the ledger rows, why `FOR NO KEY UPDATE`. I skipped the drill's prediction.
+- Void (ADR-0024): why `release` writes first and looks after; why a void locks harder.
+- `spend` (why two rows). ADR-0023: Claude's pick and reason. Why right codes count (#88).
+- Abandoned orders: why read again after the lock; why cancel at Stripe before our order.
 - Argon2 vs SHA-256; test isolation; `NULLS NOT DISTINCT`; `carts.py` adopt vs merge, savepoint.
 - Payments: ADR-0015 (commit between steps, lock twice), ADR-0017 (cancel beats read-then-decide).
 - ADR-0018: I agreed "refuse edits during 3DS"; Claude built "cancel it" (abandoned 3DS stuck carts).
