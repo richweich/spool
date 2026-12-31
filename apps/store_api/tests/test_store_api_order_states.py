@@ -32,6 +32,7 @@ ALLOWED = {
     ("pending_payment", "declined"),
     ("requires_action", "paid"),
     ("requires_action", "declined"),
+    ("paid", "disputed"),
 }
 
 
@@ -98,5 +99,8 @@ def test_every_move(
         "declined": ("declined", "open", 0, 0),
         # 3D Secure: nothing is decided yet.
         "requires_action": ("requires_action", "open", 1, 0),
+        # The bank takes the money back. The promo use stays used (`order_in` didn't close the
+        # cart). Gift cards and shipments: test_store_api_disputes.py.
+        "disputed": ("disputed", "open", 1, 0),
     }
     assert state(sql) == expected[to]

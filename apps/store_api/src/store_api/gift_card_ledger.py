@@ -61,7 +61,8 @@ async def lock_card(
 
     `to_void` is that FOR UPDATE: a void must wait for a `release` that isn't committed yet, and
     hold off the next one until it can see that the card is voided. It can't cause that deadlock:
-    a void locks one card and waits for nothing while it holds it.
+    a void locks one card and waits for nothing while it holds it (but see
+    `gift_cards.void_bought`).
     """
     card: GiftCard | None = await db.scalar(
         select(GiftCard)

@@ -7,7 +7,7 @@ gives back the gift card money the order held.
 
 The allowed moves are written out below; anything else is refused. That refusal is what makes
 a replayed or late event harmless: "paid" can't be applied to an order that is already paid,
-and "declined" can't undo a payment that succeeded. (S6 adds `in_review`; refunds and disputes
+and "declined" can't undo a payment that succeeded. (S6 adds `in_review`; refunds
 come later.)
 
 **Locks:** every path that changes an order locks its cart first, then the order
@@ -40,12 +40,13 @@ from store_api.payments import (
 
 log = structlog.get_logger(__name__)
 
-Outcome = Literal["paid", "declined", "requires_action"]
+Outcome = Literal["paid", "declined", "requires_action", "disputed"]
 
 ALLOWED_FROM: dict[Outcome, frozenset[str]] = {
     "requires_action": frozenset({"pending_payment"}),
     "paid": frozenset({"pending_payment", "requires_action"}),
     "declined": frozenset({"pending_payment", "requires_action"}),
+    "disputed": frozenset({"paid"}),
 }
 
 
@@ -79,6 +80,11 @@ async def settle(db: AsyncSession, order: Order, to: Outcome, now: datetime) -> 
         await gift_card_ledger.spend(db, order.id, now)
     elif to == "declined":
         await _give_back(db, order, now)
+    elif to == "disputed":
+        # The money is being taken back: stop what hasn't left yet. A box on its way is gone, and
+        # so is gift card money already spent.
+        await fulfillment.cancel(db, order.id)
+        await gift_cards.void_bought(db, order.id, now)
 
 
 async def _give_back(db: AsyncSession, order: Order, now: datetime) -> None:

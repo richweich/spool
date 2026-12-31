@@ -1,10 +1,15 @@
 """What a Stripe event does to our records. Run by the worker, inside one transaction per event.
 
-Only two events matter in S2:
+These events matter:
 - `payment_intent.succeeded`: the money moved. Usually /pay already knew (no 3D Secure), so the
   order is already paid and nothing changes. After 3D Secure, this is how the order gets paid.
 - `payment_intent.payment_failed`: e.g. the customer failed or abandoned 3D Secure. The order
   is declined and its promo use given back.
+- `charge.dispute.*`: the buyer's bank takes the money back, often because the card was stolen.
+  The order is disputed, and what is left on the gift cards it bought is voided. The dispute's
+  status decides, not the event's name: `created` is also sent for an inquiry (`warning_...`),
+  where the bank only asks and no money moves. If that becomes a real dispute, a later event
+  says so. A dispute we win doesn't undo anything: a person decides that.
 
 Everything is decided from our own state, not from event order: Stripe doesn't promise order,
 and the same event can come twice. `orders.settle` refuses moves that make no sense (paid ->
@@ -17,15 +22,23 @@ from typing import Any, Literal
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from store_api.models import Order, Payment, WebhookEvent
+from store_api.models import ORDER_UNPAID_STATUSES, Order, Payment, WebhookEvent
 from store_api.orders import IllegalTransition, lock_cart_and_order, settle
 
 Applied = Literal["applied", "already_applied", "conflict", "ignored"]
 
 
-class PaymentNotFound(Exception):
-    """No payment with this provider ID yet. The /pay request that creates it may still be in
-    its transaction (Stripe can answer and send the event before we commit), so: try later."""
+# The bank has taken the money, or is about to. Not here: inquiries (`warning_...`), `won`, and
+# `prevented` (settled by a refund before it became a dispute).
+DISPUTED = frozenset(
+    {"needs_response", "under_review", "appeal_needs_response", "appeal_under_review", "lost"}
+)
+
+
+class TooEarly(Exception):
+    """The event is ahead of what we know, so: try later. The /pay request that creates the
+    payment may still be in its transaction (Stripe can answer and send the event before we
+    commit), or an event that has to come first is still waiting."""
 
 
 async def _payment_and_order(
@@ -37,7 +50,7 @@ async def _payment_and_order(
         )
     )
     if payment is None:
-        raise PaymentNotFound(payment_id)
+        raise TooEarly(f"payment {payment_id} not found yet")
     # The same locks, in the same order, as /pay and checkout: an event and a request for one
     # order never interleave, and never deadlock.
     order = await lock_cart_and_order(db, payment.order_id)
@@ -52,7 +65,7 @@ async def apply_event(db: AsyncSession, event: WebhookEvent, now: datetime) -> A
     match event.type:
         case "payment_intent.succeeded":
             payment, order = await _payment_and_order(db, event.provider, str(intent["id"]))
-            if order.status == "paid":
+            if order.status in ("paid", "disputed"):  # disputed: it was paid before that
                 return "already_applied"
             try:
                 await settle(db, order, "paid", now)
@@ -74,6 +87,20 @@ async def apply_event(db: AsyncSession, event: WebhookEvent, now: datetime) -> A
             error = intent.get("last_payment_error") or {}
             payment.status = "declined"
             payment.decline_code = error.get("decline_code") or error.get("code")
+            return "applied"
+        case "charge.dispute.created" | "charge.dispute.updated" | "charge.dispute.funds_withdrawn":
+            dispute = event.payload["data"]["object"]
+            if dispute["status"] not in DISPUTED or dispute["payment_intent"] is None:
+                return "ignored"
+            _, order = await _payment_and_order(db, event.provider, str(dispute["payment_intent"]))
+            if order.status == "disputed":
+                return "already_applied"
+            if order.status in ORDER_UNPAID_STATUSES:
+                raise TooEarly(f"order {order.id} isn't paid yet")
+            try:
+                await settle(db, order, "disputed", now)
+            except IllegalTransition:
+                return "conflict"
             return "applied"
         case _:
             return "ignored"  # Stripe sends what the endpoint subscribes to; extras are harmless

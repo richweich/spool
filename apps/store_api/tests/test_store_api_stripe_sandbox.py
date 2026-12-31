@@ -8,10 +8,12 @@ them on the server from a test PaymentMethod, the same way the simulator's bots 
 import asyncio
 import os
 import uuid
+from typing import Any
 
 import pytest
 import stripe
 
+from store_api.payment_events import DISPUTED
 from store_api.payments import CardPreview, InvalidPaymentToken, PaymentResult
 from store_api.stripe_provider import StripeProvider
 
@@ -195,3 +197,33 @@ def test_a_declined_or_waiting_payment_can_be_canceled(payment_method: str) -> N
         return outcome, await _received(attempt.provider_payment_id)
 
     assert asyncio.run(run()) == ("canceled", 0)
+
+
+@pytest.mark.parametrize(
+    ("card", "is_dispute"),
+    [("pm_card_createDispute", True), ("pm_card_createDisputeInquiry", False)],
+)
+def test_dispute_events_look_like_the_worker_expects(card: str, is_dispute: bool) -> None:
+    """The dispute test events are written by hand; this is where they are held against Stripe's."""
+
+    async def run() -> tuple[str, dict[str, Any]]:
+        provider = _provider()
+        payment_id = await _new_payment(provider)
+        token = await _token(card)
+        await provider.confirm(provider_payment_id=payment_id, confirmation_token=token)
+        client = stripe.StripeClient(_key(), http_client=stripe.HTTPXClient())
+        for _ in range(60):  # Stripe opens the dispute a moment after the payment
+            events = await client.v1.events.list_async(
+                params={"type": "charge.dispute.created", "limit": 20}
+            )
+            for event in events.data:
+                dispute = event.to_dict()["data"]["object"]
+                if dispute["payment_intent"] == payment_id:
+                    return payment_id, dispute
+            await asyncio.sleep(1)
+        raise AssertionError("no dispute event after a minute")
+
+    payment_id, dispute = asyncio.run(run())
+    assert dispute["payment_intent"] == payment_id
+    assert dispute["status"] == ("needs_response" if is_dispute else "warning_needs_response")
+    assert (dispute["status"] in DISPUTED) is is_dispute

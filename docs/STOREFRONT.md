@@ -197,8 +197,11 @@ the confirm call; a `block` on a retry cancels the intent an earlier attempt cre
    authorization, cancel shipments. Authorizations expire after several days, so the queue has an
    SLA and an "oldest open review" panel. Flowers with a near delivery date are sorted first.
 8. Webhooks (`payment_intent.*`, `charge.dispute.created`, `charge.refunded`) are verified, stored
-   by Stripe event ID (idempotent), and processed by the worker. A dispute on an order that bought
-   gift cards **voids the unspent balance**.
+   by Stripe event ID (idempotent), and processed by the worker. A dispute makes a paid order
+   `disputed`: it **voids the unspent balance** of the gift cards it bought (ADR-0024) and cancels
+   shipments that haven't left. The dispute's status decides, not the event's name: a bank's
+   inquiry (`warning_...`) changes nothing until it becomes a real dispute. Winning a dispute undoes
+   nothing by itself. `charge.refunded` isn't handled yet.
    `POST /webhooks/stripe` (outside `/api`) checks the signature with a 5-minute replay window,
    stores the event in `webhook_events` (a repeat is a no-op) and answers 200 at once;
    `store-worker` applies it (`FOR UPDATE SKIP LOCKED`, one event per transaction, backoff
