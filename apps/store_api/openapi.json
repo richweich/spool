@@ -2072,7 +2072,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/VoidRequest"
+                "$ref": "#/components/schemas/AdminRequest"
               }
             }
           }
@@ -2084,6 +2084,116 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/VoidedGiftCard"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/gift-cards/{gift_card_id}/resend": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Resend Gift Card",
+        "description": "Send a lost gift card again, to the same address, with a new code. The old code stops\nworking when the new one is sent, within seconds.",
+        "operationId": "resend_gift_card_api_admin_gift_cards__gift_card_id__resend_post",
+        "parameters": [
+          {
+            "name": "gift_card_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Gift Card Id"
+            }
+          },
+          {
+            "name": "spool_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Spool Session"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminGiftCard"
                 }
               }
             }
@@ -2418,6 +2528,23 @@
               }
             ],
             "title": "Voided At"
+          },
+          "email_status": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "pending",
+                  "sent",
+                  "failed",
+                  "canceled"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email Status"
           }
         },
         "type": "object",
@@ -2432,9 +2559,25 @@
           "held_cents",
           "created_at",
           "issued_at",
-          "voided_at"
+          "voided_at",
+          "email_status"
         ],
         "title": "AdminGiftCard"
+      },
+      "AdminRequest": {
+        "properties": {
+          "note": {
+            "type": "string",
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "note"
+        ],
+        "title": "AdminRequest"
       },
       "AppliedGiftCard": {
         "properties": {
@@ -3838,21 +3981,6 @@
           "version"
         ],
         "title": "VersionInfo"
-      },
-      "VoidRequest": {
-        "properties": {
-          "note": {
-            "type": "string",
-            "maxLength": 500,
-            "minLength": 1,
-            "title": "Note"
-          }
-        },
-        "type": "object",
-        "required": [
-          "note"
-        ],
-        "title": "VoidRequest"
       },
       "VoidedGiftCard": {
         "properties": {

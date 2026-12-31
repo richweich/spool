@@ -14,6 +14,7 @@ import re
 import secrets
 import uuid
 from datetime import UTC, date, datetime, time, timedelta
+from typing import Literal
 
 from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
@@ -143,11 +144,50 @@ async def void_bought(db: AsyncSession, order_id: uuid.UUID, now: datetime) -> N
             await void(db, card_id, now)
 
 
+class CantResend(Exception):
+    """`reason`: `on_its_way` (still in the worker's queue), or `nothing_to_send`: its order
+    isn't paid, or it is canceled, voided or spent."""
+
+    def __init__(self, reason: Literal["on_its_way", "nothing_to_send"]) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+async def resend(db: AsyncSession, gift_card_id: uuid.UUID, now: datetime) -> GiftCard | None:
+    """Queue the card's email again, after it got lost or could never be delivered. The worker
+    sends it with a new code, and only then does the old one stop working (ADR-0021). It always
+    goes to the address the buyer gave: "send it to another address" is what a thief would ask.
+    None if there is no such card. Doesn't commit.
+
+    Locks the email, then the card, like the worker."""
+    email = await db.scalar(
+        select(Email).where(Email.gift_card_id == gift_card_id).with_for_update()
+    )
+    card = await lock_card(db, gift_card_id)
+    if card is None:
+        return None
+    if email is None or card.status == "canceled" or card.voided_at:
+        raise CantResend("nothing_to_send")
+    if email.status == "pending":
+        raise CantResend("on_its_way")
+    if card.status == "issued" and not (
+        await balance_cents(db, card.id) or await held_cents(db, card.id)
+    ):
+        raise CantResend("nothing_to_send")
+    email.status = "pending"
+    email.attempts = 0
+    email.last_error = None
+    email.send_after = now
+    return card
+
+
 def issue(db: AsyncSession, card: GiftCard, code: str, now: datetime) -> None:
-    """The email with `code` was sent: from now on this code, and only this one, is the card,
-    and the card is worth its value. Doesn't commit."""
-    card.status = "issued"
+    """The email with `code` was sent: from now on this code, and only this one, is the card. The
+    first time, that makes the card worth its value; a resend only changes the code. Doesn't
+    commit."""
     card.code_hash = code_hash(code)
     card.code_last4 = code[-4:]
-    card.issued_at = now
-    open_account(db, card, now)
+    if card.status != "issued":
+        card.status = "issued"
+        card.issued_at = now
+        open_account(db, card, now)

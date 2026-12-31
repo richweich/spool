@@ -525,6 +525,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/gift-cards/{gift_card_id}/resend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resend Gift Card
+         * @description Send a lost gift card again, to the same address, with a new code. The old code stops
+         *     working when the new one is sent, within seconds.
+         */
+        post: operations["resend_gift_card_api_admin_gift_cards__gift_card_id__resend_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -625,6 +646,13 @@ export interface components {
             issued_at: string | null;
             /** Voided At */
             voided_at: string | null;
+            /** Email Status */
+            email_status: ("pending" | "sent" | "failed" | "canceled") | null;
+        };
+        /** AdminRequest */
+        AdminRequest: {
+            /** Note */
+            note: string;
         };
         /** AppliedGiftCard */
         AppliedGiftCard: {
@@ -1143,11 +1171,6 @@ export interface components {
             name: string;
             /** Version */
             version: string;
-        };
-        /** VoidRequest */
-        VoidRequest: {
-            /** Note */
-            note: string;
         };
         /** VoidedGiftCard */
         VoidedGiftCard: {
@@ -2480,7 +2503,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["VoidRequest"];
+                "application/json": components["schemas"]["AdminRequest"];
             };
         };
         responses: {
@@ -2491,6 +2514,79 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["VoidedGiftCard"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationErrorResponse"];
+                };
+            };
+        };
+    };
+    resend_gift_card_api_admin_gift_cards__gift_card_id__resend_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                gift_card_id: string;
+            };
+            cookie?: {
+                spool_session?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminGiftCard"];
                 };
             };
             /** @description Unauthorized */

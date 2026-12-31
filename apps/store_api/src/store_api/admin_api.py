@@ -22,8 +22,8 @@ from store_api.clock import Clock, get_clock
 from store_api.db import get_db
 from store_api.errors import ApiError, ErrorResponse
 from store_api.gift_card_ledger import balance_cents, held_cents
-from store_api.gift_cards import NothingToVoid, void
-from store_api.models import AUDIT_NOTE_MAX, AuditLogEntry, GiftCard
+from store_api.gift_cards import CantResend, NothingToVoid, resend, void
+from store_api.models import AUDIT_NOTE_MAX, AuditLogEntry, Email, GiftCard
 
 router = APIRouter(
     prefix="/api/admin",
@@ -37,6 +37,7 @@ ClockDep = Annotated[Clock, Depends(get_clock)]
 _PAGE = 50
 
 GiftCardStatus = Literal["pending", "scheduled", "issued", "canceled"]
+EmailStatus = Literal["pending", "sent", "failed", "canceled"]
 
 
 class AdminGiftCard(BaseModel):
@@ -51,9 +52,11 @@ class AdminGiftCard(BaseModel):
     created_at: datetime
     issued_at: datetime | None
     voided_at: datetime | None
+    # Its email: `failed` never reached a mail server and can be sent again. None until paid.
+    email_status: EmailStatus | None
 
 
-class VoidRequest(BaseModel):
+class AdminRequest(BaseModel):
     # Why, for whoever reads the audit log later.
     note: Annotated[str, StringConstraints(strip_whitespace=True)] = Field(
         min_length=1, max_length=AUDIT_NOTE_MAX
@@ -80,6 +83,9 @@ async def _shown(db: AsyncSession, card: GiftCard) -> AdminGiftCard:
             "created_at": card.created_at,
             "issued_at": card.issued_at,
             "voided_at": card.voided_at,
+            "email_status": await db.scalar(
+                select(Email.status).where(Email.gift_card_id == card.id)
+            ),
         }
     )
 
@@ -105,7 +111,7 @@ async def gift_cards(
     responses={404: {"model": ErrorResponse}, 409: {"model": ErrorResponse}},
 )
 async def void_gift_card(
-    gift_card_id: uuid.UUID, body: VoidRequest, db: Db, clock: ClockDep, admin: AdminUser
+    gift_card_id: uuid.UUID, body: AdminRequest, db: Db, clock: ClockDep, admin: AdminUser
 ) -> VoidedGiftCard:
     """Take back what is left on a card, or stop one that wasn't sent yet. What was already spent
     stays spent, and money held by an unpaid order is only taken once that order ends unpaid."""
@@ -128,3 +134,34 @@ async def void_gift_card(
     shown = await _shown(db, card)
     await db.commit()
     return VoidedGiftCard(voided_cents=cents, gift_card=shown)
+
+
+@router.post(
+    "/gift-cards/{gift_card_id}/resend",
+    responses={404: {"model": ErrorResponse}, 409: {"model": ErrorResponse}},
+)
+async def resend_gift_card(
+    gift_card_id: uuid.UUID, body: AdminRequest, db: Db, clock: ClockDep, admin: AdminUser
+) -> AdminGiftCard:
+    """Send a lost gift card again, to the same address, with a new code. The old code stops
+    working when the new one is sent, within seconds."""
+    now = clock.now()
+    try:
+        card = await resend(db, gift_card_id, now)
+    except CantResend as refused:
+        if refused.reason == "on_its_way":
+            message = "This gift card's email is already waiting to be sent."
+        else:
+            message = "There's nothing on this gift card to send."
+        raise ApiError(409, refused.reason, message) from None
+    if card is None:
+        raise ApiError(404, "gift_card_not_found", "There's no such gift card.")
+    db.add(
+        AuditLogEntry(
+            at=now, actor_id=admin.id, action="gift_card.resend", target_id=card.id, note=body.note
+        )
+    )
+    await db.flush()
+    shown = await _shown(db, card)
+    await db.commit()
+    return shown
