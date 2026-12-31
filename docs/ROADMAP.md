@@ -151,9 +151,9 @@ enumeration attacks, why fraudsters love gift cards.
 ## Phase S5 — Events (2 weeks)
 **Concepts:** dual-write problem, transactional outbox, at-least-once delivery, event schemas and
 versioning, device identification.
-- [ ] Kafka in Compose (moves up from Phase 3); topic `store.events`
+- [x] Kafka in Compose (moves up from Phase 3); topic `store.events` (`make up PROFILE=stream`; 3 partitions; stamped with arrival time, so simulated dates aren't deleted)
 - [x] Device-ID cookie, `login_events`, IP capture (built in S1: `devices.py`, `auth.py`; orders and gift card lookups have both too)
-- [ ] `outbox_events` written in the same transaction; worker publishes and marks sent
+- [ ] `outbox_events` written in the same transaction; worker publishes and marks sent (Kafka joins the `store` profile then)
 - [ ] Event schemas (shared pydantic models) for every event in STOREFRONT.md §9
 - [ ] (you, by hand) Write the outbox relay loop yourself
 - [ ] **Drill:** stop Kafka, place three orders, start Kafka. All events arrive, none duplicated downstream.

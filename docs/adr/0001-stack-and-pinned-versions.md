@@ -29,6 +29,7 @@ run, because:
 | Object store (local) | SeaweedFS, S3 API | 4.54 | `chrislusf/seaweedfs:4.54` |
 | Object store (AWS) | Amazon S3 | managed | - |
 | Operational DB | PostgreSQL | 18.7 | `postgres:18.7-bookworm` |
+| Event streaming | Apache Kafka, KRaft (added 2026-12-31, S5) | 4.4.0 | `apache/kafka:4.4.0` |
 | Orchestrator | Apache Airflow, LocalExecutor | 3.4.0 | `apache/airflow:3.4.0-python3.12` |
 | Experiment tracking / registry | MLflow | 3.18.0 | `ghcr.io/mlflow/mlflow:v3.18.0` |
 
