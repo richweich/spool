@@ -334,7 +334,7 @@ dates all use it too.
 | `subscriptions` *(optional)* | id, user_id, provider_subscription_id, address_id, status, current_period_end | Monthly care package |
 | `webhook_events` | provider_event_id (unique), type, payload, processed_at | Idempotency |
 | `outbox_events` | event_id, topic, key, payload, created_at, published_at | Transactional outbox |
-| `audit_log` | id, at, actor_id, action (`gift_card.void`), target_id, note | Admin actions, written with the change. Append-only, enforced by a trigger |
+| `audit_log` | id, at, actor_id, action (`gift_card.void`/`gift_card.resend`), target_id, note | Admin actions, written with the change. Append-only, enforced by a trigger |
 
 ## 7. Risk request contract (store → PayGuard)
 ```json
@@ -429,6 +429,7 @@ the submitted values.
 | GET | `/admin/orders`, `/admin/shipments` | Filters by status, decision, country, date |
 | GET | `/admin/gift-cards` | Search by last 4, status. Built (S4), no page |
 | POST | `/admin/gift-cards/{id}/void` | `{note}` → voids the remaining balance; audited. Built (S4), no page |
+| POST | `/admin/gift-cards/{id}/resend` | `{note}` → same address, new code; the old one stops working once the new one is sent; audited. Built (S4), no page |
 | GET | `/admin/users/{id}` | Logins, devices, addresses, orders, disputes |
 | GET | `/admin/metrics` | Order volume, allow/review/block rates, review SLA, gift card share |
 

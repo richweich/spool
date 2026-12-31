@@ -712,7 +712,7 @@ class GiftCardEntry(Base):
     at: Mapped[datetime]
 
 
-AUDIT_ACTIONS = ("gift_card.void",)
+AUDIT_ACTIONS = ("gift_card.void", "gift_card.resend")
 AUDIT_NOTE_MAX = 500
 
 

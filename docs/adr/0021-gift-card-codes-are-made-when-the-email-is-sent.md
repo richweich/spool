@@ -30,5 +30,7 @@ sent. Every attempt makes a new code. Until then the card is `scheduled` and has
   follows with another code, and the first one's never works. The newest email always does. The
   recipient may try the old one first and see "not found".
 - Nobody can look up a code, support and the buyer included. Someone who lost the email would
-  need a resend, which makes a new code and must retire the old one. Not built.
+  need a resend, which makes a new code and must retire the old one.
+  Built 2026-12-31: an admin asks for it, it goes to the original address only, and the old code
+  works until the mail server has taken the new one.
 - A code can still leak through the mailbox it was sent to, or Mailpit locally.

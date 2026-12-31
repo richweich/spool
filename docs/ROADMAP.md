@@ -140,7 +140,8 @@ enumeration attacks, why fraudsters love gift cards.
       unpaid order gives back later is voided too, ADR-0024)
 - [x] Void the unspent balance on a dispute (`payment_events.py`: the order becomes `disputed`; bank
       inquiries change nothing until they become a real dispute)
-- [ ] Resend a lost gift card email: a new code that retires the old one (nobody can look a code up, ADR-0021)
+- [x] Resend a lost gift card email: a new code that retires the old one (nobody can look a code up,
+      ADR-0021). Admin API; always to the original address; also for emails that never got through
 - [x] (you, by hand) Write the reservation logic with a row lock, and a test that redeems the
       same card on two orders concurrently (written by Claude on request, step by step; explain
       `reserve` in `gift_card_ledger.py` for the M0 review)

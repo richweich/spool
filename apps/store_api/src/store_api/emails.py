@@ -140,10 +140,23 @@ def _gift_cards_line(cards: Sequence[GiftCard]) -> str:
     return f"{subject} to {card.recipient_email} {when}."
 
 
-def gift_card_email(card: GiftCard, code: str, *, sender: str, now: datetime) -> EmailMessage:
-    """The gift itself, to the recipient: the only place the code is ever written."""
+def gift_card_email(
+    card: GiftCard, code: str, *, sender: str, now: datetime, left_cents: int | None = None
+) -> EmailMessage:
+    """The gift itself, to the recipient: the only place the code is ever written.
+
+    `left_cents` when it is sent again: the code replaces the one they had, and part of the money
+    may be spent."""
     amount = money(card.initial_cents).removesuffix(".00")
     title = f"{card.sender_name} sent you a {amount} Spool gift card"
+    heading = f"A {amount} gift card, from {card.sender_name}"
+    again = None
+    if left_cents is not None:
+        title = f"A new code for your {amount} Spool gift card"
+        heading = f"A new gift card code, from {card.sender_name}"
+        again = "This code replaces the one we sent before, which no longer works."
+        if left_cents != card.initial_cents:
+            again += f" There is {money(left_cents)} left on the card."
     note = card.message.split("\n") if card.message else []
     use = "Enter the code when you check out. It never expires."
     care = "Keep this email: anyone with the code can spend it."
@@ -159,6 +172,8 @@ def gift_card_email(card: GiftCard, code: str, *, sender: str, now: datetime) ->
     parts = [f"{title}.", ""]
     if note:
         parts += [*(f"  {line}" for line in note), ""]
+    if again:
+        parts += [again, ""]
     parts += [f"Your code: {code}", "", use, care, "", TAGLINE, "Spool"]
     message.set_content("\n".join(parts) + "\n")
 
@@ -169,8 +184,9 @@ def gift_card_email(card: GiftCard, code: str, *, sender: str, now: datetime) ->
             f'font-family:{_SERIF};font-style:italic;line-height:1.5;">'
             f"{'<br>'.join(escape(line) for line in note)}</p>"
         )
+    replaces = f'<p style="margin:20px 0 0;line-height:1.5;">{escape(again)}</p>' if again else ""
     body = f"""\
-{quote}
+{quote}{replaces}
 <p style="margin:20px 0 4px;color:{_MUTED};font-size:13px;">Your code</p>
 <p style="margin:0 0 24px;padding:14px 8px;background:{_PAPER};border:1px solid {_LINE};
   border-radius:8px;text-align:center;font-size:17px;font-family:Menlo, Consolas, monospace;">
@@ -178,7 +194,6 @@ def gift_card_email(card: GiftCard, code: str, *, sender: str, now: datetime) ->
 <p style="margin:0 0 8px;line-height:1.5;">{use}</p>
 <p style="margin:0;color:{_MUTED};font-size:13px;line-height:1.5;">{care}</p>
 """
-    heading = f"A {amount} gift card, from {card.sender_name}"
     message.add_alternative(_page(title=title, heading=heading, body=body), subtype="html")
     return message
 
@@ -353,7 +368,7 @@ def _page(*, title: str, heading: str, body: str) -> str:
 <h1 style="margin:0 0 6px;font-family:{_SERIF};font-size:24px;font-weight:600;">
 {escape(heading)}</h1>
 {body}</td></tr>
-<tr><td style="padding:20px 4px 0;color:{_MUTED};font-size:13px;font-family:{_SERIF};
+<tr><td style="padding:20px 0 0;color:{_MUTED};font-size:13px;font-family:{_SERIF};
   font-style:italic;">{escape(TAGLINE)}</td></tr>
 </table>
 </td></tr>
