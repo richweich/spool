@@ -26,6 +26,7 @@ dependencies = [
 store-api = "store_api.app:main"
 store-api-migrate = "store_api.migrate:main"
 store-api-seed = "store_api.seed:main"
+store-api-make-admin = "store_api.make_admin:main"
 store-api-openapi = "store_api.openapi:main"
 store-worker = "store_api.worker:main"
 

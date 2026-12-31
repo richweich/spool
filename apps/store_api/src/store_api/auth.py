@@ -255,7 +255,16 @@ async def optional_user(request: Request, db: Db, token: SessionToken = None) ->
     return await _session_user(request, db, token)
 
 
+async def admin_user(user: Annotated[User, Depends(current_user)]) -> User:
+    """The logged-in admin: 401 for a visitor, 403 for a customer. The role is read from the
+    database on every request, so taking it away works at once."""
+    if user.role != "admin":
+        raise ApiError(403, "admin_only", "You don't have access to this.")
+    return user
+
+
 CurrentUser = Annotated[User, Depends(current_user)]
+AdminUser = Annotated[User, Depends(admin_user)]
 OptionalUser = Annotated[User | None, Depends(optional_user)]
 _UNAUTHORIZED: dict[int | str, dict[str, Any]] = {401: {"model": ErrorResponse}}
 

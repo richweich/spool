@@ -18,7 +18,7 @@ from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from store_api.gift_card_ledger import open_account
+from store_api.gift_card_ledger import lock_card, open_account, void_balance
 from store_api.hashing import sha256_hex
 from store_api.models import Email, GiftCard
 
@@ -98,6 +98,23 @@ async def cancel(db: AsyncSession, order_id: uuid.UUID) -> None:
         .where(GiftCard.order_id == order_id, GiftCard.status == "pending")
         .values(status="canceled")
     )
+
+
+async def void(
+    db: AsyncSession, gift_card_id: uuid.UUID, now: datetime
+) -> tuple[GiftCard, int] | None:
+    """Take back what is left of a card, and how much that was. One that wasn't sent yet is
+    canceled, and the worker drops its email. None if there is no such card. Doesn't commit.
+
+    The worker locks the card while it sends the code, so a void either comes first (nothing is
+    sent) or waits for the email and takes the money of the card that just went out."""
+    card = await lock_card(db, gift_card_id)
+    if card is None:
+        return None
+    if card.status == "scheduled":
+        card.status = "canceled"
+        return card, card.initial_cents
+    return card, await void_balance(db, card, now)
 
 
 def issue(db: AsyncSession, card: GiftCard, code: str, now: datetime) -> None:

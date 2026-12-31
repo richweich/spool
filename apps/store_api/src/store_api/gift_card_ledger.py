@@ -16,8 +16,8 @@ can be used right now, `spend` adds up to what was really redeemed, and reserve 
 what is still held.
 
 Reading a balance and then writing an entry is only safe while the card's row is locked
-(`reserve`). No constraint can check that a sum of rows stays above zero, so the lock is what stops
-two orders from spending the same money.
+(`lock_card`). No constraint can check that a sum of rows stays above zero, so the lock is what
+stops two orders from spending the same money.
 """
 
 import uuid
@@ -48,6 +48,24 @@ def open_account(db: AsyncSession, card: GiftCard, now: datetime) -> None:
     )
 
 
+async def lock_card(db: AsyncSession, gift_card_id: uuid.UUID) -> GiftCard | None:
+    """The card as it is now, locked until the transaction ends. Whoever takes money off a card,
+    or changes its status, does this before reading.
+
+    key_share=True is FOR NO KEY UPDATE: it still makes two reservations wait for each other,
+    but not for a transaction that only added an entry (whose foreign key check shares the
+    card's row). With a plain FOR UPDATE, two checkouts that each release an old hold on this
+    card and then reserve would wait for each other: a deadlock.
+    """
+    card: GiftCard | None = await db.scalar(
+        select(GiftCard)
+        .where(GiftCard.id == gift_card_id)
+        .with_for_update(key_share=True)
+        .execution_options(populate_existing=True)
+    )
+    return card
+
+
 class NotEnoughBalance(Exception):
     def __init__(self, balance: int, wanted: int) -> None:
         super().__init__(f"gift card has {balance} cents, order wants {wanted}")
@@ -65,18 +83,19 @@ async def reserve(
     # Lock first, so the balance read below is still true when the entry is written: another
     # order for this card waits here until we commit, and then reads a balance that has our hold
     # in it. Locking after the read would be too late: both would have read the old balance.
-    #
-    # key_share=True is FOR NO KEY UPDATE: it still makes two reservations wait for each other,
-    # but not for a transaction that only added an entry (whose foreign key check shares the
-    # card's row). With a plain FOR UPDATE, two checkouts that each release an old hold on this
-    # card and then reserve would wait for each other: a deadlock.
-    await db.execute(
-        select(GiftCard.id).where(GiftCard.id == gift_card_id).with_for_update(key_share=True)
-    )
+    await lock_card(db, gift_card_id)
     balance = await balance_cents(db, gift_card_id)
     if balance < amount_cents:
         raise NotEnoughBalance(balance, amount_cents)
     db.add(_entry(gift_card_id, order_id, "reserve", -amount_cents, now))
+
+
+async def void_balance(db: AsyncSession, card: GiftCard, now: datetime) -> int:
+    """Take back what a locked card can still pay for. Returns how much. Doesn't commit."""
+    balance = await balance_cents(db, card.id)
+    if balance > 0:
+        db.add(GiftCardEntry(gift_card_id=card.id, kind="void", amount_cents=-balance, at=now))
+    return balance
 
 
 async def held_cents(db: AsyncSession, gift_card_id: uuid.UUID) -> int:

@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help install lint format typecheck test check py-check web-install web-check api-client up down ps logs clean compose-check e2e-up e2e
+.PHONY: help install lint format typecheck test check py-check web-install web-check admin api-client up down ps logs clean compose-check e2e-up e2e
 
 PROFILE ?= core
 COMPOSE_ALL := docker compose --env-file .env -f infra/compose/compose.yaml
@@ -54,6 +54,9 @@ web-check: ## apps/web: generated API types current, ESLint, TypeScript, Vitest,
 	pnpm --dir apps/web typecheck
 	pnpm --dir apps/web test
 	pnpm --dir apps/web build
+
+admin: ## Make an account an admin in the running store: make admin EMAIL=you@example.com
+	$(COMPOSE_ALL) --profile store exec store-api store-api-make-admin "$(EMAIL)"
 
 api-client: ## Regenerate store-api's OpenAPI schema and the web app's TypeScript types from it
 	uv run --locked --all-packages store-api-openapi

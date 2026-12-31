@@ -35,9 +35,10 @@ from store_api.clock import Clock, WallClock
 from store_api.db import create_engine, create_sessionmaker
 from store_api.emails import Mailer, SmtpMailer, gift_card_email, order_confirmation
 from store_api.fulfillment import move_next_shipment
+from store_api.gift_card_ledger import lock_card
 from store_api.gift_cards import issue, new_code
 from store_api.log import configure_logging
-from store_api.models import Email, GiftCard, WebhookEvent
+from store_api.models import Email, WebhookEvent
 from store_api.payment_events import PaymentNotFound, apply_event
 from store_api.payments import PaymentProvider
 from store_api.providers import create_payment_provider
@@ -138,7 +139,7 @@ async def send_next_email(
             return False
         email.attempts += 1
         try:
-            await _send(db, email, mailer, sender, now)
+            sent = await _send(db, email, mailer, sender, now)
         except Exception as exc:
             # No address in the log: it's personal data, and the email ID finds it if needed.
             log.warning("email_send_failed", email_id=str(email.id), error=type(exc).__name__)
@@ -150,10 +151,9 @@ async def send_next_email(
                 email.send_after = now + backoff(email.attempts)
                 outcome = "retry"
         else:
-            email.status = "sent"
-            email.sent_at = now
+            email.status = outcome = "sent" if sent else "canceled"
+            email.sent_at = now if sent else None
             email.last_error = None
-            outcome = "sent"
         await db.commit()
     EMAILS.labels(kind=email.kind, outcome=outcome).inc()
     log.info(
@@ -167,18 +167,25 @@ async def send_next_email(
     return True
 
 
-async def _send(db: AsyncSession, email: Email, mailer: Mailer, sender: str, now: datetime) -> None:
+async def _send(db: AsyncSession, email: Email, mailer: Mailer, sender: str, now: datetime) -> bool:
+    """Whether it was sent: False if there is nothing to send anymore."""
     if email.gift_card_id is None:
         message = await order_confirmation(db, email.order_id, sender=sender, now=now)
         await mailer.send(message)
-        return
-    card = await db.get_one(GiftCard, email.gift_card_id)
+        return True
+    # Locked while it is sent: voiding the card waits, instead of being overwritten by `issue`.
+    card = await lock_card(db, email.gift_card_id)
+    if card is None:  # its emails are deleted with it
+        raise RuntimeError(f"gift card {email.gift_card_id} is gone")
+    if card.status == "canceled":  # voided before its day came
+        return False
     if card.status != "scheduled":  # already issued: a second email would kill the first code
         raise RuntimeError(f"gift card {card.id} is {card.status}")
     code = new_code()
     await mailer.send(gift_card_email(card, code, sender=sender, now=now))
     # Only after the mail server took it: a failed send leaves no code behind (ADR-0021).
     issue(db, card, code, now)
+    return True
 
 
 async def advance_shipment(sessionmaker: async_sessionmaker[AsyncSession], clock: Clock) -> bool:

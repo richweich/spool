@@ -483,6 +483,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/gift-cards": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Gift Cards
+         * @description The newest cards, to find the one a customer writes about. Nobody can look up a whole
+         *     code: only its last four characters are kept (ADR-0021).
+         */
+        get: operations["gift_cards_api_admin_gift_cards_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/gift-cards/{gift_card_id}/void": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Void Gift Card
+         * @description Take back what is left on a card, or stop one that wasn't sent yet. What was already spent
+         *     stays spent.
+         */
+        post: operations["void_gift_card_api_admin_gift_cards__gift_card_id__void_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -546,6 +588,41 @@ export interface components {
              * @enum {string}
              */
             country: "US" | "CA" | "MX" | "GB" | "IE" | "FR" | "DE" | "NL" | "ES" | "IT" | "PH" | "JP" | "SG" | "IN" | "AU" | "BR";
+        };
+        /** AdminGiftCard */
+        AdminGiftCard: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Order Id
+             * Format: uuid
+             */
+            order_id: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "scheduled" | "issued" | "canceled";
+            /** Code Last4 */
+            code_last4: string | null;
+            /** Recipient Email */
+            recipient_email: string;
+            /** Initial Cents */
+            initial_cents: number;
+            /** Balance Cents */
+            balance_cents: number;
+            /** Held Cents */
+            held_cents: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Issued At */
+            issued_at: string | null;
         };
         /** AppliedGiftCard */
         AppliedGiftCard: {
@@ -1064,6 +1141,17 @@ export interface components {
             name: string;
             /** Version */
             version: string;
+        };
+        /** VoidRequest */
+        VoidRequest: {
+            /** Note */
+            note: string;
+        };
+        /** VoidedGiftCard */
+        VoidedGiftCard: {
+            /** Voided Cents */
+            voided_cents: number;
+            gift_card: components["schemas"]["AdminGiftCard"];
         };
         /** FieldError */
         FieldError: {
@@ -2307,6 +2395,131 @@ export interface operations {
             };
             /** @description Unauthorized */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationErrorResponse"];
+                };
+            };
+        };
+    };
+    gift_cards_api_admin_gift_cards_get: {
+        parameters: {
+            query?: {
+                last4?: string | null;
+                status?: ("pending" | "scheduled" | "issued" | "canceled") | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: {
+                spool_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminGiftCard"][];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationErrorResponse"];
+                };
+            };
+        };
+    };
+    void_gift_card_api_admin_gift_cards__gift_card_id__void_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                gift_card_id: string;
+            };
+            cookie?: {
+                spool_session?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VoidRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoidedGiftCard"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
