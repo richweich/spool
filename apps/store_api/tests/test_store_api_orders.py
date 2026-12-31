@@ -47,8 +47,8 @@ def new_cart(sql: Sql) -> uuid.UUID:
 def new_order(sql: Sql, cart: uuid.UUID | None, status: str = "pending_payment") -> uuid.UUID:
     rows = sql(
         "INSERT INTO orders (user_id, cart_id, subtotal_cents, shipping_cents, total_cents,"
-        " card_amount_cents, currency, status, device_id, created_at)"
-        " VALUES (:user, :cart, 4000, 800, 4800, 4800, 'USD', :status, :device, :t)"
+        " card_amount_cents, currency, status, device_id, created_at, pay_by)"
+        " VALUES (:user, :cart, 4000, 800, 4800, 4800, 'USD', :status, :device, :t, :t)"
         " RETURNING id",
         {"user": USER, "cart": cart, "status": status, "device": DEVICE, "t": T},
     )

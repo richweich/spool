@@ -1,5 +1,5 @@
-"""store-worker: background work for the store: stored webhook events, customer emails, and
-shipments.
+"""store-worker: background work for the store: stored webhook events, customer emails,
+shipments, and orders nobody came back to pay.
 
 Same codebase and image as store-api, a separate process (`store-worker`). It takes one pending
 event at a time, `FOR UPDATE SKIP LOCKED`: two workers never take the same event, and neither
@@ -16,7 +16,8 @@ with the same backoff. Delivery is at least once: a crash after SMTP accepted th
 before the commit sends it again on restart. Gift card emails wait for their day in the same
 queue; each send makes the card a new code (ADR-0021), so after a resend the newest one works.
 
-Shipments move on the same way, one due move per transaction (fulfillment.py).
+Shipments move on the same way, one due move per transaction (fulfillment.py), and so do unpaid
+orders past their deadline (abandoned.py).
 """
 
 import asyncio
@@ -29,6 +30,7 @@ from prometheus_client import Counter, start_http_server
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from store_api.abandoned import end_next_abandoned_order
 from store_api.clock import Clock, WallClock
 from store_api.db import create_engine, create_sessionmaker
 from store_api.emails import Mailer, SmtpMailer, gift_card_email, order_confirmation
@@ -37,6 +39,8 @@ from store_api.gift_cards import issue, new_code
 from store_api.log import configure_logging
 from store_api.models import Email, GiftCard, WebhookEvent
 from store_api.payment_events import PaymentNotFound, apply_event
+from store_api.payments import PaymentProvider
+from store_api.providers import create_payment_provider
 from store_api.settings import Settings
 
 log = structlog.get_logger(__name__)
@@ -48,6 +52,9 @@ EVENTS = Counter(
 EMAILS = Counter("store_worker_emails_total", "Emails handled by the worker.", ["kind", "outcome"])
 SHIPMENTS = Counter(
     "store_worker_shipment_moves_total", "Shipment moves by the worker.", ["kind", "status"]
+)
+ABANDONED = Counter(
+    "store_worker_abandoned_orders_total", "Unpaid orders past their deadline.", ["outcome"]
 )
 
 
@@ -191,6 +198,18 @@ async def advance_shipment(sessionmaker: async_sessionmaker[AsyncSession], clock
     return True
 
 
+async def end_abandoned_order(
+    sessionmaker: async_sessionmaker[AsyncSession], clock: Clock, provider: PaymentProvider
+) -> bool:
+    """End the next unpaid order past its deadline, if any. Returns whether there was one."""
+    ended = await end_next_abandoned_order(sessionmaker, clock, provider)
+    if ended is None:
+        return False
+    ABANDONED.labels(outcome=ended.outcome).inc()
+    log.info("abandoned_order_handled", order_id=str(ended.order_id), outcome=ended.outcome)
+    return True
+
+
 async def run(
     settings: Settings, clock: Clock, stop: asyncio.Event, mailer: Mailer | None = None
 ) -> None:
@@ -199,6 +218,7 @@ async def run(
     mailer = mailer or SmtpMailer(
         settings.smtp_host, settings.smtp_port, settings.smtp_timeout_seconds
     )
+    provider = create_payment_provider(settings)
     log.info("worker_started")
     try:
         while not stop.is_set():
@@ -207,7 +227,9 @@ async def run(
                 handled_event = await process_next(sessionmaker, clock)
                 sent_email = await send_next_email(sessionmaker, clock, mailer, settings.mail_from)
                 moved_shipment = await advance_shipment(sessionmaker, clock)
-                busy = handled_event or sent_email or moved_shipment
+                # Last: a payment event waiting above settles its order better than a cancel.
+                ended_order = await end_abandoned_order(sessionmaker, clock, provider)
+                busy = handled_event or sent_email or moved_shipment or ended_order
             except Exception:
                 # Database down, for example: keep the process up and try again shortly.
                 log.exception("worker_iteration_failed")

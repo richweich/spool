@@ -131,8 +131,10 @@ enumeration attacks, why fraudsters love gift cards.
 - [x] Redeem at checkout (partial or full); orders paid fully by gift card (ADR-0023)
   - [x] API: the quote shows it, checkout reserves it, `/pay` needs no card when nothing is left
   - [x] The code field on the checkout page, and no card form when nothing is left to pay
-- [ ] End abandoned unpaid orders after a while (worker): an unfinished 3D Secure keeps gift card
-      money and promo uses held (found while building ADR-0023)
+- [x] End abandoned unpaid orders after a while (worker): an unfinished 3D Secure keeps gift card
+      money and promo uses held (found while building ADR-0023). `abandoned.py`: an hour after
+      checkout (`orders.pay_by`), payment canceled at Stripe first; one that went through after
+      all is paid, so it also repairs a lost webhook
 - [x] Balance check with strict rate limits; failed lookups recorded (`gift_cards_api.py`, page `/gift-cards`; every check counts, right code or not; the Kafka event comes with S5)
 - [ ] Admin void; void unspent balance on dispute
 - [ ] Resend a lost gift card email: a new code that retires the old one (nobody can look a code up, ADR-0021)

@@ -1,6 +1,7 @@
 """How an order moves after checkout, shared by `/pay` (the answer Stripe gives right away), the
-webhook worker (the answer that comes later, e.g. after 3D Secure), and checkout (which cancels
-the attempt it replaces). One place, so every path closes the cart, gives back promo uses and
+webhook worker (the answer that comes later, e.g. after 3D Secure), checkout (which cancels
+the attempt it replaces), and the worker again for orders nobody came back to pay
+(`abandoned.py`). One place, so every path closes the cart, gives back promo uses and
 queues the confirmation email the same way, releases or cancels the shipments, and spends or
 gives back the gift card money the order held.
 
@@ -29,8 +30,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from store_api import fulfillment, gift_card_ledger, gift_cards
 from store_api.carts import release_promo_use
 from store_api.errors import ApiError
-from store_api.models import Cart, Email, Order, Payment
-from store_api.payments import InvalidPaymentToken, PaymentProvider, PaymentProviderUnavailable
+from store_api.models import ORDER_UNPAID_STATUSES, Cart, Email, Order, Payment
+from store_api.payments import (
+    CancelOutcome,
+    InvalidPaymentToken,
+    PaymentProvider,
+    PaymentProviderUnavailable,
+)
 
 log = structlog.get_logger(__name__)
 
@@ -84,10 +90,6 @@ async def _give_back(db: AsyncSession, order: Order, now: datetime) -> None:
     await gift_card_ledger.release(db, order.id, now)
 
 
-# Not paid yet, so checkout may replace them. An order further along (in review, paid) can't be.
-_REPLACEABLE = ("pending_payment", "requires_action")
-
-
 async def lock_cart_and_order(
     db: AsyncSession, order_id: uuid.UUID, user_id: uuid.UUID | None = None
 ) -> Order | None:
@@ -133,46 +135,77 @@ async def cancel_unpaid_order(
         )
         if order is None:
             return
-        if order.status not in _REPLACEABLE:
+        if order.status not in ORDER_UNPAID_STATUSES:
             raise ApiError(
                 409, "order_in_progress", "This cart is already being paid for. Check your orders."
             )
-        payment = await db.scalar(
-            select(Payment)
-            .where(Payment.order_id == order.id)
-            .execution_options(populate_existing=True)
-        )
-        if payment is None or payment.status not in ("pending", "requires_action"):
-            order.status = "canceled"
-            await _give_back(db, order, now)
+        payment = await _open_payment(db, order)
+        if payment is None:
+            await _cancel(db, order, now)
             return  # nothing on the provider's side: the caller's transaction decides
 
-        if payment.provider != provider.name:
-            # Local dev switched providers (make e2e-up uses the fake): a fake payment never
-            # moved money, and the real provider can't look it up.
-            log.warning("payment_from_other_provider", payment_id=str(payment.id))
-            outcome = "canceled"
-        else:
-            with provider_errors():
-                outcome = await provider.cancel(provider_payment_id=payment.provider_payment_id)
+        with provider_errors():
+            outcome = await _cancel_with_payment(db, provider, order, payment, now)
+        await db.commit()
         if outcome == "succeeded":
-            payment.status = "succeeded"
-            payment.captured_at = now
-            await settle(db, order, "paid", now)
-            await db.commit()
             raise ApiError(
                 409,
                 "order_paid",
                 "Your earlier payment went through, so we didn't charge you again."
                 " Your confirmation email is on its way.",
             )
-        payment.status = "canceled"
-        order.status = "canceled"
-        await _give_back(db, order, now)
-        await db.commit()
         # The commit ended the cart lock. Take it again and look once more: another checkout
         # may have created an order in between.
         await db.execute(select(Cart.id).where(Cart.id == cart_id).with_for_update())
+
+
+async def end_unpaid_order(
+    db: AsyncSession, provider: PaymentProvider, order: Order, now: datetime
+) -> CancelOutcome:
+    """End a locked order that isn't paid yet: canceled, or paid if its payment turns out to have
+    gone through. Doesn't commit. The provider's exceptions are the caller's to handle."""
+    payment = await _open_payment(db, order)
+    if payment is None:
+        await _cancel(db, order, now)
+        return "canceled"
+    return await _cancel_with_payment(db, provider, order, payment, now)
+
+
+async def _open_payment(db: AsyncSession, order: Order) -> Payment | None:
+    """The order's payment, if it exists on the provider's side and may still be charged."""
+    payment: Payment | None = await db.scalar(
+        select(Payment)
+        .where(Payment.order_id == order.id, Payment.status.in_(("pending", "requires_action")))
+        .execution_options(populate_existing=True)
+    )
+    return payment
+
+
+async def _cancel_with_payment(
+    db: AsyncSession, provider: PaymentProvider, order: Order, payment: Payment, now: datetime
+) -> CancelOutcome:
+    """Cancel the payment on the provider's side, then the order. The provider decides which it
+    was (ADR-0017): one that already went through can't be canceled, so its order is paid."""
+    outcome: CancelOutcome
+    if payment.provider != provider.name:
+        # Local dev switched providers (make e2e-up uses the fake): a fake payment never
+        # moved money, and the real provider can't look it up.
+        log.warning("payment_from_other_provider", payment_id=str(payment.id))
+        outcome = "canceled"
+    else:
+        outcome = await provider.cancel(provider_payment_id=payment.provider_payment_id)
+    payment.status = outcome
+    if outcome == "succeeded":
+        payment.captured_at = now
+        await settle(db, order, "paid", now)
+    else:
+        await _cancel(db, order, now)
+    return outcome
+
+
+async def _cancel(db: AsyncSession, order: Order, now: datetime) -> None:
+    order.status = "canceled"
+    await _give_back(db, order, now)
 
 
 @contextlib.contextmanager

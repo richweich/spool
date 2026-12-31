@@ -683,8 +683,11 @@ describe("CheckoutView", () => {
         expect(server.to(`/api/orders/${ORDER_ID}`)).toHaveLength(polls); // polling stopped
       });
 
-      it("offers checkout again when the bank declines", async () => {
-        await payWith3ds(["declined"]);
+      it.each([
+        ["the bank declines", "declined"],
+        ["the store has ended the unpaid order", "canceled"],
+      ])("offers checkout again when %s", async (_, status) => {
+        await payWith3ds([status]);
         await vi.advanceTimersByTimeAsync(POLL_EVERY_MS);
 
         expect(

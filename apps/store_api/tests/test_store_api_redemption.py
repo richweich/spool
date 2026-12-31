@@ -12,6 +12,7 @@ from conftest import LAMP, Sql
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
+from test_store_api_abandoned import HOUR, outcomes, sweep
 from test_store_api_auth import csrf_headers, signup
 from test_store_api_checkout import save_address
 from test_store_api_emails import FakeMailer, body, send_emails
@@ -430,6 +431,21 @@ def test_a_card_not_sent_yet_has_no_code_to_use(shop: TestClient, sql: Sql) -> N
     assert sql("SELECT status, code_hash FROM gift_cards") == [("scheduled", None)]
 
 
+def test_an_abandoned_order_gives_the_money_back_once(
+    sam: TestClient, address: str, code: str, card_id: uuid.UUID, db_settings: Settings
+) -> None:
+    # The $50 card leaves $8 of the order for a payment card, whose bank asks for 3D Secure.
+    order = checkout(sam, address, code).json()
+    assert pay(sam, order["id"], "fake_3ds").json()["status"] == "requires_action"
+    assert balance(db_settings, card_id) == 5000 - order["gift_card_cents"]
+
+    assert outcomes(sweep(db_settings, provider(sam), FRIDAY + HOUR)) == ["canceled"]
+    assert balance(db_settings, card_id) == 5000
+
+    assert sweep(db_settings, provider(sam), FRIDAY + 2 * HOUR) == []
+    assert balance(db_settings, card_id) == 5000
+
+
 def test_two_replaced_orders_sharing_a_card_dont_deadlock(
     sam: TestClient, card_id: uuid.UUID, sql: Sql, db_settings: Settings
 ) -> None:
@@ -441,7 +457,7 @@ def test_two_replaced_orders_sharing_a_card_dont_deadlock(
     old, new = uuid.uuid4(), uuid.uuid4()
     columns = (
         "user_id, cart_id, subtotal_cents, shipping_cents, discount_cents, gift_card_cents,"
-        " total_cents, card_amount_cents, currency, promo_code, device_id, created_at"
+        " total_cents, card_amount_cents, currency, promo_code, device_id, created_at, pay_by"
     )
     for copy in (old, new):
         sql(
