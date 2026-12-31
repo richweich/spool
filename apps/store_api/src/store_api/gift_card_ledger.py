@@ -79,6 +79,16 @@ async def reserve(
     db.add(_entry(gift_card_id, order_id, "reserve", -amount_cents, now))
 
 
+async def held_cents(db: AsyncSession, gift_card_id: uuid.UUID) -> int:
+    """What unpaid orders hold of the card: not spent, but not free either."""
+    total = await db.scalar(
+        select(func.coalesce(func.sum(GiftCardEntry.amount_cents), 0)).where(
+            GiftCardEntry.gift_card_id == gift_card_id, GiftCardEntry.kind.in_(_HOLDS)
+        )
+    )
+    return -int(total or 0)
+
+
 async def held_for_cart(db: AsyncSession, gift_card_id: uuid.UUID, cart_id: uuid.UUID) -> int:
     """What this cart's own orders hold of the card. Checking out again replaces an unpaid order
     and frees its hold, so for that customer this money is still there to use."""

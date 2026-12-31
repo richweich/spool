@@ -42,7 +42,7 @@ stripe-listen: ## Forward Stripe sandbox events to the local store-api (leave it
 # Shell variables beat .env, so this works whatever .env says. `make up PROFILE=store` goes back.
 e2e-up: .env ## Start the store for end-to-end tests (fake payments, per-IP limits raised)
 	STORE_PAYMENT_PROVIDER=fake STORE_SIGNUPS_PER_IP=1000 STORE_PAY_ATTEMPTS_PER_IP=1000 \
-		STORE_GIFT_CARD_FAILURES_PER_IP=1000 \
+		STORE_GIFT_CARD_FAILURES_PER_IP=1000 STORE_GIFT_CARD_CHECKS_PER_IP=1000 \
 		$(MAKE) up PROFILE=store
 
 e2e: ## Playwright end-to-end tests against the running store (start it with `make e2e-up`)

@@ -296,8 +296,8 @@ export interface paths {
          * @description What the cart costs shipped to one of the user's addresses, without creating an order.
          *
          *     The browser never adds up prices: it shows these numbers, and checkout recomputes them the
-         *     same way, so a stale page can't decide what gets charged. POST because the body will grow
-         *     (S3 shipments), not because anything changes; nothing is written.
+         *     same way, so a stale page can't decide what gets charged. POST because the body has a gift
+         *     card code in it, which must not end up in a URL; nothing about the cart changes.
          */
         post: operations["quote_api_cart_quote_post"];
         delete?: never;
@@ -324,6 +324,26 @@ export interface paths {
          *     paid. If the one it replaces turns out to be paid already, checkout says so instead (409).
          */
         post: operations["checkout_api_cart_checkout_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/gift-cards/balance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Balance
+         * @description What a gift card is worth now. A wrong code gets the same answer as at checkout.
+         */
+        post: operations["balance_api_gift_cards_balance_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -543,6 +563,11 @@ export interface components {
             /** Percent Off */
             percent_off: number;
         };
+        /** BalanceRequest */
+        BalanceRequest: {
+            /** Code */
+            code: string;
+        };
         /** CartLine */
         CartLine: {
             /**
@@ -659,6 +684,15 @@ export interface components {
              * @default false
              */
             hide_prices: boolean;
+        };
+        /** GiftCardBalance */
+        GiftCardBalance: {
+            /** Code Last4 */
+            code_last4: string;
+            /** Balance Cents */
+            balance_cents: number;
+            /** Held Cents */
+            held_cents: number;
         };
         /**
          * GiftCardDelivery
@@ -1912,6 +1946,59 @@ export interface operations {
             };
             /** @description Service Unavailable */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    balance_api_gift_cards_balance_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: {
+                spool_session?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BalanceRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GiftCardBalance"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationErrorResponse"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -133,7 +133,7 @@ enumeration attacks, why fraudsters love gift cards.
   - [x] The code field on the checkout page, and no card form when nothing is left to pay
 - [ ] End abandoned unpaid orders after a while (worker): an unfinished 3D Secure keeps gift card
       money and promo uses held (found while building ADR-0023)
-- [ ] Balance check with strict rate limits; failed lookups recorded
+- [x] Balance check with strict rate limits; failed lookups recorded (`gift_cards_api.py`, page `/gift-cards`; every check counts, right code or not; the Kafka event comes with S5)
 - [ ] Admin void; void unspent balance on dispute
 - [ ] Resend a lost gift card email: a new code that retires the old one (nobody can look a code up, ADR-0021)
 - [x] (you, by hand) Write the reservation logic with a row lock, and a test that redeems the

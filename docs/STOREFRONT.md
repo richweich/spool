@@ -314,6 +314,7 @@ dates all use it too.
 | `shipments` | id, order_id, recipient_name, address (snapshot), address_hash, country, shipping_cents, kind (`parcel`/`flowers`), delivery_date (flowers only), is_gift, gift_message, hide_prices, status, next_move_at, shipped_at, delivered_at | Up to two per order (ADR-0019). `next_move_at` is the worker's queue. Items reach their shipment by a composite FK, so a shipment always belongs to the item's own order |
 | `gift_cards` | id, order_id, initial_cents, status (`pending`/`scheduled`/`issued`/`canceled`), recipient_email, sender_name, message, send_at, issued_at, code_hash, code_last4 | One row per card. No code until its email is sent, then only the hash (ADR-0021). No balance column: it is the sum of the ledger |
 | `gift_card_ledger` | id, gift_card_id, order_id, kind (`issue`/`reserve`/`release`/`spend`/`void`), amount_cents (signed), at | Balance = sum of the entries. Append-only, enforced by a trigger. A paid order releases its hold and spends the same amount in one transaction |
+| `gift_card_lookups` | id, event_time, source (`balance`/`checkout`), gift_card_id (null: wrong code), user_id, device_id, ip | Every balance check, and wrong codes at checkout. What was typed isn't stored; 429s not recorded |
 | `payments` | id, order_id (unique), provider, provider_payment_id, status, amount_cents, currency, card_brand, card_country, card_funding, card_fingerprint_hash, decline_code, created_at, captured_at | No card numbers, ever. One per order: a declined order is never retried, the customer checks out again (ADR-0011). Fingerprint stored as a keyed hash. `decline_code` is never shown to the customer |
 | `risk_decisions` | order_id, decision, score, rules_fired, reasons, model_version, latency_ms, fallback_used | What PayGuard returned |
 | `reviews` | order_id, status, assigned_to, decided_by, decision, note, decided_at | Review queue |
@@ -404,7 +405,7 @@ the submitted values.
 |---|---|---|
 | POST | `/orders/{id}/pay` | `{confirmation_token?}` (none when a gift card covers it all) + `Idempotency-Key` → `paid` / `in_review` / `declined` / `requires_action` |
 | GET | `/orders`, `/orders/{id}` | With shipments and tracking status |
-| POST | `/gift-cards/balance` | `{code}` → balance. **Strict rate limit** per IP and device; failed lookups are an event |
+| POST | `/gift-cards/balance` | `{code}` → `{code_last4, balance_cents, held_cents}`; no login needed. **Every check counts** per device and IP (10 and 30 per hour), right code or not; wrong codes also count together with those at checkout |
 | GET | `/gift-cards/sent` | Cards I bought and their status |
 
 **Admin** (role `admin`)

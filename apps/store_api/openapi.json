@@ -1135,7 +1135,7 @@
           "cart"
         ],
         "summary": "Quote",
-        "description": "What the cart costs shipped to one of the user's addresses, without creating an order.\n\nThe browser never adds up prices: it shows these numbers, and checkout recomputes them the\nsame way, so a stale page can't decide what gets charged. POST because the body will grow\n(S3 shipments), not because anything changes; nothing is written.",
+        "description": "What the cart costs shipped to one of the user's addresses, without creating an order.\n\nThe browser never adds up prices: it shows these numbers, and checkout recomputes them the\nsame way, so a stale page can't decide what gets charged. POST because the body has a gift\ncard code in it, which must not end up in a URL; nothing about the cart changes.",
         "operationId": "quote_api_cart_quote_post",
         "parameters": [
           {
@@ -1345,6 +1345,86 @@
               }
             },
             "description": "Service Unavailable"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/gift-cards/balance": {
+      "post": {
+        "tags": [
+          "gift cards"
+        ],
+        "summary": "Balance",
+        "description": "What a gift card is worth now. A wrong code gets the same answer as at checkout.",
+        "operationId": "balance_api_gift_cards_balance_post",
+        "parameters": [
+          {
+            "name": "spool_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Spool Session"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BalanceRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GiftCardBalance"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
           },
           "422": {
             "description": "Validation Error",
@@ -2078,6 +2158,21 @@
         ],
         "title": "AppliedPromo"
       },
+      "BalanceRequest": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Code"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code"
+        ],
+        "title": "BalanceRequest"
+      },
       "CartLine": {
         "properties": {
           "id": {
@@ -2414,6 +2509,29 @@
         "type": "object",
         "title": "Gift",
         "description": "Sent to someone else: the address is theirs (saved in the buyer's address book, so a\npartner abroad is picked again next time), with a card and a packing slip without prices."
+      },
+      "GiftCardBalance": {
+        "properties": {
+          "code_last4": {
+            "type": "string",
+            "title": "Code Last4"
+          },
+          "balance_cents": {
+            "type": "integer",
+            "title": "Balance Cents"
+          },
+          "held_cents": {
+            "type": "integer",
+            "title": "Held Cents"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code_last4",
+          "balance_cents",
+          "held_cents"
+        ],
+        "title": "GiftCardBalance"
       },
       "GiftCardDelivery": {
         "properties": {

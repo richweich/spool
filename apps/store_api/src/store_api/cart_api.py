@@ -579,8 +579,8 @@ async def quote(
     """What the cart costs shipped to one of the user's addresses, without creating an order.
 
     The browser never adds up prices: it shows these numbers, and checkout recomputes them the
-    same way, so a stale page can't decide what gets charged. POST because the body will grow
-    (S3 shipments), not because anything changes; nothing is written.
+    same way, so a stale page can't decide what gets charged. POST because the body has a gift
+    card code in it, which must not end up in a URL; nothing about the cart changes.
     """
     now = clock.now()
     address = await find_address(db, body.address_id, user)
@@ -601,7 +601,7 @@ async def quote(
     total = cart.items_total_cents + shipping
     applied = None
     if body.gift_card_code is not None:
-        card = await find_card(request, db, user.id, body.gift_card_code)
+        card = await find_card(request, db, clock, user, body.gift_card_code, "checkout")
         applied = await apply_card(
             db,
             card,
