@@ -648,6 +648,9 @@ class GiftCard(Base):
             "(status IN ('pending', 'scheduled', 'canceled')) = (code_hash IS NULL)",
             name="gift_cards_code_only_once_issued",
         ),
+        CheckConstraint(
+            "voided_at IS NULL OR status = 'issued'", name="gift_cards_voided_after_issue"
+        ),
         UniqueConstraint("code_hash", name="gift_cards_code_hash_key"),
         Index("gift_cards_order_id_idx", "order_id"),
     )
@@ -664,6 +667,9 @@ class GiftCard(Base):
     issued_at: Mapped[datetime | None]
     code_hash: Mapped[str | None] = mapped_column(String(64))
     code_last4: Mapped[str | None] = mapped_column(String(4))  # to tell cards apart on a page
+    # Taken back (ADR-0024). Orders that hold money on the card may still be paid; what they give
+    # back instead is voided too.
+    voided_at: Mapped[datetime | None]
 
 
 GIFT_CARD_ENTRY_KINDS = ("issue", "reserve", "release", "spend", "void")

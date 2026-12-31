@@ -516,7 +516,7 @@ export interface paths {
         /**
          * Void Gift Card
          * @description Take back what is left on a card, or stop one that wasn't sent yet. What was already spent
-         *     stays spent.
+         *     stays spent, and money held by an unpaid order is only taken once that order ends unpaid.
          */
         post: operations["void_gift_card_api_admin_gift_cards__gift_card_id__void_post"];
         delete?: never;
@@ -623,6 +623,8 @@ export interface components {
             created_at: string;
             /** Issued At */
             issued_at: string | null;
+            /** Voided At */
+            voided_at: string | null;
         };
         /** AppliedGiftCard */
         AppliedGiftCard: {

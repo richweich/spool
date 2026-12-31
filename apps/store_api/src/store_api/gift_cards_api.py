@@ -58,5 +58,6 @@ async def balance(
     return GiftCardBalance(
         code_last4=card.code_last4 or "",
         balance_cents=await balance_cents(db, card.id),
-        held_cents=await held_cents(db, card.id),
+        # Not on a voided card: there it never comes back.
+        held_cents=0 if card.voided_at else await held_cents(db, card.id),
     )

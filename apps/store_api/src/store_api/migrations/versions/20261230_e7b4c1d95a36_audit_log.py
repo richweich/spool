@@ -1,4 +1,4 @@
-"""audit_log: what admins did; emails that no longer have to go out are canceled (S4)
+"""audit_log: what admins did; voided gift cards; emails that no longer go out (S4)
 
 Revision ID: e7b4c1d95a36
 Revises: d5e8a2c47b19
@@ -40,6 +40,10 @@ def upgrade() -> None:
         "CREATE TRIGGER audit_log_append_only BEFORE UPDATE OR DELETE ON audit_log"
         " FOR EACH ROW EXECUTE FUNCTION audit_log_append_only()"
     )
+    op.add_column("gift_cards", sa.Column("voided_at", sa.DateTime(timezone=True)))
+    op.create_check_constraint(
+        "gift_cards_voided_after_issue", "gift_cards", "voided_at IS NULL OR status = 'issued'"
+    )
     op.drop_constraint("emails_status_valid", "emails", type_="check")
     op.create_check_constraint(
         "emails_status_valid", "emails", "status IN ('pending', 'sent', 'failed', 'canceled')"
@@ -52,5 +56,7 @@ def downgrade() -> None:
     op.create_check_constraint(
         "emails_status_valid", "emails", "status IN ('pending', 'sent', 'failed')"
     )
+    op.drop_constraint("gift_cards_voided_after_issue", "gift_cards", type_="check")
+    op.drop_column("gift_cards", "voided_at")
     op.drop_table("audit_log")
     op.execute("DROP FUNCTION audit_log_append_only()")

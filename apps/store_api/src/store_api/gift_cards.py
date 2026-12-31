@@ -18,7 +18,7 @@ from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from store_api.gift_card_ledger import lock_card, open_account, void_balance
+from store_api.gift_card_ledger import balance_cents, held_cents, lock_card, open_account, take_back
 from store_api.hashing import sha256_hex
 from store_api.models import Email, GiftCard
 
@@ -100,21 +100,34 @@ async def cancel(db: AsyncSession, order_id: uuid.UUID) -> None:
     )
 
 
+class NothingToVoid(Exception):
+    """The card is spent, voided or canceled already, or its order isn't paid."""
+
+
 async def void(
     db: AsyncSession, gift_card_id: uuid.UUID, now: datetime
 ) -> tuple[GiftCard, int] | None:
     """Take back what is left of a card, and how much that was. One that wasn't sent yet is
     canceled, and the worker drops its email. None if there is no such card. Doesn't commit.
 
+    Money held by an unpaid order is left alone (ADR-0024): the order may still be paid. If it
+    isn't, `gift_card_ledger.release` voids that money too.
+
     The worker locks the card while it sends the code, so a void either comes first (nothing is
     sent) or waits for the email and takes the money of the card that just went out."""
-    card = await lock_card(db, gift_card_id)
+    card = await lock_card(db, gift_card_id, to_void=True)
     if card is None:
         return None
     if card.status == "scheduled":
         card.status = "canceled"
         return card, card.initial_cents
-    return card, await void_balance(db, card, now)
+    balance = await balance_cents(db, card.id)
+    if card.voided_at or (balance == 0 and await held_cents(db, card.id) == 0):
+        raise NothingToVoid
+    card.voided_at = now
+    if balance > 0:
+        take_back(db, card.id, balance, now)
+    return card, balance
 
 
 def issue(db: AsyncSession, card: GiftCard, code: str, now: datetime) -> None:

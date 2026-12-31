@@ -22,7 +22,7 @@ from store_api.clock import Clock, get_clock
 from store_api.db import get_db
 from store_api.errors import ApiError, ErrorResponse
 from store_api.gift_card_ledger import balance_cents, held_cents
-from store_api.gift_cards import void
+from store_api.gift_cards import NothingToVoid, void
 from store_api.models import AUDIT_NOTE_MAX, AuditLogEntry, GiftCard
 
 router = APIRouter(
@@ -50,6 +50,7 @@ class AdminGiftCard(BaseModel):
     held_cents: int  # reserved by orders that aren't paid yet
     created_at: datetime
     issued_at: datetime | None
+    voided_at: datetime | None
 
 
 class VoidRequest(BaseModel):
@@ -60,6 +61,7 @@ class VoidRequest(BaseModel):
 
 
 class VoidedGiftCard(BaseModel):
+    # Now. What `gift_card.held_cents` says is voided later, unless those orders are paid.
     voided_cents: int
     gift_card: AdminGiftCard
 
@@ -77,6 +79,7 @@ async def _shown(db: AsyncSession, card: GiftCard) -> AdminGiftCard:
             "held_cents": await held_cents(db, card.id),
             "created_at": card.created_at,
             "issued_at": card.issued_at,
+            "voided_at": card.voided_at,
         }
     )
 
@@ -105,14 +108,17 @@ async def void_gift_card(
     gift_card_id: uuid.UUID, body: VoidRequest, db: Db, clock: ClockDep, admin: AdminUser
 ) -> VoidedGiftCard:
     """Take back what is left on a card, or stop one that wasn't sent yet. What was already spent
-    stays spent."""
+    stays spent, and money held by an unpaid order is only taken once that order ends unpaid."""
     now = clock.now()
-    voided = await void(db, gift_card_id, now)
+    try:
+        voided = await void(db, gift_card_id, now)
+    except NothingToVoid:
+        raise ApiError(
+            409, "nothing_to_void", "There's nothing on this gift card to take back."
+        ) from None
     if voided is None:
         raise ApiError(404, "gift_card_not_found", "There's no such gift card.")
     card, cents = voided
-    if cents == 0:
-        raise ApiError(409, "nothing_to_void", "There's nothing on this gift card to take back.")
     db.add(
         AuditLogEntry(
             at=now, actor_id=admin.id, action="gift_card.void", target_id=card.id, note=body.note

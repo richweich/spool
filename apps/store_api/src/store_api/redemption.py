@@ -102,7 +102,9 @@ async def apply_card(
         raise ApiError(400, "gift_card_not_usable", "A gift card can't pay for other gift cards.")
     # An unpaid order of this same cart may hold the money: a "Place order" whose payment got no
     # answer. Checkout replaces that order, so its hold is still this customer's to use.
-    available = await balance_cents(db, card.id) + await held_for_cart(db, card.id, cart_id)
+    # On a voided card it isn't: once released, it is voided too.
+    held = 0 if card.voided_at else await held_for_cart(db, card.id, cart_id)
+    available = await balance_cents(db, card.id) + held
     if available <= 0:
         raise ApiError(400, "gift_card_empty", "There's no money left on this gift card.")
     amount = min(available, payable_cents)

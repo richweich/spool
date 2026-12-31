@@ -48,7 +48,9 @@ def open_account(db: AsyncSession, card: GiftCard, now: datetime) -> None:
     )
 
 
-async def lock_card(db: AsyncSession, gift_card_id: uuid.UUID) -> GiftCard | None:
+async def lock_card(
+    db: AsyncSession, gift_card_id: uuid.UUID, *, to_void: bool = False
+) -> GiftCard | None:
     """The card as it is now, locked until the transaction ends. Whoever takes money off a card,
     or changes its status, does this before reading.
 
@@ -56,11 +58,15 @@ async def lock_card(db: AsyncSession, gift_card_id: uuid.UUID) -> GiftCard | Non
     but not for a transaction that only added an entry (whose foreign key check shares the
     card's row). With a plain FOR UPDATE, two checkouts that each release an old hold on this
     card and then reserve would wait for each other: a deadlock.
+
+    `to_void` is that FOR UPDATE: a void must wait for a `release` that isn't committed yet, and
+    hold off the next one until it can see that the card is voided. It can't cause that deadlock:
+    a void locks one card and waits for nothing while it holds it.
     """
     card: GiftCard | None = await db.scalar(
         select(GiftCard)
         .where(GiftCard.id == gift_card_id)
-        .with_for_update(key_share=True)
+        .with_for_update(key_share=not to_void)
         .execution_options(populate_existing=True)
     )
     return card
@@ -90,12 +96,9 @@ async def reserve(
     db.add(_entry(gift_card_id, order_id, "reserve", -amount_cents, now))
 
 
-async def void_balance(db: AsyncSession, card: GiftCard, now: datetime) -> int:
-    """Take back what a locked card can still pay for. Returns how much. Doesn't commit."""
-    balance = await balance_cents(db, card.id)
-    if balance > 0:
-        db.add(GiftCardEntry(gift_card_id=card.id, kind="void", amount_cents=-balance, at=now))
-    return balance
+def take_back(db: AsyncSession, gift_card_id: uuid.UUID, cents: int, now: datetime) -> None:
+    """The entry for money that is gone for its holder without buying anything. Doesn't commit."""
+    db.add(GiftCardEntry(gift_card_id=gift_card_id, kind="void", amount_cents=-cents, at=now))
 
 
 async def held_cents(db: AsyncSession, gift_card_id: uuid.UUID) -> int:
@@ -124,12 +127,18 @@ async def held_for_cart(db: AsyncSession, gift_card_id: uuid.UUID, cart_id: uuid
 
 
 async def release(db: AsyncSession, order_id: uuid.UUID, now: datetime) -> None:
-    """The order won't happen: give back what it held. Doesn't commit.
+    """The order won't happen: give back what it held. If the card was voided in the meantime,
+    that money is voided as well (ADR-0024). Doesn't commit.
 
     The caller holds the order's lock, so an order's hold ends once. Nothing left to end is fine:
     most orders use no gift card."""
     for card_id, cents in await _held_by_order(db, order_id):
         db.add(_entry(card_id, order_id, "release", cents, now))
+        # Write first, then look: the entry's foreign key check shares the card's row, which
+        # waits for a void in progress. Looking first could miss it.
+        await db.flush()
+        if await db.scalar(select(GiftCard.voided_at).where(GiftCard.id == card_id)):
+            take_back(db, card_id, cents, now)
 
 
 async def spend(db: AsyncSession, order_id: uuid.UUID, now: datetime) -> None:
