@@ -62,8 +62,9 @@ Personal context and how we work together (background, coaching rules) live outs
 - Local first: everything runs on `docker compose`, then `kind`, before AWS.
 
 ## Safety and cost
-Once `.claude/settings.json` is installed (Phase 0), Claude Code asks before `terraform`, `aws`,
-`eksctl`, and `git push` commands and can't read `.env`. The rules below apply either way.
+`.claude/settings.json` makes Claude Code ask before `terraform`, `aws`, `eksctl`, force-push and
+`git reset --hard` commands, and it can't read `.env`. The rules below apply either way.
+- Commits, pushes to a branch, PRs and squash-merging my own PRs once CI is green: no need to ask.
 - Never commit secrets. `.env` is gitignored. CI reaches AWS through GitHub OIDC, never stored keys.
 - **Stripe: sandbox keys only** (`sk_test_`/`pk_test_`). Refuse to use a live key. Card data must
   never touch our servers or logs; only Stripe's Payment Element handles it.

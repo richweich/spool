@@ -4,8 +4,12 @@
       "Bash(terraform *)",
       "Bash(eksctl *)",
       "Bash(aws *)",
-      "Bash(git push *)",
-      "Bash(git push)"
+      "Bash(git push --force*)",
+      "Bash(git push -f*)",
+      "Bash(git push * --force*)",
+      "Bash(git push * -f*)",
+      "Bash(git push * +*)",
+      "Bash(git reset --hard*)"
     ],
     "deny": [
       "Read(./.env)"
