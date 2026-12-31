@@ -3,23 +3,24 @@
 Kept short on purpose: this file is loaded into every Claude Code session. Claude updates it at the
 end of each session. History lives in git, not here.
 
-**Current phase:** S4 - Gift cards is **finished** (every box ticked). S5 - Events is next.
+**Current phase:** S5 - Events. Kafka runs in Compose; nothing publishes to it yet. S4 is finished.
 **Next milestone:** M0 - the Spool gift store working end to end with rules-based fraud review
 and a simulator (end of Phase S7), then the M0 catch-up review.
 
-## Last session (2026-12-30/31: #88 and #90 to #94 merged, S4 done)
-- Balance check (#88). The worker ends abandoned unpaid orders after an hour (#90).
-- Drill: ten shoppers, one $50 code (#91). Without the row lock the card went to -$450.
-- Admin void (#92, ADR-0024): I picked "mark the card, void what comes back later". First admin
-  endpoints: role check on the router, append-only `audit_log`, `make admin EMAIL=...`.
-- A real dispute voids the gift cards an order bought and stops unsent boxes (#93). Bank
-  inquiries change nothing.
-- Resend a lost gift card: new code, original address only (#94).
+## Last session (2026-12-31: S4 finished, S5 started)
+- S4: abandoned orders (#90), crowd drill (#91), admin void (#92, ADR-0024), disputes void gift
+  cards (#93), resend a lost gift card (#94).
+- S5: Kafka 4.4.0 and the topic `store.events` (#97), `make up PROFILE=stream`. Messages get their
+  arrival time: with Kafka's default, 300-day-old test events were deleted within 3 minutes.
+- Claude commits, pushes and squash-merges on green CI without asking, and goes on to the next
+  task until a design decision, a `(you)` task or "session end" (#96).
 
 ## Next up
-- **Start S5** with the concept briefing: dual-write problem, transactional outbox, at-least-once,
-  schema versioning. Then the first task: Kafka in Compose and the topic `store.events`.
-  Check the current docs for the pinned `apache/kafka` image first.
+- **S5 concept briefing first** (not given yet): dual-write problem, transactional outbox,
+  at-least-once delivery, schema versioning.
+- Then the event schemas (`src/payguard/common/schemas.py`, STOREFRONT.md section 9) and the
+  `outbox_events` table, written in the same transaction as the change.
+- Then my part: the relay loop, by hand. Kafka joins the `store` profile with it.
 
 ## In progress / half-done
 - Nothing. Compose stopped, Docker Desktop running. My local DB is at `main`'s migration
@@ -38,6 +39,7 @@ and a simulator (end of Phase S7), then the M0 catch-up review.
 ## Open questions and blockers
 - Refunds aren't handled: a refund at Stripe leaves its gift cards working (S6 box added).
 - Running the store myself: `make up PROFILE=store`, `make stripe-listen` for 3DS, `make down`.
+  Database: pgAdmin or `psql` on `localhost:5432`, database and user `store`.
 - Docker Desktop sometimes comes back "manually paused"; `docker desktop restart` clears it.
 - `~/.claude/spool-about-me.md` and `spool-how-we-work.md` are outside git: back them up.
 
