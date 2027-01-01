@@ -7,6 +7,7 @@ for a 3D Secure attempt.
 """
 
 import asyncio
+import uuid
 from typing import Any
 
 import pytest
@@ -181,14 +182,17 @@ def test_a_lost_answer_then_the_same_card_charges_once(customer: TestClient, ord
     assert provider(customer).confirm_calls == 1
 
 
-def test_a_lost_answer_on_3d_secure_lets_another_card_replace_it(
+def test_a_lost_answer_on_3d_secure_resumes_that_attempt(
     customer: TestClient, order_id: str, sql: Sql
 ) -> None:
-    # Like Stripe: an unfinished 3D Secure attempt is replaced by the new card. The first card
-    # was never charged (3D Secure didn't finish), so this is still one charge.
+    # Like Stripe when the confirm sets capture_method: the unfinished 3D Secure attempt is
+    # reported, not replaced by the new card. The customer finishes that card's 3D Secure; the
+    # new card is never charged.
     assert pay(customer, order_id, "fake_3ds_lost_answer").status_code == 503
-    assert pay(customer, order_id, "fake_visa").json()["status"] == "paid"
-    assert sql("SELECT status, card_country FROM payments") == [("succeeded", "US")]
+    response = pay(customer, order_id, "fake_visa").json()
+    assert (response["status"], bool(response["client_secret"])) == ("requires_action", True)
+    assert sql("SELECT status FROM payments") == [("requires_action",)]
+    assert provider(customer).confirm_calls == 1
 
 
 def test_an_unknown_token_asks_for_the_card_again(customer: TestClient, order_id: str) -> None:
@@ -376,3 +380,36 @@ def test_a_fake_card_with_a_suffix_is_a_card_of_its_own(
         with pytest.raises(InvalidPaymentToken):
             asyncio.run(fake.card_preview(bad))
     assert pay(customer, order_id, card="fake_visa.a1b2c3d4").json()["status"] == "paid"
+
+
+def test_the_fake_holds_money_with_manual_capture_and_takes_it_once() -> None:
+    fake = FakeProvider()
+
+    async def hold(card: str = "fake_visa") -> tuple[str, Any]:
+        payment_id = await fake.create_payment(
+            amount_cents=5000, currency="USD", order_id=uuid.uuid4(), idempotency_key=card
+        )
+        result = await fake.confirm(
+            provider_payment_id=payment_id, confirmation_token=card, capture="manual"
+        )
+        return payment_id, result
+
+    payment_id, result = asyncio.run(hold())
+    assert result.status == "authorized"
+    again = asyncio.run(fake.confirm(provider_payment_id=payment_id, confirmation_token="fake_3ds"))
+    assert (again.status, again.earlier_attempt) == ("authorized", True)  # never charged twice
+    assert asyncio.run(fake.capture(provider_payment_id=payment_id)) == "succeeded"
+    assert asyncio.run(fake.capture(provider_payment_id=payment_id)) == "succeeded"
+    assert fake.capture_calls == 1
+
+    released, _ = asyncio.run(hold("fake_visa.b"))
+    assert asyncio.run(fake.cancel(provider_payment_id=released)) == "canceled"  # hold released
+
+    expired, _ = asyncio.run(hold("fake_visa.c"))
+    fake.expire_hold(expired)
+    assert asyncio.run(fake.capture(provider_payment_id=expired)) == "canceled"
+
+    bank, result = asyncio.run(hold("fake_3ds"))
+    assert result.status == "requires_action"
+    fake.finish_3d_secure(bank)
+    assert asyncio.run(fake.capture(provider_payment_id=bank)) == "succeeded"

@@ -139,17 +139,19 @@ def test_after_a_success_another_card_is_not_charged() -> None:
     assert received == 4500  # charged once
 
 
-def test_while_3d_secure_waits_another_card_replaces_it() -> None:
-    # Stripe lets a new card replace an unfinished 3D Secure attempt (checked 2026-12-26): the
-    # new card is charged, the abandoned one never is. One charge either way.
+def test_while_3d_secure_waits_another_card_gets_the_waiting_attempt() -> None:
+    # A confirm that sets capture_method can't replace an unfinished 3D Secure attempt (checked
+    # 2027-01-01; without capture_method Stripe lets the new card replace it): the waiting
+    # attempt is reported, and the new card is never charged.
     async def run() -> tuple[list[PaymentResult], int]:
         results = await _pay("pm_card_threeDSecure2Required", "pm_card_visa")
         return results, await _received(results[0].provider_payment_id)
 
     [waiting, retry], received = asyncio.run(run())
     assert waiting.status == "requires_action"
-    assert (retry.status, retry.earlier_attempt) == ("succeeded", False)
-    assert received == 4500
+    assert (retry.status, retry.earlier_attempt) == ("requires_action", True)
+    assert retry.client_secret == waiting.client_secret
+    assert received == 0
 
 
 def test_an_unknown_token_is_invalid() -> None:
@@ -227,3 +229,39 @@ def test_dispute_events_look_like_the_worker_expects(card: str, is_dispute: bool
     assert dispute["payment_intent"] == payment_id
     assert dispute["status"] == ("needs_response" if is_dispute else "warning_needs_response")
     assert (dispute["status"] in DISPUTED) is is_dispute
+
+
+def test_manual_capture_holds_then_takes_the_money_once() -> None:
+    async def run() -> tuple[PaymentResult, int, str, str, int]:
+        provider = _provider()
+        payment_id = await _new_payment(provider)
+        held = await provider.confirm(
+            provider_payment_id=payment_id,
+            confirmation_token=await _token("pm_card_visa"),
+            capture="manual",
+        )
+        before = await _received(payment_id)
+        first = await provider.capture(provider_payment_id=payment_id)
+        again = await provider.capture(provider_payment_id=payment_id)  # a lost answer, retried
+        return held, before, first, again, await _received(payment_id)
+
+    held, before, first, again, after = asyncio.run(run())
+    assert held.status == "authorized"
+    assert (before, first, again, after) == (0, "succeeded", "succeeded", 4500)
+
+
+def test_canceling_a_hold_releases_it_and_it_cant_be_captured() -> None:
+    async def run() -> tuple[str, str]:
+        provider = _provider()
+        payment_id = await _new_payment(provider)
+        await provider.confirm(
+            provider_payment_id=payment_id,
+            confirmation_token=await _token("pm_card_visa"),
+            capture="manual",
+        )
+        return (
+            await provider.cancel(provider_payment_id=payment_id),
+            await provider.capture(provider_payment_id=payment_id),
+        )
+
+    assert asyncio.run(run()) == ("canceled", "canceled")

@@ -188,8 +188,13 @@ dedupe on `event_id`.
 
 Confirming is two Stripe calls (ADR-0015): the order's one PaymentIntent is created and saved
 (`payments.status = pending`) after the decision, then confirmed with the token. A retry, with
-the same card or another, confirms the same intent. `review` passes `capture_method=manual` on
-the confirm call; a `block` on a retry cancels the intent an earlier attempt created.
+the same card or another, confirms the same intent. Every confirm sets `capture_method`:
+`manual` for `review` (the money is held, `requires_capture`), `automatic_async` otherwise, so
+each card is charged under its own decision. Stripe changes `capture_method` only before a card
+is confirmed or after a decline: while an earlier attempt waits for 3D Secure, the confirm is
+refused and that attempt is reported (the customer finishes its 3D Secure; the new card is never
+charged). A hold lasts 7 days for an online card; uncaptured, Stripe releases it and the intent
+becomes `canceled`. A `block` on a retry cancels the intent an earlier attempt created.
 
 6. 3D Secure → `requires_action`; the browser completes it (`stripe.handleNextAction`); the
    `payment_intent.succeeded` / `payment_failed` webhook finalizes the order.

@@ -25,6 +25,8 @@ from stripe.params import PaymentIntentConfirmParams, PaymentIntentCreateParams
 
 from store_api.payments import (
     CancelOutcome,
+    Capture,
+    CaptureOutcome,
     CardPreview,
     InvalidPaymentToken,
     PaymentProviderUnavailable,
@@ -101,15 +103,28 @@ class StripeProvider:
             raise PaymentProviderUnavailable(str(error)) from error
         return intent.id
 
-    async def confirm(self, *, provider_payment_id: str, confirmation_token: str) -> PaymentResult:
-        params: PaymentIntentConfirmParams = {"confirmation_token": confirmation_token}
+    async def confirm(
+        self, *, provider_payment_id: str, confirmation_token: str, capture: Capture = "automatic"
+    ) -> PaymentResult:
+        # capture_method on every confirm (not at creation): each card is decided on its own,
+        # after the intent exists, and a retry may be decided differently. Stripe changes it only
+        # in requires_payment_method or requires_confirmation (checked in the sandbox
+        # 2027-01-01): while an earlier attempt waits for 3D Secure, the confirm is refused as
+        # payment_intent_unexpected_state, and that attempt is reported (`_earlier_attempt`).
+        # automatic_async is Stripe's default and what intents had before this was set.
+        params: PaymentIntentConfirmParams = {
+            "confirmation_token": confirmation_token,
+            "capture_method": "manual" if capture == "manual" else "automatic_async",
+        }
+        key = f"confirm-{provider_payment_id}-{confirmation_token}-{capture}"
         try:
             intent = await self._client.v1.payment_intents.confirm_async(
                 provider_payment_id,
                 params,
-                # The same token on the same intent is the same request: a retry after a
-                # timeout gets the first answer. Another token is a new attempt.
-                options={"idempotency_key": f"confirm-{provider_payment_id}-{confirmation_token}"},
+                # The same token and capture on the same intent is the same request: a retry after
+                # a timeout gets the first answer. Another token, or a different decision, is a
+                # new attempt (reusing a key with other params is an error at Stripe).
+                options={"idempotency_key": key},
             )
         except stripe.CardError as error:
             return PaymentResult(
@@ -148,9 +163,30 @@ class StripeProvider:
             case other:
                 raise RuntimeError(f"PaymentIntent {intent.id} is {other} after cancel")
 
+    async def capture(self, *, provider_payment_id: str) -> CaptureOutcome:
+        try:
+            # No idempotency key of ours, like cancel: capturing twice is refused, not repeated.
+            intent = await self._client.v1.payment_intents.capture_async(provider_payment_id)
+        except stripe.InvalidRequestError as error:
+            if error.code != "payment_intent_unexpected_state":
+                raise
+            # Already captured (an earlier answer was lost), or canceled (the hold ran out).
+            try:
+                intent = await self._client.v1.payment_intents.retrieve_async(provider_payment_id)
+            except _UNAVAILABLE as unavailable:
+                raise PaymentProviderUnavailable(str(unavailable)) from unavailable
+        except _UNAVAILABLE as error:
+            raise PaymentProviderUnavailable(str(error)) from error
+        match intent.status:
+            case "succeeded" | "canceled" as outcome:
+                return outcome
+            case other:
+                raise RuntimeError(f"PaymentIntent {intent.id} is {other} after capture")
+
     async def _earlier_attempt(self, provider_payment_id: str) -> PaymentResult:
         """The intent can't be confirmed again: an earlier attempt already succeeded, or is
-        waiting for 3D Secure. Report that attempt; this token was not charged."""
+        waiting for 3D Secure, or holds the money. Report that attempt; this token was not
+        charged."""
         try:
             intent = await self._client.v1.payment_intents.retrieve_async(provider_payment_id)
         except _UNAVAILABLE as error:
@@ -169,6 +205,8 @@ def _result(intent: stripe.PaymentIntent) -> PaymentResult:
     match intent.status:
         case "succeeded":
             return PaymentResult(status="succeeded", provider_payment_id=intent.id)
+        case "requires_capture":  # manual capture: held, not taken
+            return PaymentResult(status="authorized", provider_payment_id=intent.id)
         case "requires_action":
             return PaymentResult(
                 status="requires_action",
@@ -183,5 +221,5 @@ def _result(intent: stripe.PaymentIntent) -> PaymentResult:
                 decline_code=(last_error.decline_code or last_error.code) if last_error else None,
             )
         case other:
-            # processing, requires_capture...: not possible for cards with automatic capture.
+            # processing...: not possible for cards.
             raise RuntimeError(f"PaymentIntent {intent.id} has unexpected status {other}")

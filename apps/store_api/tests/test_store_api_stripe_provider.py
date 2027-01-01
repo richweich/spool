@@ -58,6 +58,9 @@ class _Stub:
     async def cancel_async(self, *args: Any, **kwargs: Any) -> Any:
         return self._call("cancel", args, kwargs)
 
+    async def capture_async(self, *args: Any, **kwargs: Any) -> Any:
+        return self._call("capture", args, kwargs)
+
 
 def provider(*answers: Any) -> tuple[StripeProvider, _Stub]:
     stub = _Stub(*answers)
@@ -128,8 +131,49 @@ def test_confirm_charges_the_token_on_the_intent_keyed_by_both() -> None:
     assert asyncio.run(confirm(stripe_provider)) == PaymentResult("succeeded", "pi_1")
 
     [(name, args, kwargs)] = stub.calls
-    assert (name, args) == ("confirm", ("pi_1", {"confirmation_token": "ctoken_1"}))
-    assert kwargs == {"options": {"idempotency_key": "confirm-pi_1-ctoken_1"}}
+    params = {"confirmation_token": "ctoken_1", "capture_method": "automatic_async"}
+    assert (name, args) == ("confirm", ("pi_1", params))
+    assert kwargs == {"options": {"idempotency_key": "confirm-pi_1-ctoken_1-automatic"}}
+
+
+def test_manual_capture_only_holds_the_money() -> None:
+    stripe_provider, stub = provider(intent("requires_capture"))
+    result = asyncio.run(
+        stripe_provider.confirm(
+            provider_payment_id="pi_1", confirmation_token="ctoken_1", capture="manual"
+        )
+    )
+    assert result == PaymentResult("authorized", "pi_1")
+    [(_, (_, params), kwargs)] = stub.calls
+    assert params["capture_method"] == "manual"
+    # Another decision on the same token is another request: a different key.
+    assert kwargs == {"options": {"idempotency_key": "confirm-pi_1-ctoken_1-manual"}}
+
+
+def test_capture_takes_the_held_money_without_a_fixed_key() -> None:
+    stripe_provider, stub = provider(intent("succeeded"))
+    assert asyncio.run(stripe_provider.capture(provider_payment_id="pi_1")) == "succeeded"
+    assert stub.calls == [("capture", ("pi_1",), {})]
+
+
+@pytest.mark.parametrize("status", ["succeeded", "canceled"])
+def test_a_hold_that_cant_be_captured_reports_what_it_is(status: str) -> None:
+    # Succeeded: an earlier capture's answer was lost. Canceled: the hold ran out.
+    stripe_provider, stub = provider(unexpected_state(), intent(status))
+    assert asyncio.run(stripe_provider.capture(provider_payment_id="pi_1")) == status
+    assert [name for name, _, _ in stub.calls] == ["capture", "retrieve"]
+
+
+def test_stripe_not_answering_a_capture_is_unavailable() -> None:
+    stripe_provider, _ = provider(errors.APIConnectionError("timed out"))
+    with pytest.raises(PaymentProviderUnavailable):
+        asyncio.run(stripe_provider.capture(provider_payment_id="pi_1"))
+
+
+def test_an_intent_in_another_state_after_capture_is_our_bug() -> None:
+    stripe_provider, _ = provider(intent("requires_action"))
+    with pytest.raises(RuntimeError, match="requires_action after capture"):
+        asyncio.run(stripe_provider.capture(provider_payment_id="pi_1"))
 
 
 def test_3d_secure_returns_the_client_secret() -> None:

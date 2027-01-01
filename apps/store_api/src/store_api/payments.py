@@ -26,9 +26,17 @@ from fastapi import Depends, Request
 # Stripe refuses to charge less than this (docs.stripe.com/currencies, for USD).
 MIN_CHARGE_CENTS = 50
 
-PaymentStatus = Literal["succeeded", "requires_action", "declined"]
+# `authorized`: the money is held on the card, not taken (manual capture, for review in S6).
+PaymentStatus = Literal["succeeded", "authorized", "requires_action", "declined"]
+# Automatic: the card is charged when confirmed. Manual: only held, until `capture` (or
+# `cancel`, which releases the hold). A hold lasts 7 days for an online card payment; uncaptured
+# after that, the provider releases it and the payment is canceled.
+Capture = Literal["automatic", "manual"]
 # What a payment ended as after `cancel`: canceled for good, or already charged.
 CancelOutcome = Literal["canceled", "succeeded"]
+# What a held payment ended as after `capture`: charged, or canceled (its hold ran out, or it
+# was canceled before).
+CaptureOutcome = Literal["succeeded", "canceled"]
 
 
 @dataclass(frozen=True)
@@ -77,10 +85,18 @@ class PaymentProvider(Protocol):
         `idempotency_key` always returns the same payment."""
         ...
 
-    async def confirm(self, *, provider_payment_id: str, confirmation_token: str) -> PaymentResult:
-        """Charge the card on this payment (automatic capture). Retrying with the same token
-        repeats the same request; a payment that already succeeded (or waits for 3D Secure) is
-        reported with `earlier_attempt=True` and never charged again."""
+    async def confirm(
+        self, *, provider_payment_id: str, confirmation_token: str, capture: Capture = "automatic"
+    ) -> PaymentResult:
+        """Charge the card on this payment, or with manual capture only hold the amount
+        (`authorized`). Retrying with the same token and capture repeats the same request; a
+        payment already past this point (succeeded, held, or waiting for 3D Secure) is reported
+        with `earlier_attempt=True` and never charged again."""
+        ...
+
+    async def capture(self, *, provider_payment_id: str) -> CaptureOutcome:
+        """Take the money a held payment holds: "succeeded", also if it already was. "canceled"
+        if the hold ran out or the payment was canceled: nothing can be taken any more."""
         ...
 
     async def cancel(self, *, provider_payment_id: str) -> CancelOutcome:
@@ -134,7 +150,10 @@ FAKE_TOKENS = {
 @dataclass
 class _FakePayment:
     id: str
-    status: Literal["requires_payment_method", "succeeded", "requires_action", "canceled"]
+    status: Literal[
+        "requires_payment_method", "succeeded", "requires_capture", "requires_action", "canceled"
+    ]
+    capture: Capture = "automatic"
 
 
 class FakeProvider:
@@ -149,7 +168,8 @@ class FakeProvider:
     def __init__(self) -> None:
         self._by_key: dict[str, _FakePayment] = {}
         self._by_id: dict[str, _FakePayment] = {}
-        self._confirmed: dict[tuple[str, str], PaymentResult] = {}
+        self._confirmed: dict[tuple[str, str, Capture], PaymentResult] = {}
+        self.capture_calls = 0  # for tests: how many times money was taken from a hold
         self.confirm_calls = 0  # for tests: how many times the "card network" was reached
         self.down = False  # for tests: every call fails as if the provider didn't answer
 
@@ -186,24 +206,36 @@ class FakeProvider:
             self._by_key[idempotency_key] = self._by_id[payment.id] = payment
         return payment.id
 
-    async def confirm(self, *, provider_payment_id: str, confirmation_token: str) -> PaymentResult:
+    async def confirm(
+        self, *, provider_payment_id: str, confirmation_token: str, capture: Capture = "automatic"
+    ) -> PaymentResult:
         self._check_up()
         card = self._card(confirmation_token)
         payment = self._by_id[provider_payment_id]
         if payment.status == "canceled":  # Stripe refuses any operation on a canceled payment
             raise RuntimeError(f"payment {payment.id} was canceled")
-        repeated = self._confirmed.get((payment.id, confirmation_token))
+        repeated = self._confirmed.get((payment.id, confirmation_token, capture))
         if repeated is not None:
             return repeated
         if payment.status == "succeeded":
             return self._result(payment, "succeeded", earlier_attempt=True)
+        if payment.status == "requires_capture":
+            return self._result(payment, "authorized", earlier_attempt=True)
+        if payment.status == "requires_action":
+            # Like Stripe with capture_method on the confirm: the waiting attempt is reported,
+            # not replaced. The customer finishes that card's 3D Secure; nothing is charged twice.
+            return self._result(payment, "requires_action", earlier_attempt=True)
         if card.unavailable:
             raise PaymentProviderUnavailable("fake provider is down")
         self.confirm_calls += 1
-        if card.status != "declined":
-            payment.status = card.status
-        result = self._result(payment, card.status, decline_code=card.decline_code)
-        self._confirmed[(payment.id, confirmation_token)] = result
+        payment.capture = capture
+        status: PaymentStatus = card.status
+        if status == "succeeded" and capture == "manual":
+            status = "authorized"
+        if status != "declined":
+            payment.status = "requires_capture" if status == "authorized" else status
+        result = self._result(payment, status, decline_code=card.decline_code)
+        self._confirmed[(payment.id, confirmation_token, capture)] = result
         if card.answer_lost:
             raise PaymentProviderUnavailable("fake provider acted, then timed out")
         return result
@@ -216,16 +248,36 @@ class FakeProvider:
             # restart: this one can't know how it went, and fake money never moved.
             return "canceled"
         if payment.status != "succeeded":
-            payment.status = "canceled"
+            payment.status = "canceled"  # a hold is released
         return "succeeded" if payment.status == "succeeded" else "canceled"
+
+    async def capture(self, *, provider_payment_id: str) -> CaptureOutcome:
+        self._check_up()
+        payment = self._by_id.get(provider_payment_id)
+        if payment is None:
+            raise RuntimeError(f"unknown payment {provider_payment_id}")
+        if payment.status == "requires_capture":
+            self.capture_calls += 1
+            payment.status = "succeeded"
+        if payment.status in ("succeeded", "canceled"):
+            return "succeeded" if payment.status == "succeeded" else "canceled"
+        raise RuntimeError(f"payment {payment.id} can't be captured: {payment.status}")
 
     def finish_3d_secure(self, provider_payment_id: str) -> None:
         """The customer passes their bank's check (the browser's part, in tests and the
-        simulator): the payment succeeds, and only the webhook would tell the store."""
+        simulator): the payment succeeds, or is held with manual capture, and only the webhook
+        would tell the store."""
         payment = self._by_id[provider_payment_id]
         if payment.status != "requires_action":
             raise RuntimeError(f"payment {payment.id} isn't waiting for 3D Secure")
-        payment.status = "succeeded"
+        payment.status = "requires_capture" if payment.capture == "manual" else "succeeded"
+
+    def expire_hold(self, provider_payment_id: str) -> None:
+        """Seven days pass without a capture: the card network releases the money."""
+        payment = self._by_id[provider_payment_id]
+        if payment.status != "requires_capture":
+            raise RuntimeError(f"payment {payment.id} holds nothing")
+        payment.status = "canceled"
 
     @staticmethod
     def _result(
