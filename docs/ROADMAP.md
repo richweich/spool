@@ -156,7 +156,7 @@ versioning, device identification.
 - [x] `outbox_events` written in the same transaction; `store-relay` publishes and marks sent (ADR-0026). Kafka is in the `store` profile
 - [x] Event schemas (shared pydantic models) for every event in STOREFRONT.md §9 (`payguard.common.schemas`; versioned per event type, ADR-0025)
 - [x] ~~(you, by hand) Write the outbox relay loop yourself~~ Claude wrote it when I asked (`relay.py`, ADR-0026); in the M0 review queue
-- [ ] **Drill:** stop Kafka, place three orders, start Kafka. All events arrive, none duplicated downstream.
+- [x] **Drill:** stop Kafka, place three orders, start Kafka. All events arrive, none duplicated downstream. (2027-01-01: 12 of 12, 0 duplicates; LEARNING.md drill log)
 - [ ] Clean up published outbox rows older than Kafka's retention (before S7 writes months of history; ADR-0026)
 **Done when:** every store action appears in Kafka exactly as designed.
 
