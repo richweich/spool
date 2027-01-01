@@ -54,7 +54,7 @@ def run_settle(settings: Settings, order_id: uuid.UUID, to: Outcome) -> None:
     async def go() -> None:
         engine = create_engine(settings)
         try:
-            async with create_sessionmaker(engine)() as db:
+            async with create_sessionmaker(engine, settings)() as db:
                 order = await db.scalar(select(Order).where(Order.id == order_id).with_for_update())
                 assert order is not None
                 await settle(db, order, to, datetime.now(UTC))

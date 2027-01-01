@@ -156,7 +156,7 @@ def test_reseeding_updates_terms_but_keeps_counted_uses(clean_state: Settings, s
     async def seed() -> None:
         engine = create_async_engine(clean_state.database_url())
         try:
-            async with create_sessionmaker(engine)() as db:
+            async with create_sessionmaker(engine, clean_state)() as db:
                 await seed_promo_codes(db)
         finally:
             await engine.dispose()

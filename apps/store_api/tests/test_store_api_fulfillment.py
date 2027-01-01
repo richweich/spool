@@ -34,7 +34,7 @@ def advance(settings: Settings, now: datetime, workers: int = 1) -> int:
 
         async def one_worker() -> int:
             moves = 0
-            while await advance_shipment(create_sessionmaker(engine), Clock(now)):
+            while await advance_shipment(create_sessionmaker(engine, settings), Clock(now)):
                 moves += 1
             return moves
 

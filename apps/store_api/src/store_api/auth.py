@@ -19,6 +19,14 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from payguard.common.schemas import (
+    LoginAttempt,
+    SignupAttempt,
+    StoreEvent,
+    UserLoggedIn,
+    UserSignedUp,
+)
+from store_api import outbox
 from store_api.carts import CART_COOKIE, merge_guest_cart
 from store_api.clock import Clock, get_clock
 from store_api.db import get_db
@@ -27,6 +35,7 @@ from store_api.errors import ApiError, ErrorResponse
 from store_api.hashing import keyed_hash, sha256_hex
 from store_api.models import LoginEvent, Session, User
 from store_api.net import client_ip, stored_client_ip
+from store_api.outbox import new_event_id
 from store_api.passwords import hash_password, needs_rehash, verify_password
 from store_api.ratelimit import Limit, RateLimiter
 from store_api.settings import Settings
@@ -129,19 +138,40 @@ def _record_attempt(
     user: User | None,
     failure_reason: str | None = None,
 ) -> None:
-    """Add a login_events row to the transaction. The caller commits, also before raising."""
+    """Add a login_events row, and its event for Kafka, to the transaction. The caller commits,
+    also before raising."""
+    settings = _settings(request)
+    now = clock.now()
+    email_hmac = keyed_hash(settings.identifier_hmac_key.get_secret_value(), email)
     db.add(
         LoginEvent(
-            event_time=clock.now(),
+            event_time=now,
             kind=kind,
             success=failure_reason is None,
             failure_reason=failure_reason,
             user_id=user.id if user else None,
-            email_hmac=keyed_hash(_settings(request).identifier_hmac_key.get_secret_value(), email),
+            email_hmac=email_hmac,
             device_id=device_id,
             ip=_stored_ip(request),
         )
     )
+    hashes = outbox.hashes(db)
+    attempt = {
+        "user_id_hash": hashes.maybe(user.id if user else None),
+        "email_hash": email_hmac,
+        "success": failure_reason is None,
+        "failure_reason": failure_reason,
+        "actor": hashes.actor(request, settings),
+    }
+    event: StoreEvent
+    if kind == "signup":
+        payload = SignupAttempt.model_validate(attempt)
+        event = UserSignedUp(event_id=new_event_id(), event_time=now, payload=payload)
+    else:
+        event = UserLoggedIn(
+            event_id=new_event_id(), event_time=now, payload=LoginAttempt.model_validate(attempt)
+        )
+    outbox.record(db, event)
 
 
 def _login_failure(user: User | None, password_ok: bool) -> str | None:

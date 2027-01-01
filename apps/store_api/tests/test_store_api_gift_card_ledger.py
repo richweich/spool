@@ -24,7 +24,7 @@ def balance(settings: Settings, card_id: uuid.UUID) -> int:
     async def read() -> int:
         engine = create_engine(settings)
         try:
-            async with create_sessionmaker(engine)() as db:
+            async with create_sessionmaker(engine, settings)() as db:
                 return await balance_cents(db, card_id)
         finally:
             await engine.dispose()

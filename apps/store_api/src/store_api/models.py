@@ -816,3 +816,27 @@ class Email(Base):
     created_at: Mapped[datetime]
     send_after: Mapped[datetime]  # moved forward by the worker's backoff after a failed send
     sent_at: Mapped[datetime | None]
+
+
+class OutboxEvent(Base):
+    """A message for Kafka, written in the same transaction as the change it describes
+    (transactional outbox, S5). The relay publishes unpublished rows in id order and sets
+    published_at. Either the change and its event both commit or neither does: no lost events,
+    no events about changes that were rolled back. A row may be published more than once (the
+    relay can crash between sending and marking); consumers deduplicate on event_id."""
+
+    __tablename__ = "outbox_events"
+    __table_args__ = (
+        UniqueConstraint("event_id", name="outbox_events_event_id_key"),
+        Index("outbox_events_unpublished_idx", "id", postgresql_where=text("published_at IS NULL")),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    event_id: Mapped[uuid.UUID]
+    topic: Mapped[str] = mapped_column(String(249))  # Kafka's longest topic name
+    key: Mapped[str] = mapped_column(String(64))  # partition key: a user or device hash
+    value: Mapped[dict[str, Any]] = mapped_column(JSONB)  # the whole message, envelope included
+    # Database time, not the Clock: when the row was written is operations, not data. The
+    # event's own time is in the message.
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    published_at: Mapped[datetime | None]

@@ -54,7 +54,7 @@ def send_emails(settings: Settings, mailer: object, clock: Clock | None = None) 
         handled = 0
         try:
             while await send_next_email(
-                create_sessionmaker(engine),
+                create_sessionmaker(engine, settings),
                 clock or Clock(datetime.now(UTC)),
                 mailer,  # type: ignore[arg-type]  # FakeMailer or SmtpMailer
                 SENDER,

@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
+from store_api.outbox import HASHES_KEY, Hashes
 from store_api.settings import Settings
 
 
@@ -16,9 +17,16 @@ def create_engine(settings: Settings) -> AsyncEngine:
     return create_async_engine(settings.database_url(), pool_pre_ping=True)
 
 
-def create_sessionmaker(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
+def create_sessionmaker(
+    engine: AsyncEngine, settings: Settings
+) -> async_sessionmaker[AsyncSession]:
     # expire_on_commit=False: objects stay readable after commit, e.g. to build the response.
-    return async_sessionmaker(engine, expire_on_commit=False)
+    # Every session carries the key events hash identifiers with (outbox.hashes): an event can
+    # start deep in the code (orders.settle, the webhook worker), and the session is already
+    # there, while the settings aren't.
+    return async_sessionmaker(
+        engine, expire_on_commit=False, info={HASHES_KEY: Hashes.from_settings(settings)}
+    )
 
 
 async def get_db(request: Request) -> AsyncIterator[AsyncSession]:

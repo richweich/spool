@@ -243,7 +243,7 @@ def test_a_dispute_survives_a_deadlock_with_a_customer_swapping_its_cards(
 
     async def race() -> None:
         engine = create_engine(db_settings)
-        sessions = create_sessionmaker(engine)
+        sessions = create_sessionmaker(engine, db_settings)
         try:
             async with sessions() as db:
                 await reserve(db, second, order, 2000, FRIDAY)

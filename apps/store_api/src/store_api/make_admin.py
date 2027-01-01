@@ -28,7 +28,7 @@ async def make_admin(db: AsyncSession, email: str) -> bool:
 async def _main(settings: Settings, email: str) -> bool:
     engine = create_engine(settings)
     try:
-        async with create_sessionmaker(engine)() as db:
+        async with create_sessionmaker(engine, settings)() as db:
             return await make_admin(db, email)
     finally:
         await engine.dispose()

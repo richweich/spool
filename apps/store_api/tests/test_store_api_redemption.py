@@ -343,7 +343,10 @@ def test_checkout_loses_the_race_for_the_last_money(
     async def race() -> Any:
         engine = create_engine(db_settings)
         try:
-            async with create_sessionmaker(engine)() as db, engine.connect() as watcher:
+            async with (
+                create_sessionmaker(engine, db_settings)() as db,
+                engine.connect() as watcher,
+            ):
                 await reserve(db, card_id, other_order, 3000, FRIDAY)
                 await db.flush()  # not committed: checkout still reads $50
                 posted = asyncio.create_task(
@@ -468,7 +471,7 @@ def test_two_replaced_orders_sharing_a_card_dont_deadlock(
 
     async def race() -> None:
         engine = create_engine(db_settings)
-        sessions = create_sessionmaker(engine)
+        sessions = create_sessionmaker(engine, db_settings)
         both_released = asyncio.Barrier(2)
 
         async def hold(db: AsyncSession, order: uuid.UUID) -> None:
