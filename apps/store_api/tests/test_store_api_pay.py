@@ -6,6 +6,7 @@ the card but the answer never arrives (a timeout after the charge), fake_3ds_los
 for a 3D Secure attempt.
 """
 
+import asyncio
 from typing import Any
 
 import pytest
@@ -14,7 +15,7 @@ from fastapi.testclient import TestClient
 from test_store_api_auth import csrf_headers, signup
 from test_store_api_checkout import apply_promo, checkout, customer, save_address
 
-from store_api.payments import FakeProvider
+from store_api.payments import FakeProvider, InvalidPaymentToken
 
 __all__ = ["customer"]  # a fixture, imported so pytest finds it here too
 pytestmark = pytest.mark.integration
@@ -357,3 +358,21 @@ def test_a_key_must_be_1_to_255_characters(customer: TestClient, order_id: str, 
     assert response.status_code == 400
     assert response.json()["error"]["code"] == "invalid_idempotency_key"
     assert provider(customer).confirm_calls == 0
+
+
+def test_a_fake_card_with_a_suffix_is_a_card_of_its_own(
+    customer: TestClient, order_id: str, sql: Sql
+) -> None:
+    fake = provider(customer)
+    shared = asyncio.run(fake.card_preview("fake_visa"))
+    mine = asyncio.run(fake.card_preview("fake_visa.a1b2c3d4"))
+    assert (mine.brand, mine.country, mine.funding) == (
+        shared.brand,
+        shared.country,
+        shared.funding,
+    )
+    assert (shared.fingerprint, mine.fingerprint) == ("fp_visa", "fp_visa_a1b2c3d4")
+    for bad in ("fake_visa.", "fake_visa.no spaces", "fake_nope.a1"):
+        with pytest.raises(InvalidPaymentToken):
+            asyncio.run(fake.card_preview(bad))
+    assert pay(customer, order_id, card="fake_visa.a1b2c3d4").json()["status"] == "paid"

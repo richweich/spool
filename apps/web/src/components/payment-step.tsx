@@ -46,6 +46,7 @@ type Outcome =
   | { kind: "failed"; message: string; totalChanged?: boolean };
 
 // The fake provider's tokens (store-api payments.FAKE_TOKENS): local dev and tests, no Stripe.
+// Sent as `<token>.<suffix>`: a card that behaves like the token, with a fingerprint of its own.
 const FAKE_CARDS = [
   { token: "fake_visa", label: "Visa - pays" },
   { token: "fake_declined", label: "Mastercard - declined" },
@@ -434,13 +435,17 @@ function NoCardForm(props: FormProps) {
 
 function FakeCardForm(props: FormProps) {
   const id = useId();
+  // This customer's own card: the same one on every attempt from this page, a different one for
+  // the next customer. Without it every fake-mode customer shares one card, and PayGuard
+  // rightly reviews that card as used by many accounts.
+  const [cardSuffix] = useState(() => crypto.randomUUID().slice(0, 8));
   const attempt = useRef<Attempt | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const token = String(new FormData(event.currentTarget).get("card"));
+    const token = `${String(new FormData(event.currentTarget).get("card"))}.${cardSuffix}`;
     setPending(true);
     setError(null);
     props.onAttempt();

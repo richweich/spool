@@ -226,7 +226,9 @@ describe("CheckoutView", () => {
         gift_cards: null,
         pay_with_gift_card: null,
       });
-      expect(await server.to(PAY)[0]?.json()).toEqual({ confirmation_token: "fake_visa" });
+      expect(await server.to(PAY)[0]?.json()).toEqual({
+        confirmation_token: expect.stringMatching(/^fake_visa\.[0-9a-f]{8}$/),
+      });
       // The paid cart is closed: the header badge asks for the new, empty one.
       expect(server.to("/api/cart").length).toBeGreaterThan(1);
     });
@@ -439,7 +441,9 @@ describe("CheckoutView", () => {
       expect((await form.findByRole("alert")).textContent).toBe(
         "Your card was declined. Try another card.",
       );
-      expect(await server.to(PAY)[0]?.json()).toEqual({ confirmation_token: "fake_declined" });
+      expect(await server.to(PAY)[0]?.json()).toEqual({
+        confirmation_token: expect.stringMatching(/^fake_declined\.[0-9a-f]{8}$/),
+      });
       expect(form.getByRole("button", { name: "Place order · $52" })).toHaveProperty(
         "disabled",
         false,
