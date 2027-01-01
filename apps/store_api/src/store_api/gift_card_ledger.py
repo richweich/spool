@@ -26,6 +26,8 @@ from datetime import datetime
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from payguard.common import schemas as events
+from store_api import outbox
 from store_api.models import GiftCard, GiftCardEntry, Order
 
 _HOLDS = ("reserve", "release")  # for one order, these add up to minus what it still holds
@@ -142,13 +144,23 @@ async def release(db: AsyncSession, order_id: uuid.UUID, now: datetime) -> None:
             take_back(db, card_id, cents, now)
 
 
-async def spend(db: AsyncSession, order_id: uuid.UUID, now: datetime) -> None:
+async def spend(db: AsyncSession, order: Order, now: datetime) -> None:
     """The order is paid: what it held is gone for good. The hold ends and the same amount is
     spent in one transaction, so nobody ever sees the money as free in between. Doesn't commit.
     """
-    for card_id, cents in await _held_by_order(db, order_id):
-        db.add(_entry(card_id, order_id, "release", cents, now))
-        db.add(_entry(card_id, order_id, "spend", -cents, now))
+    for card_id, cents in await _held_by_order(db, order.id):
+        db.add(_entry(card_id, order.id, "release", cents, now))
+        db.add(_entry(card_id, order.id, "spend", -cents, now))
+        payload = events.GiftCardRedeemed(
+            gift_card_id=card_id,
+            order_id=order.id,
+            user_id_hash=outbox.hashes(db).of(order.user_id),  # who spent it
+            amount_cents=cents,
+        )
+        event = events.GiftCardRedeemedEvent(
+            event_id=outbox.new_event_id(), event_time=now, payload=payload
+        )
+        outbox.record(db, event)
 
 
 async def _held_by_order(db: AsyncSession, order_id: uuid.UUID) -> list[tuple[uuid.UUID, int]]:

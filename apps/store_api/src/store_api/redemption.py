@@ -18,6 +18,8 @@ from fastapi import Request
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from payguard.common import schemas as events
+from store_api import outbox
 from store_api.clock import Clock
 from store_api.devices import device_id, touch_device
 from store_api.errors import ApiError
@@ -73,9 +75,10 @@ async def find_card(
         await ratelimiter.check(limit, identifier)
     card = await find_by_code(db, code)
     if card is None or source == "balance":
+        now = clock.now()
         db.add(
             GiftCardLookup(
-                event_time=clock.now(),
+                event_time=now,
                 source=source,
                 gift_card_id=card.id if card else None,
                 user_id=user.id if user else None,
@@ -83,6 +86,17 @@ async def find_card(
                 ip=stored_client_ip(request, settings.trusted_proxy_hops),
             )
         )
+        hashes = outbox.hashes(db)
+        payload = events.GiftCardBalanceChecked(
+            source=source,
+            gift_card_id=card.id if card else None,
+            user_id_hash=hashes.maybe(user.id if user else None),
+            actor=hashes.actor(request, settings),
+        )
+        event = events.GiftCardBalanceCheckedEvent(
+            event_id=outbox.new_event_id(), event_time=now, payload=payload
+        )
+        outbox.record(db, event)
         await db.commit()
     if card is None:
         for limit, identifier in limits:
