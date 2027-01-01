@@ -40,4 +40,7 @@ The rules themselves are pure functions (`rules.py`), thresholds as constants ch
 - Only what reaches `/decide` is counted: logins and cart changes aren't (the request carries a
   few session counts from the store instead). Phase 3's features come from every event.
 - Keys expire 31 days (wall clock) after their last write: memory hygiene only, never a window.
+- Compose's Redis keeps nothing across a restart. For velocity that is acceptable (windows
+  start empty again), not for a blocklist: once something writes to it (rejecting a review),
+  the blocklist's source of truth must be durable (Postgres, with Redis as a copy).
 - Rules-only decisions return `score: null` and `model_version: "rules/1"`.

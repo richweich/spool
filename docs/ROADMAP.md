@@ -163,15 +163,17 @@ versioning, device identification.
 ## Phase S6 — Risk hook and review queue (2 weeks)
 **Concepts:** synchronous risk calls, timeouts and fallbacks, rules engines, cold start, manual
 capture, holding fulfillment, review SLAs, audit logs.
-- [ ] PayGuard decision service v0 (`POST /decide`): **rules only** (velocity caps, blocklists,
+- [x] PayGuard decision service v0 (`POST /decide`): **rules only** (velocity caps, blocklists,
       gift card limits for new accounts, address reuse) with features from Redis.
       Done: the service, rules and its own Redis history (`payguard.serving`, ADR-0027; address
-      reuse is recorded, no rule: a candidate for my rule). Left: its image and Compose service
+      reuse is recorded, no rule: a candidate for my rule). Image and Compose service
+      `decision-service` in the `store` profile
 - [ ] Store calls `/decide` with a timeout; fallback policy (ADR); `risk_decisions` table
 - [ ] `review` → manual-capture hold, shipments `on_hold`, gift cards not issued; approve →
       capture, release, issue; reject → cancel everything
 - [ ] Refunds (`charge.refunded`): order `refunded`, gift cards it bought voided like in a dispute (found in S4: today a refund at Stripe leaves its gift cards working)
 - [ ] Admin pages: review queue (flowers by delivery date first) and the review decision page
+- [ ] Blocklist with a durable source of truth (Postgres, copied to Redis) before anything writes to it, e.g. rejecting a review (ADR-0027)
 - [ ] Admin view of `failed` webhook events (contradictions, gave up after retries) and `failed` emails (moved from S2)
 - [ ] (you) Write one rule yourself, with tests
 - [ ] **Drill:** stop the decision service mid-checkout. The fallback applies and a metric shows it.

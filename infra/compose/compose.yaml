@@ -299,8 +299,36 @@ services:
         limits:
           memory: 128m
 
-  # Rate-limit counters now; online features later. No persistence: every key has a TTL, and
-  # losing counters on restart is harmless (store-api fails open while Redis is down).
+  # PayGuard's decision service (ADR-0027): POST /decide, rules over its own velocity history in
+  # Redis db 1. Ready once Redis answers; without Redis it answers 503 and the store falls back.
+  decision-service:
+    profiles: [store]
+    image: spool/decision-service:dev
+    build:
+      context: ../..
+      dockerfile: infra/docker/decision-service/Dockerfile
+    environment:
+      PAYGUARD_REDIS_URL: redis://redis:6379/1
+    ports:
+      - 127.0.0.1:${DECISION_SERVICE_PORT:-8100}:8100
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:8100/readyz')"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+    deploy:
+      resources:
+        limits:
+          memory: 128m
+
+  # Rate-limit counters (db 0) and the decision service's velocity history (db 1); online
+  # features later. No persistence: every key has a TTL, and a restart only resets counters
+  # (store-api fails open; the velocity windows start empty). Durable data doesn't go here.
   redis:
     profiles: [store]
     image: redis:8.12.0-trixie

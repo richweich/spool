@@ -1,0 +1,6 @@
+# Allowlist: only what the decision service image needs. Keeps .env, .git and .venv out.
+*
+!pyproject.toml
+!uv.lock
+!src/payguard/**
+**/__pycache__
