@@ -23,6 +23,8 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev --package store-api --no-install-workspace
 
 COPY pyproject.toml uv.lock ./
+# The root package too: the store imports its event schemas from payguard.common (ADR-0025).
+COPY src/payguard ./src/payguard
 COPY apps/store_api ./apps/store_api
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev --package store-api --no-editable

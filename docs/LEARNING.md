@@ -49,6 +49,8 @@ How to use it:
 - [ ] What is the dual-write problem? Show how it would lose or invent an order.
 - [ ] How does the transactional outbox fix it, and what guarantee does it give consumers?
 - [ ] How do I evolve an event schema without breaking the feature processor?
+- [ ] Why does each event type have its own version instead of one for the topic?
+- [ ] Which IDs in an event are hashed and which aren't, and why the difference?
 
 ### Phase S6 — Risk hook and review
 - [ ] Fail open vs fail closed when the decision service is down: what did I choose and why?
