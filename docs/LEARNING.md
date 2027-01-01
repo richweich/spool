@@ -61,6 +61,8 @@ How to use it:
 - [ ] Why put the store's call to `/decide` under a strict timeout?
 - [ ] Why start with rules before any model? What do rules do better than models, forever?
 - [ ] An order is in review for too long. What happens to the authorization?
+- [ ] Why do the velocity windows run on the request's event time, and why an upper bound too?
+- [ ] Why does `/decide` answer 503 when Redis is down instead of deciding without history?
 
 ### Phase S7 — Simulator
 - [ ] What's the difference between `sim_truth` and chargeback labels, and why can't the model use `sim_truth`?

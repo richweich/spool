@@ -37,8 +37,8 @@ from prometheus_client import Counter, Gauge, start_http_server
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from payguard.common.logging import configure_logging
 from store_api.db import create_engine, create_sessionmaker
-from store_api.log import configure_logging
 from store_api.models import OutboxEvent
 from store_api.settings import Settings
 

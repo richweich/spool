@@ -364,18 +364,24 @@ POST /decide
 200 OK
 {
   "decision": "review",
-  "score": 0.83,
-  "rules_fired": ["new_account_high_value_gift"],
-  "reasons": [{"feature": "account_age_days", "direction": "up"}, …],
-  "model_version": "payguard-fraud/7",
-  "latency_ms": 41
+  "score": null,
+  "rules_fired": ["new_account_gift_cards"],
+  "reasons": [{"rule": "new_account_gift_cards",
+               "detail": "$150.00 in gift cards in 24 hours from an account 0.0 days old"}],
+  "model_version": "rules/1",
+  "latency_ms": 1.2
 }
 ```
+- The contract is `payguard.common.risk` (`RiskRequest`, `RiskDecision`), strict both ways.
+  `score` is `null` and `model_version` is `rules/1` until a model scores (Phase 2). `card` is
+  `null` when gift card balance pays everything; `ip_country` is `null` until IPs are looked up.
+- `503` means PayGuard couldn't decide (its Redis didn't answer): the store's fallback applies.
 - IDs, addresses, and emails are **hashed** before they leave the store. Names, messages, and
   voice recordings never leave.
 - PayGuard adds history features from Redis: velocity per card, device, IP, user, **and address**
   (e.g. distinct accounts shipping to this address in 30 days), plus gift card purchase velocity.
-  The current request is included even though its event hasn't been processed yet.
+  The current request is included even though its event hasn't been processed yet. In v0 the
+  decision service records each request itself (ADR-0027); Phase 3's feature processor takes over.
 - Decision service = hard rules first (blocklists, velocity caps, gift card limits for new
   accounts), then model thresholds. Before a model exists, rules alone decide (realistic cold start).
 

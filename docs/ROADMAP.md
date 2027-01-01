@@ -164,7 +164,9 @@ versioning, device identification.
 **Concepts:** synchronous risk calls, timeouts and fallbacks, rules engines, cold start, manual
 capture, holding fulfillment, review SLAs, audit logs.
 - [ ] PayGuard decision service v0 (`POST /decide`): **rules only** (velocity caps, blocklists,
-      gift card limits for new accounts, address reuse) with features from Redis
+      gift card limits for new accounts, address reuse) with features from Redis.
+      Done: the service, rules and its own Redis history (`payguard.serving`, ADR-0027; address
+      reuse is recorded, no rule: a candidate for my rule). Left: its image and Compose service
 - [ ] Store calls `/decide` with a timeout; fallback policy (ADR); `risk_decisions` table
 - [ ] `review` → manual-capture hold, shipments `on_hold`, gift cards not issued; approve →
       capture, release, issue; reject → cancel everything

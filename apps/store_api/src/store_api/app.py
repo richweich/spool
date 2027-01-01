@@ -6,6 +6,7 @@ import uvicorn
 from fastapi import Depends, FastAPI
 from redis.asyncio import Redis
 
+from payguard.common.logging import configure_logging
 from store_api import (
     __version__,
     addresses_api,
@@ -26,7 +27,6 @@ from store_api import (
 )
 from store_api.clock import Clock, WallClock
 from store_api.db import create_engine, create_sessionmaker
-from store_api.log import configure_logging
 from store_api.migrate import head_revision
 from store_api.payments import PaymentProvider
 from store_api.providers import create_payment_provider

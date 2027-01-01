@@ -30,6 +30,7 @@ from prometheus_client import Counter, start_http_server
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from payguard.common.logging import configure_logging
 from store_api.abandoned import end_next_abandoned_order
 from store_api.clock import Clock, WallClock
 from store_api.db import create_engine, create_sessionmaker
@@ -37,7 +38,6 @@ from store_api.emails import Mailer, SmtpMailer, gift_card_email, order_confirma
 from store_api.fulfillment import move_next_shipment
 from store_api.gift_card_ledger import balance_cents, lock_card
 from store_api.gift_cards import issue, new_code
-from store_api.log import configure_logging
 from store_api.models import Email, WebhookEvent
 from store_api.payment_events import TooEarly, apply_event
 from store_api.payments import PaymentProvider
