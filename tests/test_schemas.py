@@ -27,7 +27,7 @@ SHIPMENT = {"shipment_id": str(uuid.uuid4()), "order_id": ORDER, "user_id_hash":
             "kind": "parcel"}  # fmt: skip
 CARD = {"brand": "visa", "country": "US", "funding": "prepaid", "fingerprint_hash": H}
 MONEY = {"order_id": ORDER, "payment_id": PAYMENT, "user_id_hash": H, "amount_cents": 4200,
-         "currency": "usd"}  # fmt: skip
+         "currency": "USD"}  # fmt: skip
 
 # One valid payload per event type and version.
 PAYLOADS: dict[str, dict[str, Any]] = {
@@ -47,7 +47,7 @@ PAYLOADS: dict[str, dict[str, Any]] = {
     "cart.merged/1": {"from_cart_id": str(uuid.uuid4()), "into_cart_id": str(uuid.uuid4()),
                       "user_id_hash": H, "item_count": 3, "actor": ACTOR},
     "order.created/1": {
-        "order_id": ORDER, "cart_id": str(uuid.uuid4()), "user_id_hash": H, "currency": "usd",
+        "order_id": ORDER, "cart_id": str(uuid.uuid4()), "user_id_hash": H, "currency": "USD",
         "subtotal_cents": 10000, "shipping_cents": 1500, "discount_cents": 1000,
         "gift_card_cents": 2500, "total_cents": 10500, "card_amount_cents": 8000,
         "promo_code_used": True, "is_gift": True,

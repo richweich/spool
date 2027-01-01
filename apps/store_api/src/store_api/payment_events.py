@@ -22,8 +22,10 @@ from typing import Any, Literal
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from payguard.common import schemas as events
+from store_api import outbox
 from store_api.models import ORDER_UNPAID_STATUSES, Order, Payment, WebhookEvent
-from store_api.orders import IllegalTransition, lock_cart_and_order, settle
+from store_api.orders import IllegalTransition, can_settle, lock_cart_and_order, settle
 
 Applied = Literal["applied", "already_applied", "conflict", "ignored"]
 
@@ -60,6 +62,24 @@ async def _payment_and_order(
     return payment, order
 
 
+def _record_dispute(
+    db: AsyncSession, order: Order, payment: Payment, dispute: dict[str, Any], now: datetime
+) -> None:
+    """dispute.created: the amount and reason are the provider's, from the dispute itself."""
+    payload = events.DisputeCreated(
+        order_id=order.id,
+        payment_id=payment.id,
+        user_id_hash=outbox.hashes(db).of(order.user_id),
+        amount_cents=int(dispute["amount"]),
+        currency=str(dispute["currency"]).upper(),  # Stripe writes currencies in lowercase
+        reason=str(dispute["reason"]),
+    )
+    event = events.DisputeCreatedEvent(
+        event_id=outbox.new_event_id(), event_time=now, payload=payload
+    )
+    outbox.record(db, event)
+
+
 async def apply_event(db: AsyncSession, event: WebhookEvent, now: datetime) -> Applied:
     intent: dict[str, Any] = event.payload.get("data", {}).get("object", {})
     match event.type:
@@ -67,32 +87,32 @@ async def apply_event(db: AsyncSession, event: WebhookEvent, now: datetime) -> A
             payment, order = await _payment_and_order(db, event.provider, str(intent["id"]))
             if order.status in ("paid", "disputed"):  # disputed: it was paid before that
                 return "already_applied"
-            try:
-                await settle(db, order, "paid", now)
-            except IllegalTransition:
+            if not can_settle(order, "paid"):
                 # Money taken for an order we already declined or canceled: a person must refund
                 # it (admin pages, S6). Recorded on the event, never silently dropped.
                 return "conflict"
-            payment.status = "succeeded"
+            payment.status = "succeeded"  # before settle, which publishes the payment
             payment.captured_at = now
+            await settle(db, order, "paid", now)
             return "applied"
         case "payment_intent.payment_failed":
             payment, order = await _payment_and_order(db, event.provider, str(intent["id"]))
             if order.status in ("declined", "canceled"):  # ended already, nothing was charged
                 return "already_applied"
-            try:
-                await settle(db, order, "declined", now)
-            except IllegalTransition:
+            if not can_settle(order, "declined"):
                 return "conflict"  # e.g. a failed attempt reported after a success
             error = intent.get("last_payment_error") or {}
-            payment.status = "declined"
+            payment.status = "declined"  # before settle, which publishes the payment
             payment.decline_code = error.get("decline_code") or error.get("code")
+            await settle(db, order, "declined", now)
             return "applied"
         case "charge.dispute.created" | "charge.dispute.updated" | "charge.dispute.funds_withdrawn":
             dispute = event.payload["data"]["object"]
             if dispute["status"] not in DISPUTED or dispute["payment_intent"] is None:
                 return "ignored"
-            _, order = await _payment_and_order(db, event.provider, str(dispute["payment_intent"]))
+            payment, order = await _payment_and_order(
+                db, event.provider, str(dispute["payment_intent"])
+            )
             if order.status == "disputed":
                 return "already_applied"
             if order.status in ORDER_UNPAID_STATUSES:
@@ -101,6 +121,7 @@ async def apply_event(db: AsyncSession, event: WebhookEvent, now: datetime) -> A
                 await settle(db, order, "disputed", now)
             except IllegalTransition:
                 return "conflict"
+            _record_dispute(db, order, payment, dispute, now)
             return "applied"
         case _:
             return "ignored"  # Stripe sends what the endpoint subscribes to; extras are harmless

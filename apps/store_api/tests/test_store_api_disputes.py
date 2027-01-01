@@ -60,6 +60,8 @@ def dispute_event(
                 "id": "du_1",
                 "object": "dispute",
                 "status": status,
+                "amount": 4000,  # Stripe: the disputed amount, in cents
+                "currency": "usd",
                 "reason": "fraudulent",
                 "payment_intent": intent_id,
             }

@@ -42,7 +42,7 @@ Cents = Annotated[int, Field(ge=0)]
 PositiveCents = Annotated[int, Field(gt=0)]
 Quantity = Annotated[int, Field(ge=1)]
 Country = Annotated[str, StringConstraints(pattern=r"^[A-Z]{2}$")]  # ISO 3166-1 alpha-2
-Currency = Annotated[str, StringConstraints(pattern=r"^[a-z]{3}$")]  # ISO 4217, lowercase
+Currency = Annotated[str, StringConstraints(pattern=r"^[A-Z]{3}$")]  # ISO 4217, e.g. USD
 # Category slugs and provider codes are plain strings, not Literals: a new category or a new
 # decline code isn't a breaking change, and a Literal would send it to the dead-letter topic.
 Slug = Annotated[str, StringConstraints(pattern=r"^[a-z0-9]+(-[a-z0-9]+)*$", max_length=32)]

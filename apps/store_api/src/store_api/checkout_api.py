@@ -23,6 +23,8 @@ from pydantic_core import PydanticCustomError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from payguard.common import schemas as events
+from store_api import outbox
 from store_api.addresses_api import AddressOut
 from store_api.auth import CurrentUser
 from store_api.cart_api import (
@@ -55,6 +57,7 @@ from store_api.models import (
 )
 from store_api.net import stored_client_ip
 from store_api.orders import cancel_unpaid_order
+from store_api.outbox import new_event_id
 from store_api.payments import Provider
 from store_api.redemption import CODE_MAX, apply_card, find_card
 from store_api.settings import Settings
@@ -208,6 +211,63 @@ def _dollars(cents: int) -> str:
     return f"${cents // 100:,}" if cents % 100 == 0 else f"${cents / 100:,.2f}"
 
 
+def _record_order_created(
+    db: AsyncSession,
+    request: Request,
+    order: Order,
+    cart: CartOut,
+    shipments: list[Shipment],
+    shipment_of: dict[uuid.UUID, uuid.UUID],
+) -> None:
+    """Add order.created, as it was stored, to the checkout's transaction."""
+    settings: Settings = request.app.state.settings
+    hashes = outbox.hashes(db)
+    payload = events.OrderCreated(
+        order_id=order.id,
+        cart_id=order.cart_id,
+        user_id_hash=hashes.of(order.user_id),
+        currency=order.currency,
+        subtotal_cents=order.subtotal_cents,
+        shipping_cents=order.shipping_cents,
+        discount_cents=order.discount_cents,
+        gift_card_cents=order.gift_card_cents,
+        total_cents=order.total_cents,
+        card_amount_cents=order.card_amount_cents,
+        promo_code_used=order.promo_code is not None,
+        is_gift=any(shipment.is_gift for shipment in shipments),
+        items=tuple(
+            events.OrderItem(
+                product_id=line.product.id,
+                category=line.product.category,
+                quantity=line.quantity,
+                unit_price_cents=line.product.price_cents,
+                personalized=line.engraving is not None,
+                shipment_id=shipment_of.get(line.product.id),
+            )
+            for line in cart.lines
+            if line.available  # as _priced_items: what the order sells
+        ),
+        shipments=tuple(
+            events.OrderShipment.model_validate(  # validated, as kind is a str column
+                {
+                    "shipment_id": shipment.id,
+                    "kind": shipment.kind,
+                    "country": shipment.country,
+                    "address_hash": shipment.address_hash,
+                    "is_gift": shipment.is_gift,
+                    "delivery_date": shipment.delivery_date,
+                }
+            )
+            for shipment in shipments
+        ),
+        actor=hashes.actor(request, settings),
+    )
+    event = events.OrderCreatedEvent(
+        event_id=new_event_id(), event_time=order.created_at, payload=payload
+    )
+    outbox.record(db, event)
+
+
 def _priced_items(cart: CartOut) -> list[OrderItemOut]:
     return [
         OrderItemOut(
@@ -338,6 +398,7 @@ async def checkout(
             raise _gift_card_changed() from None
     # One shipment per delivery, all to the one address, each with the gift's card (ADR-0019).
     shipment_of: dict[uuid.UUID, uuid.UUID] = {}  # product -> the shipment it travels in
+    shipments: list[Shipment] = []
     for delivery in deliveries:
         to = delivery.address
         shipment = Shipment(
@@ -359,6 +420,7 @@ async def checkout(
             delivery_date=body.delivery_date if delivery.kind == "flowers" else None,
         )
         db.add(shipment)
+        shipments.append(shipment)
         await db.flush()
         shipment_of.update((line.product.id, shipment.id) for line in delivery.lines)
     db.add_all(
@@ -386,6 +448,7 @@ async def checkout(
             for line in gift_card_lines(cart)
             for _ in range(line.quantity)  # each card has its own code
         )
+    _record_order_created(db, request, order, cart, shipments, shipment_of)
     await db.commit()
     return OrderOut(
         id=order.id,
