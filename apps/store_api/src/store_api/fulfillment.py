@@ -22,8 +22,10 @@ from datetime import UTC, datetime, time, timedelta
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from payguard.common import schemas as events
+from store_api import outbox
 from store_api.clock import Clock
-from store_api.models import Shipment
+from store_api.models import Order, Shipment
 from store_api.shipments import ALLOWED, check_shipment_move
 from store_api.shipping import country
 
@@ -34,22 +36,50 @@ FLOWERS_ON_THE_ROAD = timedelta(hours=4)
 _CANCELABLE = [status for status, targets in ALLOWED.items() if "canceled" in targets]
 
 
-async def release(db: AsyncSession, order_id: uuid.UUID, now: datetime) -> None:
+async def release(db: AsyncSession, order: Order, now: datetime) -> None:
     """The order is paid: its shipments are due for work. Doesn't commit."""
-    await db.execute(
+    released = await db.scalars(
         update(Shipment)
-        .where(Shipment.order_id == order_id, Shipment.status == "pending")
+        .where(Shipment.order_id == order.id, Shipment.status == "pending")
         .values(next_move_at=now)
+        .returning(Shipment)
     )
+    for shipment in released:
+        _record(db, events.ShipmentReleased, shipment, order.user_id, now)
 
 
-async def cancel(db: AsyncSession, order_id: uuid.UUID) -> None:
+async def cancel(db: AsyncSession, order: Order, now: datetime) -> None:
     """The order won't happen: cancel its shipments that haven't left. Doesn't commit."""
-    await db.execute(
+    canceled = await db.scalars(
         update(Shipment)
-        .where(Shipment.order_id == order_id, Shipment.status.in_(_CANCELABLE))
+        .where(Shipment.order_id == order.id, Shipment.status.in_(_CANCELABLE))
         .values(status="canceled", next_move_at=None)
+        .returning(Shipment)
     )
+    for shipment in canceled:
+        _record(db, events.ShipmentCanceled, shipment, order.user_id, now)
+
+
+_ShipmentEvent = (
+    type[events.ShipmentReleased]
+    | type[events.ShipmentShipped]
+    | type[events.ShipmentDelivered]
+    | type[events.ShipmentCanceled]
+)
+
+
+def _record(
+    db: AsyncSession, event: _ShipmentEvent, shipment: Shipment, user_id: uuid.UUID, at: datetime
+) -> None:
+    payload = events.ShipmentMoved.model_validate(  # validated, as kind is a str column
+        {
+            "shipment_id": shipment.id,
+            "order_id": shipment.order_id,
+            "user_id_hash": outbox.hashes(db).of(user_id),
+            "kind": shipment.kind,
+        }
+    )
+    outbox.record(db, event(event_id=outbox.new_event_id(), event_time=at, payload=payload))
 
 
 async def move_next_shipment(
@@ -66,7 +96,16 @@ async def move_next_shipment(
         )
         if shipment is None or shipment.next_move_at is None:
             return None
-        _move(shipment, shipment.next_move_at)
+        due = shipment.next_move_at
+        _move(shipment, due)
+        moved: dict[str, _ShipmentEvent] = {
+            "shipped": events.ShipmentShipped,
+            "delivered": events.ShipmentDelivered,
+        }
+        if shipment.status in moved:  # into processing is internal: released said it's coming
+            owner = select(Order.user_id).where(Order.id == shipment.order_id)
+            user_id = (await db.execute(owner)).scalar_one()
+            _record(db, moved[shipment.status], shipment, user_id, due)  # due time, ADR-0020
         await db.commit()
         return shipment
 

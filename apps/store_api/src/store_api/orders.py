@@ -85,7 +85,7 @@ async def settle(db: AsyncSession, order: Order, to: Outcome, now: datetime) -> 
             .values(order_id=order.id, kind="order_confirmation", created_at=now, send_after=now)
             .on_conflict_do_nothing(constraint="emails_one_of_each")
         )
-        await fulfillment.release(db, order.id, now)
+        await fulfillment.release(db, order, now)
         await gift_cards.schedule(db, order.id, now)
         await gift_card_ledger.spend(db, order.id, now)
     elif to == "declined":
@@ -93,7 +93,7 @@ async def settle(db: AsyncSession, order: Order, to: Outcome, now: datetime) -> 
     elif to == "disputed":
         # The money is being taken back: stop what hasn't left yet. A box on its way is gone, and
         # so is gift card money already spent.
-        await fulfillment.cancel(db, order.id)
+        await fulfillment.cancel(db, order, now)
         await gift_cards.void_bought(db, order.id, now)
 
 
@@ -152,7 +152,7 @@ async def _give_back(db: AsyncSession, order: Order, now: datetime) -> None:
     """What an order that won't happen was holding: its promo use, its shipments, the gift cards
     it was buying, and the gift card money it was going to pay with."""
     await release_promo_use(db, order.promo_code)
-    await fulfillment.cancel(db, order.id)
+    await fulfillment.cancel(db, order, now)
     await gift_cards.cancel(db, order.id)
     await gift_card_ledger.release(db, order.id, now)
 
