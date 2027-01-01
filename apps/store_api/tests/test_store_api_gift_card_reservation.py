@@ -48,7 +48,7 @@ def reserve_at_once(
         start = asyncio.Barrier(len(orders))
 
         async def one(order_id: uuid.UUID) -> Outcome:
-            async with create_sessionmaker(engine)() as db:
+            async with create_sessionmaker(engine, settings)() as db:
                 await db.connection()  # connect first, so nobody gets a head start
                 await start.wait()
                 try:

@@ -38,7 +38,7 @@ def sweep(
         done: list[Ended] = []
         try:
             while ended := await end_next_abandoned_order(
-                create_sessionmaker(engine), Clock(now), provider
+                create_sessionmaker(engine, settings), Clock(now), provider
             ):
                 done.append(ended)
                 assert len(done) <= limit, "the same order keeps coming back"
@@ -157,7 +157,7 @@ def test_a_customer_who_is_paying_right_now_is_skipped(
                 await paying.execute(text("SELECT id FROM carts FOR UPDATE"))
                 async with asyncio.timeout(5):  # skipped, not waited for
                     return await end_next_abandoned_order(
-                        create_sessionmaker(engine), Clock(due), provider(customer)
+                        create_sessionmaker(engine, db_settings), Clock(due), provider(customer)
                     )
         finally:
             await engine.dispose()
@@ -184,7 +184,7 @@ def test_an_order_paid_just_before_the_lock_stays_paid(
         event.listen(engine.sync_engine, "after_cursor_execute", after)
         try:
             return await end_next_abandoned_order(
-                create_sessionmaker(engine), Clock(due), provider(customer)
+                create_sessionmaker(engine, db_settings), Clock(due), provider(customer)
             )
         finally:
             await engine.dispose()

@@ -13,12 +13,15 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from payguard.common.schemas import AddressAdded, AddressAddedEvent
+from store_api import outbox
 from store_api.auth import CurrentUser
 from store_api.clock import Clock, get_clock
 from store_api.db import get_db
 from store_api.errors import ApiError, ErrorResponse
 from store_api.hashing import keyed_hash
 from store_api.models import Address
+from store_api.outbox import new_event_id
 from store_api.settings import Settings
 from store_api.shipping import COUNTRIES, CountryCode, shipping_cents
 
@@ -140,6 +143,19 @@ async def add_address(
         **body.model_dump(),
     )
     db.add(address)
+    await db.flush()  # the address's ID, for the event
+    hashes = outbox.hashes(db)
+    payload = AddressAdded(
+        user_id_hash=hashes.of(user.id),
+        address_id=address.id,
+        address_hash=normalized_hash,
+        country=address.country,
+        actor=hashes.actor(request, settings),
+    )
+    event = AddressAddedEvent(
+        event_id=new_event_id(), event_time=address.created_at, payload=payload
+    )
+    outbox.record(db, event)
     await db.commit()
     return AddressOut.model_validate(address, from_attributes=True)
 

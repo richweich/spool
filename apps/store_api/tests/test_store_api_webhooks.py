@@ -75,7 +75,7 @@ def work(settings: Settings, clock: Clock | None = None) -> int:
         handled = 0
         try:
             while await process_next(
-                create_sessionmaker(engine), clock or Clock(datetime.now(UTC))
+                create_sessionmaker(engine, settings), clock or Clock(datetime.now(UTC))
             ):
                 handled += 1
         finally:

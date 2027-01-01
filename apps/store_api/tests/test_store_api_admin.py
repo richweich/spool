@@ -50,7 +50,7 @@ def promote(settings: Settings, email: str) -> bool:
     async def run() -> bool:
         engine = create_engine(settings)
         try:
-            async with create_sessionmaker(engine)() as db:
+            async with create_sessionmaker(engine, settings)() as db:
                 return await make_admin(db, email)
         finally:
             await engine.dispose()
@@ -184,7 +184,10 @@ def test_a_void_waits_for_an_order_that_is_reserving_and_takes_only_the_rest(
     async def race() -> Any:
         engine = create_engine(db_settings)
         try:
-            async with create_sessionmaker(engine)() as db, engine.connect() as watcher:
+            async with (
+                create_sessionmaker(engine, db_settings)() as db,
+                engine.connect() as watcher,
+            ):
                 await reserve(db, card_id, other_order, 3000, FRIDAY)
                 await db.flush()  # not committed: a void that doesn't wait still reads $50
                 voiding = asyncio.create_task(asyncio.to_thread(void, admin, card_id))
@@ -275,7 +278,7 @@ def test_a_void_and_a_release_at_once_leave_nothing_on_the_card(
 
     async def race() -> None:
         engine = create_engine(db_settings)
-        sessions = create_sessionmaker(engine)
+        sessions = create_sessionmaker(engine, db_settings)
 
         async def do(step: str, db: AsyncSession) -> None:
             if step == "release":

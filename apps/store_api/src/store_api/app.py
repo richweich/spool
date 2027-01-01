@@ -52,7 +52,7 @@ def create_app(
         app.state.payment_provider = payment_provider or create_payment_provider(settings)
         app.state.head_revision = head_revision(settings)
         app.state.engine = create_engine(settings)
-        app.state.sessionmaker = create_sessionmaker(app.state.engine)
+        app.state.sessionmaker = create_sessionmaker(app.state.engine, settings)
         # Short timeouts: when Redis is down, rate limiting fails open fast instead of making
         # every login wait for a connection that won't come.
         redis = Redis.from_url(settings.redis_url, socket_timeout=0.25, socket_connect_timeout=0.25)

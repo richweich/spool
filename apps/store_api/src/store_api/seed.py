@@ -92,7 +92,7 @@ async def seed_promo_codes(db: AsyncSession) -> None:
 async def _main(settings: Settings) -> None:
     engine = create_engine(settings)
     try:
-        async with create_sessionmaker(engine)() as db:
+        async with create_sessionmaker(engine, settings)() as db:
             await seed_catalog(db)
             await seed_promo_codes(db)
     finally:

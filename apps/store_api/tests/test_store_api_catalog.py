@@ -19,7 +19,7 @@ def seed(settings: Settings) -> None:
     async def run() -> None:
         engine = create_async_engine(settings.database_url())
         try:
-            async with create_sessionmaker(engine)() as db:
+            async with create_sessionmaker(engine, settings)() as db:
                 await seed_catalog(db)
         finally:
             await engine.dispose()

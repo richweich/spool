@@ -222,7 +222,7 @@ async def run(
     settings: Settings, clock: Clock, stop: asyncio.Event, mailer: Mailer | None = None
 ) -> None:
     engine = create_engine(settings)
-    sessionmaker = create_sessionmaker(engine)
+    sessionmaker = create_sessionmaker(engine, settings)
     mailer = mailer or SmtpMailer(
         settings.smtp_host, settings.smtp_port, settings.smtp_timeout_seconds
     )
