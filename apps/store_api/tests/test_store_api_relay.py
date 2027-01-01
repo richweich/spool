@@ -21,7 +21,14 @@ from testcontainers.core.container import DockerContainer
 
 from payguard.common.schemas import STORE_EVENTS_TOPIC, UserSignedUp, parse_store_event
 from store_api.db import create_engine, create_sessionmaker
-from store_api.relay import KafkaPublisher, Outgoing, measure_backlog, relay_batch
+from store_api.relay import (
+    KafkaPublisher,
+    Outgoing,
+    clean_up,
+    delete_published,
+    measure_backlog,
+    relay_batch,
+)
 from store_api.settings import Settings
 
 pytestmark = pytest.mark.integration
@@ -161,6 +168,59 @@ def test_two_relays_never_send_the_same_row_at_once(clean_state: Settings, sql: 
     a, b = asyncio.run(run())
     assert sorted(a.batches[0] + b.batches[0]) == rows  # each row once: SKIP LOCKED
     assert unpublished(sql) == []
+
+
+def remaining(sql: Sql) -> list[int]:
+    return [row_id for (row_id,) in sql("SELECT id FROM outbox_events ORDER BY id")]
+
+
+def age(sql: Sql, row_id: int, published_days_ago: float | None, created_days_ago: float) -> None:
+    sql(
+        "UPDATE outbox_events SET created_at = now() - make_interval(days => :created),"
+        " published_at = now() - make_interval(days => :published) WHERE id = :id",
+        {"created": created_days_ago, "published": published_days_ago, "id": row_id},
+    )
+
+
+def delete_old(settings: Settings, batch_size: int = 100) -> int:
+    async def run() -> int:
+        engine = create_engine(settings)
+        try:
+            return await delete_published(create_sessionmaker(engine, settings), 7, batch_size)
+        finally:
+            await engine.dispose()
+
+    return asyncio.run(run())
+
+
+def test_only_rows_published_past_retention_are_deleted(clean_state: Settings, sql: Sql) -> None:
+    gone, recent, stuck, fresh = (add_row(sql) for _ in range(4))
+    age(sql, gone, published_days_ago=8, created_days_ago=8)
+    age(sql, recent, published_days_ago=6, created_days_ago=9)  # published late: 6 days is young
+    age(sql, stuck, published_days_ago=None, created_days_ago=30)  # never sent: kept, however old
+    assert delete_old(clean_state) == 1
+    assert remaining(sql) == [recent, stuck, fresh]
+
+
+def test_cleanup_goes_a_batch_at_a_time_until_done(clean_state: Settings, sql: Sql) -> None:
+    rows = [add_row(sql) for _ in range(5)]
+    keep = add_row(sql)
+    for row_id in rows:
+        age(sql, row_id, published_days_ago=10, created_days_ago=10)
+    assert delete_old(clean_state, batch_size=2) == 2
+    assert remaining(sql) == [*rows[2:], keep]  # oldest ids first
+
+    async def run() -> None:
+        engine = create_engine(clean_state)
+        try:
+            settings = clean_state.model_copy(update={"relay_batch_size": 2})
+            await clean_up(create_sessionmaker(engine, settings), settings)
+        finally:
+            await engine.dispose()
+
+    asyncio.run(run())
+    assert remaining(sql) == [keep]
+    assert REGISTRY.get_sample_value("store_relay_deleted_total") is not None
 
 
 def test_the_backlog_is_measured(clean_state: Settings, sql: Sql) -> None:

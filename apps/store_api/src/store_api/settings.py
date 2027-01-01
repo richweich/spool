@@ -93,6 +93,10 @@ class Settings(BaseSettings):
     relay_delivery_timeout_seconds: float = 10.0
     relay_poll_seconds: float = 0.2
     relay_metrics_port: int = 9102
+    # Published rows are deleted once Kafka has dropped its copy too (the topic keeps 7 days, in
+    # create-topics.sh): until then the row is how to check what was sent. Checked this often.
+    outbox_retention_days: float = 7.0
+    relay_cleanup_interval_seconds: float = 300.0
 
     # Outgoing email (store-worker only). Defaults fit Mailpit on this machine; Compose points
     # the worker at the mailpit service. A real relay would also need TLS and credentials.

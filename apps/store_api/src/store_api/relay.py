@@ -15,20 +15,26 @@ rows are sent again. That is at-least-once delivery, and consumers deduplicate o
   in one go), but two relays can interleave one user's events; one keeps them in order.
 - **Order within a user** holds except after a delivery failure: a failed row is retried after
   later ones went out. Consumers use `event_time` for anything about time, never arrival order.
+
+Every few minutes the relay also deletes published rows older than the topic's retention, so
+the table holds about a week of events however long the store runs. Unpublished rows are never
+deleted, however old.
 """
 
 import asyncio
 import contextlib
 import json
 import signal
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Protocol
 
 import structlog
 from confluent_kafka import KafkaError, Message, Producer
 from prometheus_client import Counter, Gauge, start_http_server
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from store_api.db import create_engine, create_sessionmaker
@@ -40,6 +46,7 @@ log = structlog.get_logger(__name__)
 
 PUBLISHED = Counter("store_relay_published_total", "Outbox events Kafka confirmed.")
 FAILED = Counter("store_relay_failed_total", "Outbox events Kafka refused or timed out on.")
+DELETED = Counter("store_relay_deleted_total", "Published outbox rows deleted after retention.")
 UNPUBLISHED = Gauge("store_outbox_unpublished", "Outbox events waiting for the relay.")
 OLDEST = Gauge(
     "store_outbox_oldest_unpublished_seconds",
@@ -162,15 +169,58 @@ async def measure_backlog(sessionmaker: async_sessionmaker[AsyncSession]) -> Non
     OLDEST.set(float(oldest))
 
 
+async def delete_published(
+    sessionmaker: async_sessionmaker[AsyncSession], retention_days: float, batch_size: int
+) -> int:
+    """Delete up to `batch_size` rows published more than `retention_days` ago; how many.
+
+    Operations time (`published_at` is Postgres's clock, like `created_at`), not event time:
+    this is about how long the copy is useful, not about the data. Oldest ids first, walking
+    the primary key: rows are published roughly in id order, so the old ones are at the start
+    and no index on `published_at` is needed. Small batches keep each transaction short."""
+    cutoff = func.now() - timedelta(days=retention_days)
+    old = (
+        select(OutboxEvent.id)
+        .where(OutboxEvent.published_at < cutoff)
+        .order_by(OutboxEvent.id)
+        .limit(batch_size)
+        .scalar_subquery()
+    )
+    async with sessionmaker() as db:
+        result = await db.execute(delete(OutboxEvent).where(OutboxEvent.id.in_(old)))
+        await db.commit()
+    deleted: int = result.rowcount  # type: ignore[attr-defined]
+    DELETED.inc(deleted)
+    return deleted
+
+
+async def clean_up(sessionmaker: async_sessionmaker[AsyncSession], settings: Settings) -> None:
+    """Delete everything past retention, a batch at a time."""
+    total = 0
+    while True:
+        deleted = await delete_published(
+            sessionmaker, settings.outbox_retention_days, settings.relay_batch_size
+        )
+        total += deleted
+        if deleted < settings.relay_batch_size:
+            break
+    if total:
+        log.info("outbox_cleaned", deleted=total)
+
+
 async def run(settings: Settings, publisher: Publisher, stop: asyncio.Event) -> None:
     engine = create_engine(settings)
     sessionmaker = create_sessionmaker(engine, settings)
     log.info("relay_started")
+    next_cleanup = 0.0  # monotonic: the first cleanup runs right away
     try:
         while not stop.is_set():
             try:
                 confirmed = await relay_batch(sessionmaker, publisher, settings.relay_batch_size)
                 await measure_backlog(sessionmaker)
+                if time.monotonic() >= next_cleanup:
+                    await clean_up(sessionmaker, settings)
+                    next_cleanup = time.monotonic() + settings.relay_cleanup_interval_seconds
             except Exception:
                 # Postgres down, for example: keep the process up and try again shortly.
                 log.exception("relay_iteration_failed")

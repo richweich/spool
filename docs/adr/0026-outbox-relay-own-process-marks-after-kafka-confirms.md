@@ -45,6 +45,7 @@ Kafka. In a loop:
   reasoning is in the review queue for M0.
 - A user's events stay in order except after a failed delivery, when the failed one goes out
   after later ones. Consumers must use `event_time`, never arrival order, for anything about time.
-- Published rows stay in the table. A cleanup (delete published rows older than Kafka's 7-day
-  retention) is needed before the simulator writes months of history.
+- Published rows are deleted by the relay once they are older than the topic's 7-day retention
+  (`outbox_retention_days`, checked every 5 minutes): until then a row is how to check what was
+  sent. Unpublished rows are never deleted. Added in a follow-up PR, before S7's months of history.
 - The `store` profile now runs Kafka: about 1 GB more RAM.

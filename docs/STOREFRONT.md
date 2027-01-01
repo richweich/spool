@@ -333,7 +333,7 @@ dates all use it too.
 | `promo_codes` | code, percent_off, max_uses, used, valid_from, valid_to | |
 | `subscriptions` *(optional)* | id, user_id, provider_subscription_id, address_id, status, current_period_end | Monthly care package |
 | `webhook_events` | provider_event_id (unique), type, payload, processed_at | Idempotency |
-| `outbox_events` | id, event_id, topic, key, value, created_at, published_at | Transactional outbox (`outbox.py`): written in the same transaction as the change. `value` is the whole message, `key` the partition key (user hash, or device hash without an account). `store-relay` publishes rows with no `published_at` in `id` order and marks them once Kafka confirms (ADR-0026) |
+| `outbox_events` | id, event_id, topic, key, value, created_at, published_at | Transactional outbox (`outbox.py`): written in the same transaction as the change. `value` is the whole message, `key` the partition key (user hash, or device hash without an account). `store-relay` publishes rows with no `published_at` in `id` order and marks them once Kafka confirms (ADR-0026), then deletes them after the topic's 7-day retention |
 | `audit_log` | id, at, actor_id, action (`gift_card.void`/`gift_card.resend`), target_id, note | Admin actions, written with the change. Append-only, enforced by a trigger |
 
 ## 7. Risk request contract (store → PayGuard)

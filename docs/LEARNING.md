@@ -54,6 +54,7 @@ How to use it:
 - [ ] Why does the relay set `published_at` only after Kafka confirms, and what does that cost consumers?
 - [ ] Why can't the relay keep a "last id sent" cursor? (ids are given at insert, rows commit later)
 - [ ] Why is the relay its own process and not a step in the worker? What does two relays at once break?
+- [ ] Why are published outbox rows kept for 7 days and then deleted, and why never the unpublished ones?
 
 ### Phase S6 — Risk hook and review
 - [ ] Fail open vs fail closed when the decision service is down: what did I choose and why?
