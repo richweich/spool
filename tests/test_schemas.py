@@ -16,6 +16,7 @@ from payguard.common.schemas import (
     StoreEvent,
     UserLoggedIn,
     parse_store_event,
+    partition_key,
     serialize_store_event,
 )
 
@@ -83,7 +84,8 @@ PAYLOADS: dict[str, dict[str, Any]] = {
                                     "user_id_hash": None, "actor": ACTOR},
     "gift_card.redeemed/1": {"gift_card_id": CARD_ID, "order_id": ORDER, "user_id_hash": H,
                              "amount_cents": 2500},
-    "gift_card.voided/1": {"gift_card_id": CARD_ID, "amount_cents": 0, "reason": "dispute"},
+    "gift_card.voided/1": {"gift_card_id": CARD_ID, "user_id_hash": H, "amount_cents": 0,
+                           "reason": "dispute"},
 }  # fmt: skip
 
 STORE_EVENT: TypeAdapter[StoreEvent] = TypeAdapter(StoreEvent)
@@ -205,3 +207,10 @@ def test_events_cannot_be_changed_after_they_are_built() -> None:
     assert isinstance(event, OrderCreatedEvent)
     with pytest.raises(ValidationError, match="frozen"):
         event.payload.total_cents = 1
+
+
+@pytest.mark.parametrize("tag", PAYLOADS)
+def test_every_event_has_a_partition_key(tag: str) -> None:
+    event = build(envelope(tag))
+    user = PAYLOADS[tag]["user_id_hash"]
+    assert partition_key(event) == (user or ACTOR["device_id_hash"])

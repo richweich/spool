@@ -309,6 +309,7 @@ class GiftCardRedeemed(_Model):
 
 class GiftCardVoided(_Model):
     gift_card_id: UUID
+    user_id_hash: Hash  # the buyer
     amount_cents: Cents  # what was left and taken back
     reason: Literal["admin", "dispute"]
 
@@ -514,6 +515,15 @@ StoreEvent = Annotated[
 ]
 
 _store_event: TypeAdapter[StoreEvent] = TypeAdapter(StoreEvent)
+
+
+def partition_key(event: StoreEvent) -> str:
+    """The Kafka key: the user's hash, so one user's events stay in order on one partition. Events
+    with no account yet (a guest cart, a login to an unknown email) use the device's hash."""
+    payload = event.payload
+    if payload.user_id_hash is not None:
+        return payload.user_id_hash
+    return payload.actor.device_id_hash  # every payload whose user can be missing has an actor
 
 
 def parse_store_event(message: str | bytes) -> StoreEvent:
