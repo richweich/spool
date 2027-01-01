@@ -6,7 +6,9 @@ login either takes the guest cart with it or doesn't happen.
 """
 
 import uuid
+from dataclasses import dataclass
 from datetime import datetime
+from typing import Final, Literal
 
 from sqlalchemy import Uuid, func, literal, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
@@ -70,11 +72,25 @@ async def release_promo_use(db: AsyncSession, code: str | None) -> None:
         )
 
 
+@dataclass(frozen=True)
+class GuestCartMoved:
+    """The guest cart's lines are now in the account: `into_cart_id` is the guest cart itself
+    when it was adopted."""
+
+    from_cart_id: uuid.UUID
+    into_cart_id: uuid.UUID
+    item_count: int  # lines that came from the guest cart
+
+
+KEPT: Final = "kept"
+
+
 async def merge_guest_cart(
     db: AsyncSession, cart_token: str | None, user_id: uuid.UUID, now: datetime
-) -> bool:
-    """Move the visitor's open cart into the user's account. Doesn't commit. Returns False when
-    the guest cart was kept for later (below), so its cookie must stay.
+) -> GuestCartMoved | Literal["kept"] | None:
+    """Move the visitor's open cart into the user's account. Doesn't commit. Returns what moved,
+    None when there was no guest cart, and KEPT when it was kept for later (below), so its cookie
+    must stay.
 
     - No open account cart: the guest cart is adopted (its owner becomes the user), keeping its
       created_at, since cart age is a fraud feature.
@@ -91,14 +107,15 @@ async def merge_guest_cart(
     finds it no longer open and does nothing.
     """
     if not is_token(cart_token):
-        return True
+        return None
     guest_id: uuid.UUID | None = await db.scalar(
         select(Cart.id)
         .where(Cart.guest_token_hash == sha256_hex(cart_token), Cart.status == "open")
         .with_for_update()
     )
     if guest_id is None:
-        return True
+        return None
+    item_count = await db.scalar(select(func.count()).where(CartItem.cart_id == guest_id)) or 0
 
     account_id = await _open_account_cart(db, user_id)
     if account_id is None:
@@ -111,7 +128,7 @@ async def merge_guest_cart(
                     .where(Cart.id == guest_id)
                     .values(user_id=user_id, guest_token_hash=None, updated_at=now)
                 )
-            return True
+            return GuestCartMoved(guest_id, guest_id, item_count)
         except IntegrityError as refused:
             account_id = await _open_account_cart(db, user_id)
             if account_id is None:  # impossible: an open account cart is why it was refused
@@ -123,7 +140,7 @@ async def merge_guest_cart(
         )
     )
     if live_order is not None:
-        return False
+        return KEPT
 
     # Copy every guest line into the account cart in one statement; a line the account cart
     # already has collides on the one-line-per-variant constraint and adds up instead.
@@ -156,7 +173,7 @@ async def merge_guest_cart(
         .where(Cart.id == account_id)
         .values(updated_at=now, promo_code=func.coalesce(Cart.promo_code, guest_promo))
     )
-    return True
+    return GuestCartMoved(guest_id, account_id, item_count)
 
 
 async def _open_account_cart(db: AsyncSession, user_id: uuid.UUID) -> uuid.UUID | None:

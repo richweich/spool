@@ -20,6 +20,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from payguard.common.schemas import (
+    CartMerged,
+    CartMergedEvent,
     LoginAttempt,
     SignupAttempt,
     StoreEvent,
@@ -27,7 +29,7 @@ from payguard.common.schemas import (
     UserSignedUp,
 )
 from store_api import outbox
-from store_api.carts import CART_COOKIE, merge_guest_cart
+from store_api.carts import CART_COOKIE, KEPT, GuestCartMoved, merge_guest_cart
 from store_api.clock import Clock, get_clock
 from store_api.db import get_db
 from store_api.devices import touch_device
@@ -224,8 +226,20 @@ async def _take_guest_cart(
     """Move the visitor's cart into the account; committed with the session that follows. The
     cookie goes too: from now on the cart is found through the session. A guest cart kept for a
     later login (the account cart is being paid for) keeps its cookie."""
-    taken = await merge_guest_cart(db, cart_token, user.id, clock.now())
-    if cart_token is not None and taken:
+    now = clock.now()
+    moved = await merge_guest_cart(db, cart_token, user.id, now)
+    if isinstance(moved, GuestCartMoved):
+        settings = _settings(request)
+        hashes = outbox.hashes(db)
+        payload = CartMerged(
+            from_cart_id=moved.from_cart_id,
+            into_cart_id=moved.into_cart_id,
+            user_id_hash=hashes.of(user.id),
+            item_count=moved.item_count,
+            actor=hashes.actor(request, settings),
+        )
+        outbox.record(db, CartMergedEvent(event_id=new_event_id(), event_time=now, payload=payload))
+    if cart_token is not None and moved != KEPT:
         response.delete_cookie(
             CART_COOKIE,
             httponly=True,
