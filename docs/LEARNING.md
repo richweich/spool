@@ -51,6 +51,9 @@ How to use it:
 - [ ] How do I evolve an event schema without breaking the feature processor?
 - [ ] Why does each event type have its own version instead of one for the topic?
 - [ ] Which IDs in an event are hashed and which aren't, and why the difference?
+- [ ] Why does the relay set `published_at` only after Kafka confirms, and what does that cost consumers?
+- [ ] Why can't the relay keep a "last id sent" cursor? (ids are given at insert, rows commit later)
+- [ ] Why is the relay its own process and not a step in the worker? What does two relays at once break?
 
 ### Phase S6 — Risk hook and review
 - [ ] Fail open vs fail closed when the decision service is down: what did I choose and why?
