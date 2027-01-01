@@ -554,6 +554,9 @@ wheels = [
 name = "payguard"
 version = "0.1.0"
 source = { editable = "." }
+dependencies = [
+    { name = "pydantic" },
+]
 
 [package.dev-dependencies]
 dev = [
@@ -566,6 +569,7 @@ dev = [
 ]
 
 [package.metadata]
+requires-dist = [{ name = "pydantic", specifier = "==2.14.4" }]
 
 [package.metadata.requires-dev]
 dev = [
@@ -863,6 +867,7 @@ dependencies = [
     { name = "email-validator" },
     { name = "fastapi" },
     { name = "httpx2" },
+    { name = "payguard" },
     { name = "prometheus-client" },
     { name = "pydantic-settings" },
     { name = "redis" },
@@ -880,6 +885,7 @@ requires-dist = [
     { name = "email-validator", specifier = "==2.4.0" },
     { name = "fastapi", specifier = "==0.165.0" },
     { name = "httpx2", specifier = "==2.16.2" },
+    { name = "payguard", editable = "." },
     { name = "prometheus-client", specifier = "==0.26.0" },
     { name = "pydantic-settings", specifier = "==2.16.3" },
     { name = "redis", specifier = "==8.2.0" },

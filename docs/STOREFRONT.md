@@ -441,8 +441,9 @@ the submitted values.
 
 ## 9. Events (`store.events`, keyed by user ID hash)
 Every event: `event_id`, `event_type`, `schema_version`, `event_time`, plus a payload.
-- **User:** `user.signed_up` · `user.logged_in` (success/fail) · `user.password_changed` ·
-  `address.added`
+`schema_version` counts per event type (ADR-0025). `event_id` is what consumers deduplicate on.
+- **User:** `user.signed_up` (success/fail) · `user.logged_in` (success/fail) ·
+  `user.password_changed` · `address.added`
 - **Cart:** `cart.item_added` · `cart.item_removed` · `cart.merged`
 - **Order and payment:** `order.created` (items, shipments, gift flags) · `risk.decided` ·
   `payment.authorized` · `payment.captured` · `payment.declined` · `payment.canceled` ·
@@ -453,6 +454,8 @@ Every event: `event_id`, `event_type`, `schema_version`, `event_time`, plus a pa
   `gift_card.redeemed` · `gift_card.voided`
 
 Pydantic schemas live in `src/payguard/common/schemas.py`, shared by the store and PayGuard.
+Identifiers are keyed hashes, as in the risk request (section 7); our own order, shipment, payment
+and gift card IDs stay as they are.
 
 ## 10. Frontend pages and feel
 **Store:** `/` home (hero, categories, "send something far away") · `/c/[category]` ·
