@@ -157,7 +157,7 @@ versioning, device identification.
 - [x] Event schemas (shared pydantic models) for every event in STOREFRONT.md §9 (`payguard.common.schemas`; versioned per event type, ADR-0025)
 - [x] ~~(you, by hand) Write the outbox relay loop yourself~~ Claude wrote it when I asked (`relay.py`, ADR-0026); in the M0 review queue
 - [x] **Drill:** stop Kafka, place three orders, start Kafka. All events arrive, none duplicated downstream. (2027-01-01: 12 of 12, 0 duplicates; LEARNING.md drill log)
-- [ ] Clean up published outbox rows older than Kafka's retention (before S7 writes months of history; ADR-0026)
+- [x] Clean up published outbox rows older than Kafka's retention (the relay, every 5 minutes; ADR-0026)
 **Done when:** every store action appears in Kafka exactly as designed.
 
 ## Phase S6 — Risk hook and review queue (2 weeks)
