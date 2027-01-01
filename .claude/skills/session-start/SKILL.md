@@ -12,7 +12,9 @@ Start the session. Light mode (ADR-0009): about five minutes, a few lines of tex
    phase's briefing hasn't been given yet. Don't ask how much time I have: we work until I say
    "session end". If a task is in a "first one by hand" area or is a `(you)` task, say that I'm
    driving.
-4. Wait for my OK before changing files. After that, keep going task after task (stop only for a
+4. List the current phase's exit questions from `docs/LEARNING.md` ("Exit questions by phase"), as
+   a heads-up for what interviews will ask about this phase. Only list them: don't ask me to answer
+   (no review or exit check until the M0 catch-up review, ADR-0009). When the phase's work raises
+   a question that isn't there yet, add it to that section in the PR for the task.
+5. Wait for my OK before changing files. After that, keep going task after task (stop only for a
    design decision, a `(you)` task, a drill prediction or "session end").
-
-No review or exit questions until the M0 catch-up review (ADR-0009).
