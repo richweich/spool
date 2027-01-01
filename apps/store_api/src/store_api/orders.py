@@ -20,14 +20,15 @@ import contextlib
 import uuid
 from collections.abc import Iterator
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 import structlog
 from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from store_api import fulfillment, gift_card_ledger, gift_cards
+from payguard.common import schemas as events
+from store_api import fulfillment, gift_card_ledger, gift_cards, outbox
 from store_api.carts import release_promo_use
 from store_api.errors import ApiError
 from store_api.models import ORDER_UNPAID_STATUSES, Cart, Email, Order, Payment
@@ -56,11 +57,20 @@ class IllegalTransition(Exception):
         self.current = order.status
 
 
+def can_settle(order: Order, to: Outcome) -> bool:
+    """Whether settle would accept the move: check first, when other rows change before it."""
+    return order.status in ALLOWED_FROM[to]
+
+
 async def settle(db: AsyncSession, order: Order, to: Outcome, now: datetime) -> None:
-    """Move a locked order to `to`, with what that move means for its cart and promo code."""
-    if order.status not in ALLOWED_FROM[to]:
+    """Move a locked order to `to`, with what that move means for its cart and promo code. A
+    payment that succeeded or was declined is published from here, so update the payment row
+    first: every path that pays or declines an order goes through this one function."""
+    if not can_settle(order, to):
         raise IllegalTransition(order, to)
     order.status = to
+    if to in ("paid", "declined"):
+        await _record_payment(db, order, to, now)
     if to == "paid":
         # The basket was bought: the next visit starts a fresh cart (ADR-0011).
         await db.execute(
@@ -85,6 +95,57 @@ async def settle(db: AsyncSession, order: Order, to: Outcome, now: datetime) -> 
         # so is gift card money already spent.
         await fulfillment.cancel(db, order.id)
         await gift_cards.void_bought(db, order.id, now)
+
+
+async def _record_payment(
+    db: AsyncSession, order: Order, to: Literal["paid", "declined"], now: datetime
+) -> None:
+    """Publish what the card payment did. An order gift cards pay in full has none."""
+    payment = await db.scalar(select(Payment).where(Payment.order_id == order.id))
+    if payment is None:
+        return
+    # The fields every payment event has, typed once.
+    money = events.PaymentCaptured(
+        order_id=order.id,
+        payment_id=payment.id,
+        user_id_hash=outbox.hashes(db).of(order.user_id),
+        amount_cents=payment.amount_cents,
+        currency=payment.currency,
+    )
+    card = events.Card(
+        brand=payment.card_brand,
+        country=payment.card_country,
+        funding=payment.card_funding,
+        fingerprint_hash=payment.card_fingerprint_hash,
+    )
+    if to == "paid":
+        # Automatic capture: authorized and captured at once. S6's manual capture (review)
+        # publishes the two apart.
+        authorized = events.PaymentAuthorized(**money.model_dump(), capture="automatic", card=card)
+        outbox.record(db, events.PaymentAuthorizedEvent(**_envelope(now), payload=authorized))
+        outbox.record(db, events.PaymentCapturedEvent(**_envelope(now), payload=money))
+    else:
+        declined = events.PaymentDeclined(
+            **money.model_dump(), card=card, decline_code=payment.decline_code
+        )
+        outbox.record(db, events.PaymentDeclinedEvent(**_envelope(now), payload=declined))
+
+
+def _record_payment_canceled(
+    db: AsyncSession, order: Order, payment: Payment, now: datetime
+) -> None:
+    payload = events.PaymentCanceled(
+        order_id=order.id,
+        payment_id=payment.id,
+        user_id_hash=outbox.hashes(db).of(order.user_id),
+        amount_cents=payment.amount_cents,
+        currency=payment.currency,
+    )
+    outbox.record(db, events.PaymentCanceledEvent(**_envelope(now), payload=payload))
+
+
+def _envelope(now: datetime) -> dict[str, Any]:
+    return {"event_id": outbox.new_event_id(), "event_time": now}
 
 
 async def _give_back(db: AsyncSession, order: Order, now: datetime) -> None:
@@ -205,6 +266,7 @@ async def _cancel_with_payment(
         payment.captured_at = now
         await settle(db, order, "paid", now)
     else:
+        _record_payment_canceled(db, order, payment, now)
         await _cancel(db, order, now)
     return outcome
 
