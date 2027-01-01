@@ -16,8 +16,9 @@ canceled on the provider's side. Once canceled it can never be charged; if it al
 provider says so and the order is paid instead.
 """
 
+import re
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Annotated, Literal, Protocol
 
 from fastapi import Depends, Request
@@ -106,6 +107,8 @@ class _FakeCard:
     answer_lost: bool = False  # the provider acts on the card, but the answer never arrives
 
 
+_FAKE_SUFFIX = re.compile(r"[A-Za-z0-9-]{1,36}")
+
 # Named after Stripe's test cards, so tests read like the real thing.
 FAKE_TOKENS = {
     "fake_visa": _FakeCard(CardPreview("visa", "US", "credit", "fp_visa"), "succeeded"),
@@ -151,10 +154,17 @@ class FakeProvider:
         self.down = False  # for tests: every call fails as if the provider didn't answer
 
     def _card(self, token: str) -> _FakeCard:
-        card = FAKE_TOKENS.get(token)
-        if card is None:
+        """`fake_visa` is one card everyone shares; `fake_visa.<suffix>` is a card of its own that
+        behaves the same, with the suffix in its fingerprint. Distinct customers need distinct
+        cards, or PayGuard rightly sees one card on many accounts (S6)."""
+        base, dot, suffix = token.partition(".")
+        card = FAKE_TOKENS.get(base)
+        if card is None or (dot and not _FAKE_SUFFIX.fullmatch(suffix)):
             raise InvalidPaymentToken(token)
-        return card
+        if not dot:
+            return card
+        preview = replace(card.preview, fingerprint=f"{card.preview.fingerprint}_{suffix}")
+        return replace(card, preview=preview)
 
     def _check_up(self) -> None:
         if self.down:
