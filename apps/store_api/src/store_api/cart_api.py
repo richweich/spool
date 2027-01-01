@@ -24,6 +24,14 @@ from sqlalchemy import ColumnElement, delete, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from payguard.common.schemas import (
+    CartItemAdded,
+    CartItemAddedEvent,
+    CartItemRemoved,
+    CartItemRemovedEvent,
+    StoreEvent,
+)
+from store_api import outbox
 from store_api.addresses_api import AddressOut
 from store_api.auth import CurrentUser, OptionalUser
 from store_api.carts import CART_COOKIE, MAX_LINE_QUANTITY, discount_cents, live_promo
@@ -36,6 +44,7 @@ from store_api.hashing import sha256_hex
 from store_api.models import Address, Cart, CartItem, Product, User
 from store_api.net import client_ip
 from store_api.orders import cancel_unpaid_order
+from store_api.outbox import new_event_id
 from store_api.payments import PaymentProvider, Provider
 from store_api.ratelimit import Limit, RateLimiter
 from store_api.redemption import CODE_MAX, AppliedGiftCard, apply_card, find_card
@@ -375,6 +384,8 @@ async def add_item(
             "quantity_limit",
             f"You can have at most {MAX_LINE_QUANTITY} of one item in your cart.",
         )
+    line_seen = _Line(product.id, product.category, product.price_cents, body.quantity, engraving)
+    _record_change(db, request, user, cart_id, line_seen, body.quantity, now)
     return await _touched(db, cart_id, now)
 
 
@@ -386,6 +397,78 @@ def _engraving(typed: str | None, product: Product) -> str | None:
     if engraving is not None and product.personalization != "engraving":
         raise ApiError(400, "engraving_invalid", "This one can't be engraved.")
     return engraving
+
+
+@dataclass(frozen=True)
+class _Line:
+    product_id: uuid.UUID
+    category: str
+    unit_price_cents: int
+    quantity: int
+    engraving: str | None
+
+
+async def _locked_line(db: AsyncSession, cart_id: uuid.UUID, item_id: uuid.UUID) -> _Line | None:
+    """The line as it is now. Call with the cart locked (_before_change): every change to a
+    cart's lines takes that lock first, so the quantity can't move until the commit."""
+    row = (
+        await db.execute(
+            select(
+                CartItem.product_id,
+                Product.category,
+                Product.price_cents,
+                CartItem.quantity,
+                CartItem.personalization,
+            )
+            .join(Product, Product.id == CartItem.product_id)
+            .where(CartItem.id == item_id, CartItem.cart_id == cart_id)
+        )
+    ).one_or_none()
+    if row is None:
+        return None
+    product_id, category, price, quantity, personalization = row
+    engraving = (personalization or {}).get("engraving")
+    return _Line(product_id, category, price, quantity, engraving)
+
+
+def _record_change(
+    db: AsyncSession,
+    request: Request,
+    user: User | None,
+    cart_id: uuid.UUID,
+    line: _Line,
+    change: int,
+    now: datetime,
+) -> None:
+    """Add the cart event for a change in a line's quantity: positive added, negative removed."""
+    if change == 0:
+        return
+    settings: Settings = request.app.state.settings
+    hashes = outbox.hashes(db)
+    user_id_hash, actor = hashes.maybe(user.id if user else None), hashes.actor(request, settings)
+    event: StoreEvent
+    if change > 0:
+        added = CartItemAdded(
+            cart_id=cart_id,
+            user_id_hash=user_id_hash,
+            product_id=line.product_id,
+            category=line.category,
+            quantity=change,
+            unit_price_cents=line.unit_price_cents,
+            personalized=line.engraving is not None,
+            actor=actor,
+        )
+        event = CartItemAddedEvent(event_id=new_event_id(), event_time=now, payload=added)
+    else:
+        removed = CartItemRemoved(
+            cart_id=cart_id,
+            user_id_hash=user_id_hash,
+            product_id=line.product_id,
+            quantity=-change,
+            actor=actor,
+        )
+        event = CartItemRemovedEvent(event_id=new_event_id(), event_time=now, payload=removed)
+    outbox.record(db, event)
 
 
 async def _remove_line(db: AsyncSession, cart_id: uuid.UUID, item_id: uuid.UUID) -> bool:
@@ -439,6 +522,7 @@ def _line_not_found() -> ApiError:
 async def update_item(
     item_id: uuid.UUID,
     body: UpdateItemRequest,
+    request: Request,
     db: Db,
     clock: ClockDep,
     user: OptionalUser,
@@ -453,19 +537,18 @@ async def update_item(
         raise _line_not_found()
     now = clock.now()
     await _before_change(db, provider, cart_id, now)
-    if body.quantity == 0:
-        found = await _remove_line(db, cart_id, item_id)
-    else:
-        found = (
-            await db.scalar(
-                update(CartItem)
-                .where(CartItem.id == item_id, CartItem.cart_id == cart_id)
-                .values(quantity=body.quantity)
-                .returning(CartItem.id)
-            )
-        ) is not None
-    if not found:  # removed by another request while this one waited for the lock
+    line = await _locked_line(db, cart_id, item_id)
+    if line is None:  # removed by another request while this one waited for the lock
         raise _line_not_found()
+    if body.quantity == 0:
+        await _remove_line(db, cart_id, item_id)
+    else:
+        await db.execute(
+            update(CartItem)
+            .where(CartItem.id == item_id, CartItem.cart_id == cart_id)
+            .values(quantity=body.quantity)
+        )
+    _record_change(db, request, user, cart_id, line, body.quantity - line.quantity, now)
     return await _touched(db, cart_id, now)
 
 
@@ -475,6 +558,7 @@ async def update_item(
 )
 async def remove_item(
     item_id: uuid.UUID,
+    request: Request,
     db: Db,
     clock: ClockDep,
     user: OptionalUser,
@@ -491,8 +575,11 @@ async def remove_item(
     if not await _has_line(db, cart_id, item_id):  # nothing changes: the order stays
         return await cart_view(db, cart_id, now)
     await _before_change(db, provider, cart_id, now)
-    if not await _remove_line(db, cart_id, item_id):
+    line = await _locked_line(db, cart_id, item_id)
+    if line is None:  # removed by another request while this one waited for the lock
         return await cart_view(db, cart_id, now)
+    await _remove_line(db, cart_id, item_id)
+    _record_change(db, request, user, cart_id, line, -line.quantity, now)
     return await _touched(db, cart_id, now)
 
 

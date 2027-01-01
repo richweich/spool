@@ -153,7 +153,7 @@ enumeration attacks, why fraudsters love gift cards.
 versioning, device identification.
 - [x] Kafka in Compose (moves up from Phase 3); topic `store.events` (`make up PROFILE=stream`; 3 partitions; stamped with arrival time, so simulated dates aren't deleted)
 - [x] Device-ID cookie, `login_events`, IP capture (built in S1: `devices.py`, `auth.py`; orders and gift card lookups have both too)
-- [ ] `outbox_events` written in the same transaction; worker publishes and marks sent (Kafka joins the `store` profile then). Done: the table, `outbox.record`, user and address events. Next: cart, order and payment, shipment, gift card events
+- [ ] `outbox_events` written in the same transaction; worker publishes and marks sent (Kafka joins the `store` profile then). Done: the table, `outbox.record`, user, address and cart events. Next: order and payment, shipment, gift card events
 - [x] Event schemas (shared pydantic models) for every event in STOREFRONT.md §9 (`payguard.common.schemas`; versioned per event type, ADR-0025)
 - [ ] (you, by hand) Write the outbox relay loop yourself
 - [ ] **Drill:** stop Kafka, place three orders, start Kafka. All events arrive, none duplicated downstream.
