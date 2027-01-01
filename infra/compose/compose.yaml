@@ -43,6 +43,9 @@ x-store-api: &store-api
     STORE_API_SMTP_PORT: "1025"
     # Only store-relay talks to Kafka; the API and the worker never do (ADR-0026).
     STORE_API_KAFKA_BOOTSTRAP_SERVERS: kafka:19092
+    # /pay asks PayGuard before charging (ADR-0028). No depends_on on purpose: when it's down,
+    # checkout falls back instead of waiting for it.
+    STORE_API_PAYGUARD_URL: http://decision-service:8100
 
 services:
   postgres:

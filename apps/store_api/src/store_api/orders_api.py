@@ -26,6 +26,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from store_api import risk
 from store_api.auth import CurrentUser
 from store_api.checkout_api import OrderItemOut
 from store_api.clock import Clock, get_clock
@@ -45,9 +46,10 @@ from store_api.models import (
     Shipment,
 )
 from store_api.net import client_ip
-from store_api.orders import lock_cart_and_order, provider_errors, settle
-from store_api.payments import CardPreview, PaymentStatus, Provider
+from store_api.orders import end_unpaid_order, lock_cart_and_order, provider_errors, settle
+from store_api.payments import CardPreview, PaymentProvider, PaymentStatus, Provider
 from store_api.ratelimit import Limit, RateLimiter
+from store_api.risk import Risk
 from store_api.settings import Settings
 
 router = APIRouter(prefix="/api/orders", tags=["orders"])
@@ -230,6 +232,7 @@ async def pay(
     clock: ClockDep,
     user: CurrentUser,
     provider: Provider,
+    risk_service: Risk,
     idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ) -> PayOut:
     """Charge the card for an order waiting for payment. An order a gift card covers completely
@@ -238,6 +241,10 @@ async def pay(
     `paid` closes the cart. `declined` ends the order and gives back its promo code use; the
     customer checks out again to retry (ADR-0011). `requires_action` means 3D Secure: the
     browser completes it and the payment webhook finishes the order.
+
+    Every attempt is first decided by PayGuard, or by the fallback when PayGuard doesn't answer
+    (`risk.py`, ADR-0028). `block` declines the order without charging anything. `review` is
+    recorded but, until the review hold is built (next S6 task), proceeds like `allow`.
     """
     # Idempotency-Key: a retry with the same key gets the first answer back instead of a 409
     # (the app resends when a response is lost). The parsed body is hashed, not the raw bytes,
@@ -259,7 +266,11 @@ async def pay(
     if isinstance(locked, PayOut):
         return locked
     order = locked
+    settings: Settings = request.app.state.settings
     if order.card_amount_cents == 0:
+        decided = await risk.decide(db, risk_service, request, settings, order, None, now)
+        if decided.decision.decision == "block":
+            return await _blocked(db, provider, order, user.id, idempotency_key, request_hash, now)
         await settle(db, order, "paid", now)  # spends the gift card money the order holds
         response = PayOut(order_id=order.id, status="paid", message=_MESSAGES["paid"])
         await _save_answer(db, user.id, idempotency_key, request_hash, response, now)
@@ -269,7 +280,10 @@ async def pay(
         raise ApiError(400, "payment_card_required", "Enter a card to pay for this order.")
     with provider_errors():
         card = await provider.card_preview(token)
-    # S6: the risk decision goes here, between seeing the card and charging it.
+    # Between seeing the card and charging it: a blocked attempt never reaches the card network.
+    decided = await risk.decide(db, risk_service, request, settings, order, card, now)
+    if decided.decision.decision == "block":
+        return await _blocked(db, provider, order, user.id, idempotency_key, request_hash, now)
 
     payment = await db.scalar(select(Payment).where(Payment.order_id == order.id))
     if payment is None:
@@ -323,6 +337,39 @@ async def pay(
         message=_MESSAGES[status],
     )
     await _save_answer(db, user.id, idempotency_key, request_hash, response, now)
+    await db.commit()
+    return response
+
+
+async def _blocked(
+    db: AsyncSession,
+    provider: PaymentProvider,
+    order: Order,
+    user_id: uuid.UUID,
+    idempotency_key: str | None,
+    request_hash: str,
+    now: datetime,
+) -> PayOut:
+    """PayGuard blocked this attempt: decline the order without charging, and tell the customer
+    no more than a bank decline would (a fraudster learns nothing about which rule fired).
+
+    An earlier attempt may have left a payment open at the provider (its charge got no answer):
+    it is canceled there first, and if it turns out to have gone through, the order is paid
+    after all and the customer told so, like any cancel (ADR-0017)."""
+    payment = await db.scalar(
+        select(Payment).where(
+            Payment.order_id == order.id, Payment.status.in_(("pending", "requires_action"))
+        )
+    )
+    status: Literal["paid", "declined"] = "declined"
+    if payment is None:
+        await settle(db, order, "declined", now)
+    else:
+        with provider_errors():
+            outcome = await end_unpaid_order(db, provider, order, now)
+        status = "paid" if outcome == "succeeded" else "declined"
+    response = PayOut(order_id=order.id, status=status, message=_MESSAGES[status])
+    await _save_answer(db, user_id, idempotency_key, request_hash, response, now)
     await db.commit()
     return response
 

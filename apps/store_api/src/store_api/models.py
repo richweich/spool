@@ -840,3 +840,44 @@ class OutboxEvent(Base):
     # event's own time is in the message.
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     published_at: Mapped[datetime | None]
+
+
+RISK_DECISIONS = ("allow", "review", "block")
+# Why the store's fallback decided (ADR-0028): no answer in time; PayGuard unreachable or
+# saying it couldn't decide (503); any other failure, such as an answer that didn't parse.
+RISK_FALLBACK_REASONS = ("timeout", "unavailable", "error")
+
+
+class RiskDecision(Base):
+    """What decided one payment attempt: PayGuard's answer, or the store's fallback when there
+    was none (S6, ADR-0028). One row per attempt, so an order paid on the second try has two.
+    The audit trail for a blocked customer, a review, and later the model's decisions."""
+
+    __tablename__ = "risk_decisions"
+    __table_args__ = (
+        CheckConstraint(_in("decision", RISK_DECISIONS), name="risk_decisions_decision_valid"),
+        CheckConstraint(
+            _in("fallback_reason", RISK_FALLBACK_REASONS),
+            name="risk_decisions_fallback_reason_valid",
+        ),
+        # A fallback decision says why; PayGuard's answer doesn't need a reason.
+        CheckConstraint(
+            "fallback_used = (fallback_reason IS NOT NULL)", name="risk_decisions_fallback_reason"
+        ),
+        UniqueConstraint("request_id", name="risk_decisions_request_id_key"),
+        Index("risk_decisions_order_id_idx", "order_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, server_default=func.gen_random_uuid())
+    # RESTRICT: an audit record outlives nothing it explains.
+    order_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orders.id", ondelete="RESTRICT"))
+    request_id: Mapped[uuid.UUID]  # the request sent to PayGuard: joins with its decision log
+    decision: Mapped[str]
+    score: Mapped[float | None]
+    rules_fired: Mapped[list[str]] = mapped_column(JSONB)
+    reasons: Mapped[list[dict[str, str]]] = mapped_column(JSONB)
+    model_version: Mapped[str] = mapped_column(String(100))
+    latency_ms: Mapped[int]  # as the store measured it, the wait included
+    fallback_used: Mapped[bool]
+    fallback_reason: Mapped[str | None]
+    decided_at: Mapped[datetime]  # the Clock: simulated time when the simulator drives the store

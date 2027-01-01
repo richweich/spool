@@ -168,9 +168,9 @@ capture, holding fulfillment, review SLAs, audit logs.
       Done: the service, rules and its own Redis history (`payguard.serving`, ADR-0027; address
       reuse is recorded, no rule: a candidate for my rule). Image and Compose service
       `decision-service` in the `store` profile
-- [ ] Store calls `/decide` with a timeout; fallback policy (ADR); `risk_decisions` table
+- [x] Store calls `/decide` with a timeout; fallback policy (ADR); `risk_decisions` table (`risk.py`, ADR-0028: allow ≤ $40 without gift cards, else review, never block; `risk.decided` events). `review` proceeds like `allow` until the next box
 - [ ] `review` → manual-capture hold, shipments `on_hold`, gift cards not issued; approve →
-      capture, release, issue; reject → cancel everything
+      capture, release, issue; reject → cancel everything. E2E: give each customer its own fake card first (today they all share `fake_visa`, so PayGuard reviews them as one shared card)
 - [ ] Refunds (`charge.refunded`): order `refunded`, gift cards it bought voided like in a dispute (found in S4: today a refund at Stripe leaves its gift cards working)
 - [ ] Admin pages: review queue (flowers by delivery date first) and the review decision page
 - [ ] Blocklist with a durable source of truth (Postgres, copied to Redis) before anything writes to it, e.g. rejecting a review (ADR-0027)

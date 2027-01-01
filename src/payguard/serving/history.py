@@ -48,7 +48,7 @@ def _counts(request: RiskRequest) -> dict[str, _Count]:
     """What this request adds, by the History field it feeds. Missing inputs count nothing."""
     counts: dict[str, _Count] = {}
     user, device = request.user.id_hash, request.device.id_hash
-    if request.card is not None:
+    if request.card is not None and request.card.fingerprint_hash is not None:
         card = request.card.fingerprint_hash
         counts["card_attempts_1h"] = _Count(
             f"{PREFIX}:card:{card}:attempts", str(request.request_id), HOUR
@@ -68,7 +68,7 @@ async def record_and_read(redis: Redis, request: RiskRequest) -> History:
     gift_key = f"{PREFIX}:user:{request.user.id_hash}:gift_cards"
     bought = request.order.gift_card_cents_bought
     blocklist_members = {
-        "card": request.card.fingerprint_hash if request.card else None,
+        "card": request.card.fingerprint_hash if request.card else None,  # may be None too
         "device": request.device.id_hash,
         "user": request.user.id_hash,
         "address": request.shipping.address_hash,

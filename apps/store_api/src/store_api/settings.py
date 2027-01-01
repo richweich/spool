@@ -85,6 +85,11 @@ class Settings(BaseSettings):
     worker_poll_seconds: float = 1.0
     worker_metrics_port: int = 9101
 
+    # PayGuard's decision service (S6). Checkout waits at most this long for a decision, then
+    # the fallback policy decides (ADR-0028). No URL: every decision is the fallback's.
+    payguard_url: str | None = None
+    risk_timeout_seconds: float = 0.15
+
     # store-relay (the outbox relay): Kafka's address, rows per batch, how long to wait for
     # Kafka to confirm a batch, the nap when there is nothing to send, and /metrics. No broker
     # by default: only the relay needs one, and it refuses to start without it.

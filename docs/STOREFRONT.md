@@ -184,7 +184,7 @@ dedupe on `event_id`.
 | `allow` | Confirm the PaymentIntent (automatic capture). Spend the reserved gift card balance. Release shipments; issue e-gift cards | "Order placed" + confirmation email |
 | `review` | Confirm with `capture_method=manual` (authorized, not captured). Shipments `on_hold`; **e-gift cards not issued** | "We're confirming your order" |
 | `block` | No PaymentIntent. Release the gift card reservation | Generic decline message |
-| PayGuard timeout / error | **Fallback policy** (ADR), e.g. allow under $40 with no gift cards, otherwise review | Same as the chosen path |
+| PayGuard timeout / error | **Fallback policy** (ADR-0028): allow a card payment of $40 or less that buys no gift cards, otherwise review; never block. Recorded with `fallback_used` | Same as the chosen path |
 
 Confirming is two Stripe calls (ADR-0015): the order's one PaymentIntent is created and saved
 (`payments.status = pending`) after the decision, then confirmed with the token. A retry, with
@@ -348,17 +348,15 @@ POST /decide
             "categories": ["distance-lamps", "flowers"],
             "gift_card_cents_bought": 0, "gift_card_cents_redeemed": 0,
             "has_personalization": false, "promo_code_used": false},
-  "cart": {"age_seconds": 41, "items_added": 3, "items_removed": 0, "was_guest_cart": false},
+  "cart": {"age_seconds": 41},
   "shipping": {"is_gift": true, "shipment_count": 1, "ship_countries": ["PH"],
                "address_hash": "…", "recipient_seen_before_by_user": false,
-               "address_saved_days_ago": 0, "express": true, "delivery_date_days_out": 3},
+               "address_saved_days_ago": 0, "delivery_date_days_out": 3},
   "user": {"id_hash": "…", "account_age_days": 0.02, "email_domain_type": "disposable",
            "prior_paid_orders": 0, "prior_disputes": 0},
   "device": {"id_hash": "…", "ip_hash": "…", "ip_country": "US", "user_agent_family": "Chrome"},
   "card": {"fingerprint_hash": "…", "brand": "visa", "country": "US", "funding": "prepaid"},
-  "billing": {"country": "US"},
-  "session": {"seconds_on_checkout": 3.1, "logins_last_hour": 1, "password_changed_last_day": false,
-              "address_added_last_day": true}
+  "session": {"seconds_on_checkout": 3.1, "logins_last_hour": 1, "address_added_last_day": true}
 }
 
 200 OK

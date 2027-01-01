@@ -43,7 +43,7 @@ def make_request(
             "has_personalization": False,
             "promo_code_used": False,
         },
-        "cart": {"age_seconds": 60, "items_added": 1, "items_removed": 0, "was_guest_cart": False},
+        "cart": {"age_seconds": 60},
         "shipping": {
             "is_gift": True,
             "shipment_count": 1 if address else 0,
@@ -51,7 +51,6 @@ def make_request(
             "address_hash": h(address) if address else None,
             "recipient_seen_before_by_user": False,
             "address_saved_days_ago": 0 if address else None,
-            "express": False,
             "delivery_date_days_out": 5 if address else None,
         },
         "user": {
@@ -72,11 +71,9 @@ def make_request(
             if card
             else None
         ),
-        "billing": {"country": "US"},
         "session": {
             "seconds_on_checkout": 30,
             "logins_last_hour": 1,
-            "password_changed_last_day": False,
             "address_added_last_day": True,
         },
     }

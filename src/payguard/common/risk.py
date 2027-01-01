@@ -10,6 +10,9 @@
   the simulator drives the store), never on PayGuard's own wall clock.
 - `request_id` is the store's idempotency key: a retried request counts once in the velocity
   history and gets the same decision.
+- Only what the store really knows. A field it would have to make up (no billing address, no
+  express shipping, no record of cart edits yet) is left out rather than sent as a guess: these
+  requests become training data, and a constant pretending to be a signal is worse than none.
 """
 
 from typing import Annotated, Literal
@@ -43,10 +46,7 @@ class RiskOrder(_Model):
 
 
 class RiskCart(_Model):
-    age_seconds: NonNegative
-    items_added: Count
-    items_removed: Count
-    was_guest_cart: bool
+    age_seconds: NonNegative  # from the cart's creation to this payment attempt
 
 
 class RiskShipping(_Model):
@@ -54,10 +54,9 @@ class RiskShipping(_Model):
     shipment_count: Count
     ship_countries: list[Country]
     address_hash: Hash | None  # None when nothing ships to an address (e-gift cards only)
-    recipient_seen_before_by_user: bool
-    address_saved_days_ago: NonNegative | None
-    express: bool
-    delivery_date_days_out: NonNegative | None
+    recipient_seen_before_by_user: bool  # an earlier paid order of this user went there
+    address_saved_days_ago: NonNegative | None  # None: not in the user's address book
+    delivery_date_days_out: NonNegative | None  # None: no chosen date (only flowers have one)
 
 
 class RiskUser(_Model):
@@ -76,20 +75,16 @@ class RiskDevice(_Model):
 
 
 class RiskCard(_Model):
-    fingerprint_hash: Hash  # Stripe's card fingerprint, hashed: the same card across accounts
+    # Stripe's card fingerprint, hashed: the same card across accounts. None if Stripe gave none.
+    fingerprint_hash: Hash | None
     brand: str
     country: Country | None
     funding: Literal["credit", "debit", "prepaid", "unknown"]
 
 
-class RiskBilling(_Model):
-    country: Country | None
-
-
 class RiskSession(_Model):
-    seconds_on_checkout: NonNegative
-    logins_last_hour: Count
-    password_changed_last_day: bool
+    seconds_on_checkout: NonNegative  # from placing the order to this payment attempt
+    logins_last_hour: Count  # successful logins to this account
     address_added_last_day: bool
 
 
@@ -103,7 +98,6 @@ class RiskRequest(_Model):
     user: RiskUser
     device: RiskDevice
     card: RiskCard | None  # None when gift card balance pays the whole order
-    billing: RiskBilling
     session: RiskSession
 
 

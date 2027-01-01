@@ -391,6 +391,10 @@ export interface paths {
          *     `paid` closes the cart. `declined` ends the order and gives back its promo code use; the
          *     customer checks out again to retry (ADR-0011). `requires_action` means 3D Secure: the
          *     browser completes it and the payment webhook finishes the order.
+         *
+         *     Every attempt is first decided by PayGuard, or by the fallback when PayGuard doesn't answer
+         *     (`risk.py`, ADR-0028). `block` declines the order without charging anything. `review` is
+         *     recorded but, until the review hold is built (next S6 task), proceeds like `allow`.
          */
         post: operations["pay_api_orders__order_id__pay_post"];
         delete?: never;
