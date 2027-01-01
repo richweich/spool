@@ -63,6 +63,8 @@ How to use it:
 - [ ] An order is in review for too long. What happens to the authorization?
 - [ ] Why do the velocity windows run on the request's event time, and why an upper bound too?
 - [ ] Why does `/decide` answer 503 when Redis is down instead of deciding without history?
+- [ ] Why does a blocked customer see exactly the same message as a bank decline?
+- [ ] The store waits 150 ms for PayGuard. Why bound the whole call and not just the connection?
 
 ### Phase S7 — Simulator
 - [ ] What's the difference between `sim_truth` and chargeback labels, and why can't the model use `sim_truth`?
