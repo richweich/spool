@@ -41,6 +41,8 @@ x-store-api: &store-api
     # The worker sends email here; Mailpit catches everything (UI on :8025).
     STORE_API_SMTP_HOST: mailpit
     STORE_API_SMTP_PORT: "1025"
+    # Only store-relay talks to Kafka; the API and the worker never do (ADR-0026).
+    STORE_API_KAFKA_BOOTSTRAP_SERVERS: kafka:19092
 
 services:
   postgres:
@@ -251,8 +253,8 @@ services:
         limits:
           memory: 256m
 
-  # Background work: stored webhook events and customer emails (the outbox later). Same image
-  # as store-api, its own process. Healthy when its /metrics answers. It doesn't wait for
+  # Background work: stored webhook events, customer emails, shipments, abandoned orders. Same
+  # image as store-api, its own process. Healthy when its /metrics answers. It doesn't wait for
   # Mailpit: an email that can't be sent yet stays queued and is retried.
   store-worker:
     <<: *store-api
@@ -264,6 +266,30 @@ services:
     healthcheck:
       test:
         [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:9101/metrics')"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+    deploy:
+      resources:
+        limits:
+          memory: 128m
+
+  # The outbox relay (ADR-0026): publishes outbox_events to Kafka. Its own process, so Kafka being
+  # down only delays events (they wait in Postgres) and never stalls the worker. It doesn't wait
+  # for Kafka either: the relay retries until the broker answers. Healthy when /metrics answers.
+  store-relay:
+    <<: *store-api
+    profiles: [store]
+    command: [store-relay]
+    depends_on:
+      store-api-seed:
+        condition: service_completed_successfully
+      kafka-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:9102/metrics')"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -293,11 +319,11 @@ services:
         limits:
           memory: 128m
 
-  # One broker that is also its own controller (KRaft, no ZooKeeper). It joins the `store` profile
-  # once the worker publishes events. Two listeners, because Kafka tells clients which address to
+  # One broker that is also its own controller (KRaft, no ZooKeeper). In the `store` profile too:
+  # the store's events go through it (store-relay). Two listeners, because Kafka tells clients which address to
   # come back to: kafka:19092 for containers, 127.0.0.1:9092 for the Mac.
   kafka:
-    profiles: [stream]
+    profiles: [stream, store]
     image: apache/kafka:4.4.0
     environment:
       CLUSTER_ID: c3Bvb2wta2Fma2EtbG9jYQ
@@ -338,7 +364,7 @@ services:
 
   # One-shot: creates the topics on every `up` (idempotent).
   kafka-init:
-    profiles: [stream]
+    profiles: [stream, store]
     image: apache/kafka:4.4.0
     entrypoint: [/bin/sh, /create-topics.sh]
     environment:

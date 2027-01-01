@@ -85,6 +85,15 @@ class Settings(BaseSettings):
     worker_poll_seconds: float = 1.0
     worker_metrics_port: int = 9101
 
+    # store-relay (the outbox relay): Kafka's address, rows per batch, how long to wait for
+    # Kafka to confirm a batch, the nap when there is nothing to send, and /metrics. No broker
+    # by default: only the relay needs one, and it refuses to start without it.
+    kafka_bootstrap_servers: str | None = None
+    relay_batch_size: int = 500
+    relay_delivery_timeout_seconds: float = 10.0
+    relay_poll_seconds: float = 0.2
+    relay_metrics_port: int = 9102
+
     # Outgoing email (store-worker only). Defaults fit Mailpit on this machine; Compose points
     # the worker at the mailpit service. A real relay would also need TLS and credentials.
     smtp_host: str = "localhost"
