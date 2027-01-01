@@ -185,7 +185,7 @@ async def _send(db: AsyncSession, email: Email, mailer: Mailer, sender: str, now
     code = new_code()
     await mailer.send(gift_card_email(card, code, sender=sender, now=now, left_cents=left))
     # Only after the mail server took it: a failed send leaves no code behind (ADR-0021).
-    issue(db, card, code, now)
+    await issue(db, card, code, now)
     return True
 
 

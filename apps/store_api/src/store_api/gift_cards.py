@@ -14,15 +14,18 @@ import re
 import secrets
 import uuid
 from datetime import UTC, date, datetime, time, timedelta
-from typing import Literal
+from typing import Any, Literal
 
 from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from payguard.common import schemas as events
+from store_api import outbox
+from store_api.auth import normalize_email
 from store_api.gift_card_ledger import balance_cents, held_cents, lock_card, open_account, take_back
 from store_api.hashing import sha256_hex
-from store_api.models import Email, GiftCard
+from store_api.models import Email, GiftCard, Order
 
 DAYS_AHEAD = 365
 SEND_AT = time(9, tzinfo=UTC)  # on a chosen day; "today" goes out as soon as it is paid
@@ -107,7 +110,10 @@ class NothingToVoid(Exception):
 
 
 async def void(
-    db: AsyncSession, gift_card_id: uuid.UUID, now: datetime
+    db: AsyncSession,
+    gift_card_id: uuid.UUID,
+    now: datetime,
+    reason: Literal["admin", "dispute"],
 ) -> tuple[GiftCard, int] | None:
     """Take back what is left of a card, and how much that was. One that wasn't sent yet is
     canceled, and the worker drops its email. None if there is no such card. Doesn't commit.
@@ -129,6 +135,13 @@ async def void(
     card.voided_at = now
     if balance > 0:
         take_back(db, card.id, balance, now)
+    payload = events.GiftCardVoided(
+        gift_card_id=card.id,
+        user_id_hash=outbox.hashes(db).of(await _buyer(db, card)),
+        amount_cents=balance,
+        reason=reason,
+    )
+    outbox.record(db, events.GiftCardVoidedEvent(**_envelope(now), payload=payload))
     return card, balance
 
 
@@ -141,7 +154,7 @@ async def void_bought(db: AsyncSession, order_id: uuid.UUID, now: datetime) -> N
     cards = select(GiftCard.id).where(GiftCard.order_id == order_id).order_by(GiftCard.id)
     for card_id in (await db.scalars(cards)).all():
         with contextlib.suppress(NothingToVoid):  # spent, or voided by an admin already
-            await void(db, card_id, now)
+            await void(db, card_id, now, "dispute")
 
 
 class CantResend(Exception):
@@ -181,13 +194,32 @@ async def resend(db: AsyncSession, gift_card_id: uuid.UUID, now: datetime) -> Gi
     return card
 
 
-def issue(db: AsyncSession, card: GiftCard, code: str, now: datetime) -> None:
+async def issue(db: AsyncSession, card: GiftCard, code: str, now: datetime) -> None:
     """The email with `code` was sent: from now on this code, and only this one, is the card. The
-    first time, that makes the card worth its value; a resend only changes the code. Doesn't
-    commit."""
+    first time, that makes the card worth its value (and publishes gift_card.issued); a resend
+    only changes the code. Doesn't commit."""
     card.code_hash = code_hash(code)
     card.code_last4 = code[-4:]
     if card.status != "issued":
         card.status = "issued"
         card.issued_at = now
         open_account(db, card, now)
+        hashes = outbox.hashes(db)
+        payload = events.GiftCardIssued(
+            gift_card_id=card.id,
+            order_id=card.order_id,
+            user_id_hash=hashes.of(await _buyer(db, card)),
+            amount_cents=card.initial_cents,
+            # Normalized like login emails, so "many accounts send to one inbox" and "the
+            # recipient later signs up" both join on the hash.
+            recipient_email_hash=hashes.of(normalize_email(card.recipient_email)),
+        )
+        outbox.record(db, events.GiftCardIssuedEvent(**_envelope(now), payload=payload))
+
+
+async def _buyer(db: AsyncSession, card: GiftCard) -> uuid.UUID:
+    return (await db.execute(select(Order.user_id).where(Order.id == card.order_id))).scalar_one()
+
+
+def _envelope(now: datetime) -> dict[str, Any]:
+    return {"event_id": outbox.new_event_id(), "event_time": now}

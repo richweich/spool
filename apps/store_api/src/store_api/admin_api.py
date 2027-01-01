@@ -117,7 +117,7 @@ async def void_gift_card(
     stays spent, and money held by an unpaid order is only taken once that order ends unpaid."""
     now = clock.now()
     try:
-        voided = await void(db, gift_card_id, now)
+        voided = await void(db, gift_card_id, now, "admin")
     except NothingToVoid:
         raise ApiError(
             409, "nothing_to_void", "There's nothing on this gift card to take back."

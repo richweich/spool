@@ -284,7 +284,7 @@ def test_a_void_and_a_release_at_once_leave_nothing_on_the_card(
             if step == "release":
                 await release(db, order_id, FRIDAY)
             else:
-                await void_card(db, card_id, FRIDAY)
+                await void_card(db, card_id, FRIDAY, "admin")
 
         async def then(step: str) -> None:
             async with sessions() as db:

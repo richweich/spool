@@ -87,7 +87,7 @@ async def settle(db: AsyncSession, order: Order, to: Outcome, now: datetime) -> 
         )
         await fulfillment.release(db, order, now)
         await gift_cards.schedule(db, order.id, now)
-        await gift_card_ledger.spend(db, order.id, now)
+        await gift_card_ledger.spend(db, order, now)
     elif to == "declined":
         await _give_back(db, order, now)
     elif to == "disputed":
