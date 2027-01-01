@@ -4,8 +4,17 @@ version = "0.1.0"
 description = "Real-time payment fraud detection platform for the Spool gift store"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "fastapi==0.165.0",
+    "prometheus-client==0.26.0",
     "pydantic==2.14.4",
+    "pydantic-settings==2.16.3",
+    "redis==8.2.0",
+    "structlog==26.1.0",
+    "uvicorn==0.54.0",
 ]
+
+[project.scripts]
+payguard-decision-service = "payguard.serving.app:main"
 
 [build-system]
 requires = ["uv_build>=0.13.8,<0.14.0"]
@@ -18,7 +27,7 @@ dev = [
     "pre-commit==4.7.0",
     "pytest==9.2.0",
     "ruff==0.17.5",
-    "testcontainers[postgres]==4.15.0",
+    "testcontainers[postgres,redis]==4.15.0",
 ]
 
 [tool.ruff]

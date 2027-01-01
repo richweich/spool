@@ -14,9 +14,9 @@ from sqlalchemy import update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from payguard.common.logging import configure_logging
 from store_api.catalog import PRODUCTS
 from store_api.db import create_engine, create_sessionmaker
-from store_api.log import configure_logging
 from store_api.models import Product, PromoCode
 from store_api.settings import Settings
 

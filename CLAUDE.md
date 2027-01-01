@@ -48,8 +48,8 @@ Personal context and how we work together (background, coaching rules) live outs
 - **Time-based splits only.** No random splits on transaction data. Features must be
   point-in-time correct (only use what was known at the transaction's event time).
 - **Idempotent by default.** Consumers and DAG tasks must be safe to retry and re-run.
-- **Message contracts** are pydantic models in `src/payguard/common/schemas.py` with a
-  `schema_version`. Invalid messages go to the dead-letter topic, not into the void.
+- **Message contracts** are pydantic models with a `schema_version`: events in
+  `src/payguard/common/schemas.py`, the `/decide` request and response in `common/risk.py`. Invalid messages go to the dead-letter topic, not into the void.
 - Card numbers and names in the dataset are synthetic, but treat them as real: hash card IDs, keep
   PII out of logs, features, and MLflow artifacts.
 - Config through environment variables and pydantic-settings. No hardcoded hosts or credentials.

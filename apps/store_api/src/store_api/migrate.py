@@ -8,7 +8,7 @@ from alembic import command
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 
-from store_api.log import configure_logging
+from payguard.common.logging import configure_logging
 from store_api.settings import Settings
 
 
