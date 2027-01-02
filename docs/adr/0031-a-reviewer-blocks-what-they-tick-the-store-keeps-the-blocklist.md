@@ -1,7 +1,7 @@
 # ADR-0031: A reviewer blocks what they tick; the store keeps the blocklist, PayGuard copies it
 
-Date: 2027-01-02. Status: accepted. The store side is built in its own PR, and PayGuard's copy
-in the next one.
+Date: 2027-01-02. Status: accepted, built in two PRs: the store side (#120), then PayGuard's
+copy (`payguard-blocklist-sync`).
 
 ## Context
 PayGuard's decision service already checks a blocklist on every `/decide`: card, device,
@@ -40,11 +40,16 @@ Redis.**
 - For "the last message per key is the newest" to hold, the relay no longer marks a confirmed
   row as sent if an earlier row with the same key failed in that batch. That row goes out
   again after the failed one. Kafka gets a duplicate, and the order per key is kept.
-- PayGuard (next PR) consumes `store.blocklist` into its Redis sets. It keeps its read position
-  in Redis, in the same atomic write as the sets. If Redis comes back empty, the position is
-  gone too, so PayGuard reads the topic from the start and rebuilds the copy. Until it has read
-  the whole topic, `/decide` answers 503 and the store's fallback decides (ADR-0028). A
-  blocklist half loaded would let blocked cards through without saying so.
+- PayGuard's `payguard-blocklist-sync` (`serving/blocklist_sync.py`, its own process in the
+  decision service's image) consumes `store.blocklist` into its Redis sets. It keeps its read
+  position in Redis, not in Kafka's committed offsets, and writes it in the same Lua script as
+  the SADD/SREMs, which only writes on top of the position this process wrote last. If Redis
+  comes back empty, the position is gone too, so the sync reads the topic from the start and
+  rebuilds the copy. Until it has read the whole topic, `/decide` and `/readyz` answer 503 and
+  the store's fallback decides (ADR-0028). A blocklist half loaded would let blocked cards
+  through without saying so. Applying a whole state is idempotent, so the relay's duplicates
+  need no `event_id` bookkeeping. A message that breaks the contract goes to
+  `store.blocklist.dlq`.
 
 ## Alternatives
 - **B. Every reject blocks all four.** It catches more repeat fraud, but it refuses everyone
@@ -71,6 +76,10 @@ Redis.**
   tests don't meet this.
 - The device blocked is the one the order was placed from (`orders.device_id`), which is what
   PayGuard saw unless the customer paid from another browser.
+- Tried on the running stack: restarting Redis gave "redis down", then "blocklist loading",
+  then "loaded" with all 19 entries about 1.5 s later.
+- `GET /blocklist/{kind}/{hash}` on the decision service says whether its copy blocks a hash:
+  how the e2e test waits for a change to reach PayGuard, and how an operator checks one.
 - A reject of an order with no card (gift cards paid it all) or no address can't block those
   kinds: the form greys them out, and the API answers 409 `nothing_to_block` before it changes
   anything.

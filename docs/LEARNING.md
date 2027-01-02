@@ -70,6 +70,7 @@ How to use it:
 - [ ] The review queue sorts by one due time, not oldest first. What goes into it, and what would go wrong with oldest first on a Friday full of flower orders?
 - [ ] A full refund voids the order's gift cards but a partial one doesn't. Why not void "the refunded part"? And why listen to `refund.created`, not `charge.refunded`?
 - [ ] A reject blocks the card and the account by default, not the device or the address. Why? And why is the blocklist in the store's Postgres, sent to PayGuard on a compacted topic, instead of only in PayGuard's Redis or on `store.events`?
+- [ ] The blocklist sync keeps its Kafka position in Redis, not as a committed consumer offset. What goes wrong with committed offsets when Redis restarts empty? And why does `/decide` answer 503 until the copy is loaded, instead of deciding without it?
 
 ### Phase S7 — Simulator
 - [ ] What's the difference between `sim_truth` and chargeback labels, and why can't the model use `sim_truth`?

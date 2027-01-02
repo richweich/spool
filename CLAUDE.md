@@ -76,12 +76,13 @@ Personal context and how we work together (background, coaching rules) live outs
 - No force-push or `reset --hard` without asking.
 
 ## Quick reference
-- Topics: `store.events`, `store.events.dlq`, `transactions.scored`, `labels.chargebacks`,
-  `sim.clock`
+- Topics: `store.events`, `store.events.dlq`, `store.blocklist` (compacted),
+  `store.blocklist.dlq`, `transactions.scored`, `labels.chargebacks`, `sim.clock`
 - Store: `apps/web` (Next.js, pnpm), `apps/store_api` (FastAPI + worker), `apps/simulator`.
   Next.js is frontend-only; all business logic lives in the FastAPI backend.
 - MLflow model `payguard-fraud`; aliases `@champion` (serving) and `@challenger` (shadow)
 - Iceberg namespaces: `raw`, `staging`, `features`, `training`, `analytics`
-- Services: `web`, `store-api`, `store-worker`, `simulator`, `decision-service`,
+- Services: `web`, `store-api`, `store-worker`, `store-relay`, `simulator`, `decision-service`,
+  `blocklist-sync`,
   `feature-processor`, `airflow`, `spark`,
   `iceberg-catalog`, `mlflow`, `postgres`, `redis`, `kafka`, `objectstore`, `prometheus`, `grafana`

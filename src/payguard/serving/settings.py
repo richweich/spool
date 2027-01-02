@@ -13,3 +13,9 @@ class Settings(BaseSettings):
     host: str = "127.0.0.1"
     port: int = 8100
     log_level: str = "INFO"
+
+    # payguard-blocklist-sync (ADR-0031): copies `store.blocklist` from Kafka into Redis. It isn't
+    # on a customer's path, so it waits longer for Redis than /decide does.
+    kafka_bootstrap_servers: str | None = None
+    sync_redis_timeout_seconds: float = 5.0
+    sync_metrics_port: int = 9103
