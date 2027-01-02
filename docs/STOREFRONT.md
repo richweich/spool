@@ -182,7 +182,7 @@ dedupe on `event_id`.
 | Decision | Store action | Customer sees |
 |---|---|---|
 | `allow` | Confirm the PaymentIntent (automatic capture). Spend the reserved gift card balance. Release shipments; issue e-gift cards | "Order placed" + confirmation email |
-| `review` | Confirm with `capture_method=manual` (authorized, not captured). Shipments `on_hold`; **e-gift cards not issued** | "We're confirming your order" |
+| `review` | Confirm with `capture_method=manual` (authorized, not captured; `payments.status = authorized`). Order `in_review`, cart closed. Shipments `on_hold`; gift card money stays reserved; **e-gift cards not issued**; no email yet | "We're confirming your order", and the amount held on the card |
 | `block` | No PaymentIntent. Release the gift card reservation | Generic decline message |
 | PayGuard timeout / error | **Fallback policy** (ADR-0028): allow a card payment of $40 or less that buys no gift cards, otherwise review; never block. Recorded with `fallback_used` | Same as the chosen path |
 
@@ -197,7 +197,9 @@ charged). A hold lasts 7 days for an online card; uncaptured, Stripe releases it
 becomes `canceled`. A `block` on a retry cancels the intent an earlier attempt created.
 
 6. 3D Secure → `requires_action`; the browser completes it (`stripe.handleNextAction`); the
-   `payment_intent.succeeded` / `payment_failed` webhook finalizes the order.
+   `payment_intent.succeeded` / `payment_failed` webhook finalizes the order. A held payment
+   (review) sends `payment_intent.amount_capturable_updated` instead, which puts the order
+   `in_review`.
 7. **Review:** approve → capture, release shipments, issue gift cards. Reject → cancel the
    authorization, cancel shipments. Authorizations expire after several days, so the queue has an
    SLA and an "oldest open review" panel. Flowers with a near delivery date are sorted first.

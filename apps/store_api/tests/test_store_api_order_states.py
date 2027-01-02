@@ -32,6 +32,8 @@ ALLOWED = {
     ("pending_payment", "declined"),
     ("requires_action", "paid"),
     ("requires_action", "declined"),
+    ("pending_payment", "in_review"),
+    ("requires_action", "in_review"),
     ("paid", "disputed"),
 }
 
@@ -97,6 +99,10 @@ def test_every_move(
         "paid": ("paid", "checked_out", 1, 1),
         # The attempt failed: the cart stays open for another try, the promo use comes back.
         "declined": ("declined", "open", 0, 0),
+        # Held for review: the basket is bought (the cart closes, the promo use stays used), but
+        # nothing is confirmed, so no email yet. Shipments and gift cards:
+        # test_store_api_review_hold.py.
+        "in_review": ("in_review", "checked_out", 1, 0),
         # 3D Secure: nothing is decided yet.
         "requires_action": ("requires_action", "open", 1, 0),
         # The bank takes the money back. The promo use stays used (`order_in` didn't close the

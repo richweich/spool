@@ -24,11 +24,11 @@ export type GiftCards = components["schemas"]["GiftCardDelivery"];
 /** The gift card that pays, and what the quote said it covers (checkout_api.PayWithGiftCard). */
 type PayWithGiftCard = components["schemas"]["PayWithGiftCard"];
 
-/** An order that left checkout: paid, or waiting for the bank (3D Secure). `giftFor`: the
- * recipient's name, when it was sent as a gift. */
+/** An order that left checkout: paid, held while the store confirms it (review), or waiting for
+ * the bank (3D Secure). `giftFor`: the recipient's name, when it was sent as a gift. */
 export type Placed = {
   orderId: string;
-  status: "paid" | "requires_action";
+  status: "paid" | "in_review" | "requires_action";
   /** Who pays what: the payment card, and the customer's gift card. */
   cardCents: number;
   giftCardCents: number;
@@ -149,7 +149,8 @@ async function placeOrder(
     if (!data) return { kind: "failed", message: errorMessage(error) };
     switch (data.status) {
       case "paid":
-        return { kind: "placed", placed: { ...attempt.current, status: "paid" } };
+      case "in_review":
+        return { kind: "placed", placed: { ...attempt.current, status: data.status } };
       case "requires_action":
         return { kind: "action", attempt: attempt.current, clientSecret: data.client_secret ?? "" };
       case "declined":

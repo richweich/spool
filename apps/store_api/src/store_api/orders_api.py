@@ -47,7 +47,7 @@ from store_api.models import (
 )
 from store_api.net import client_ip
 from store_api.orders import end_unpaid_order, lock_cart_and_order, provider_errors, settle
-from store_api.payments import CardPreview, PaymentProvider, PaymentStatus, Provider
+from store_api.payments import Capture, CardPreview, PaymentProvider, PaymentStatus, Provider
 from store_api.ratelimit import Limit, RateLimiter
 from store_api.risk import Risk
 from store_api.settings import Settings
@@ -82,7 +82,7 @@ class PayRequest(BaseModel):
     confirmation_token: str | None = Field(default=None, min_length=1, max_length=255)
 
 
-PayStatus = Literal["paid", "requires_action", "declined"]
+PayStatus = Literal["paid", "in_review", "requires_action", "declined"]
 
 
 class PayOut(BaseModel):
@@ -95,6 +95,8 @@ class PayOut(BaseModel):
 
 _MESSAGES: dict[PayStatus, str] = {
     "paid": "Order placed.",
+    # Neutral on purpose: the customer isn't told why, or that a fraud check is involved.
+    "in_review": "We're confirming your order.",
     "requires_action": "Your bank wants to confirm it's you.",
     # The same words for every decline reason: a specific one ("insufficient funds") tells a
     # card tester which stolen cards are real.
@@ -102,6 +104,7 @@ _MESSAGES: dict[PayStatus, str] = {
 }
 _ORDER_STATUS: dict[PaymentStatus, PayStatus] = {
     "succeeded": "paid",
+    "authorized": "in_review",
     "requires_action": "requires_action",
     "declined": "declined",
 }
@@ -243,8 +246,9 @@ async def pay(
     browser completes it and the payment webhook finishes the order.
 
     Every attempt is first decided by PayGuard, or by the fallback when PayGuard doesn't answer
-    (`risk.py`, ADR-0028). `block` declines the order without charging anything. `review` is
-    recorded but, until the review hold is built (next S6 task), proceeds like `allow`.
+    (`risk.py`, ADR-0028). `block` declines the order without charging anything. `review`
+    holds the card's money instead of taking it (manual capture) and puts the order
+    `in_review` (`orders.py`); the review decides later.
     """
     # Idempotency-Key: a retry with the same key gets the first answer back instead of a 409
     # (the app resends when a response is lost). The parsed body is hashed, not the raw bytes,
@@ -271,8 +275,12 @@ async def pay(
         decided = await risk.decide(db, risk_service, request, settings, order, None, now)
         if decided.decision.decision == "block":
             return await _blocked(db, provider, order, user.id, idempotency_key, request_hash, now)
-        await settle(db, order, "paid", now)  # spends the gift card money the order holds
-        response = PayOut(order_id=order.id, status="paid", message=_MESSAGES["paid"])
+        # Paid spends the gift card money the order holds; in review keeps it reserved.
+        outcome: Literal["paid", "in_review"] = (
+            "in_review" if decided.decision.decision == "review" else "paid"
+        )
+        await settle(db, order, outcome, now)
+        response = PayOut(order_id=order.id, status=outcome, message=_MESSAGES[outcome])
         await _save_answer(db, user.id, idempotency_key, request_hash, response, now)
         await db.commit()
         return response
@@ -317,10 +325,14 @@ async def pay(
         order = locked
         await db.refresh(payment)
 
-    # Step 2: charge the card on that payment, holding the order lock.
+    # Step 2: charge the card on that payment, holding the order lock. Or, in review, only hold
+    # the money (manual capture): the review takes it or lets it go.
+    capture: Capture = "manual" if decided.decision.decision == "review" else "automatic"
     with provider_errors():
         result = await provider.confirm(
-            provider_payment_id=payment.provider_payment_id, confirmation_token=token
+            provider_payment_id=payment.provider_payment_id,
+            confirmation_token=token,
+            capture=capture,
         )
     if not result.earlier_attempt:  # this card was tried: it's the payment's card now
         for column, value in _card_columns(card, request).items():
@@ -328,6 +340,8 @@ async def pay(
     payment.status = result.status
     payment.decline_code = result.decline_code
     payment.captured_at = now if result.status == "succeeded" else None
+    if result.status == "authorized":
+        payment.authorized_at = payment.authorized_at or now
     status = _ORDER_STATUS[result.status]
     await settle(db, order, status, now)  # pending_payment is checked above, so always allowed
     response = PayOut(
