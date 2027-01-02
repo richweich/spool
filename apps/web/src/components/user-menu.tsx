@@ -44,6 +44,11 @@ export function UserMenu() {
 
   return (
     <nav className="flex min-w-0 items-center gap-3" aria-label="Account">
+      {session.user.role === "admin" && (
+        <Button asChild variant="ghost" size="sm">
+          <Link href="/admin/reviews">Reviews</Link>
+        </Button>
+      )}
       <p className="min-w-0 truncate text-sm text-muted-foreground">
         <span className="hidden sm:inline">Signed in as </span>
         <span className="font-medium text-foreground">{session.user.email}</span>

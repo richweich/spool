@@ -26,26 +26,22 @@ export async function signUp(page: Page): Promise<string> {
 }
 
 /**
- * A new admin, signed in on `request`. Nobody becomes an admin through the API: like a person,
+ * A new admin, signed in on `page`. Nobody becomes an admin through the API: like a person,
  * the test runs `store-api-make-admin` in the running store-api container.
  */
-export async function signUpAdmin(request: APIRequestContext): Promise<void> {
-  const email = `e2e-admin-${randomUUID()}@example.com`;
-  const signup = await request.post("/api/auth/signup", {
-    data: { email, password: "correct-horse-battery" },
-  });
-  expect(signup.status()).toBe(201);
+export async function signUpAdmin(page: Page): Promise<string> {
+  const email = await signUp(page);
+  makeAdmin(email);
+  return email;
+}
+
+function makeAdmin(email: string): void {
   execFileSync(
     "docker",
     ["compose", "--env-file", ".env", "-f", "infra/compose/compose.yaml", "exec", "-T"]
       .concat(["store-api", "store-api-make-admin", email]),
     { cwd: REPO, stdio: "pipe" },
   );
-}
-
-export async function csrfHeaders(request: APIRequestContext): Promise<Record<string, string>> {
-  const body = (await (await request.get("/api/auth/csrf")).json()) as { csrf_token: string };
-  return { "X-CSRF-Token": body.csrf_token };
 }
 
 export type MailpitMessage = { ID: string; Subject: string; To: { Address: string }[] };
