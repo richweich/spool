@@ -354,7 +354,9 @@ delayed-label performance, SLIs and SLOs, alert fatigue.
 - [ ] (you, by hand) Compute PSI for one feature yourself before using Evidently, and compare
 - [ ] ML dashboard from Postgres: drift per feature, flag rate, precision/recall on matured labels
 - [ ] Alert rules to a human channel for SLO breaches and threshold drift, and
-      `store_worker_reviews_due_soon > 0` (a held order a day from being rejected unseen, ADR-0029)
+      `store_worker_reviews_due_soon > 0` (a held order a day from being rejected unseen, ADR-0029),
+      and `payguard_blocklist_ready == 0` or `payguard_blocklist_lag > 0` for minutes (the store
+      is deciding by fallback, or a block hasn't reached PayGuard; ADR-0031)
 - [ ] Simulator scenarios: `valentines_season` (legit shift), `gift_card_ring`, `reship_hub_shift`, `schema_break`
 - [ ] **Drill (the big one):** run each scenario. Before each, predict which monitor fires first
       and whether performance drops. Record prediction vs reality in `docs/LEARNING.md`.
