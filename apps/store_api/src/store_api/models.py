@@ -714,7 +714,7 @@ class GiftCardEntry(Base):
     at: Mapped[datetime]
 
 
-AUDIT_ACTIONS = ("gift_card.void", "gift_card.resend")
+AUDIT_ACTIONS = ("gift_card.void", "gift_card.resend", "review.approve", "review.reject")
 AUDIT_NOTE_MAX = 500
 
 
@@ -883,3 +883,48 @@ class RiskDecision(Base):
     fallback_used: Mapped[bool]
     fallback_reason: Mapped[str | None]
     decided_at: Mapped[datetime]  # the Clock: simulated time when the simulator drives the store
+
+
+REVIEW_DECISIONS = ("approve", "reject")
+
+
+class Review(Base):
+    """An order held for review (S6): opened when the order goes `in_review`, decided once.
+
+    A person approves or rejects it (admin_api.py). Nobody deciding by `decide_by` is a reject
+    too, by the store (ADR-0029): a card hold lasts 7 days and the store doesn't let it run out.
+    That reject has no `decided_by`, so a missed deadline is never read as a person saying
+    "fraud" (labels, Phase 3). The note a person gives is in the audit log, with the action."""
+
+    __tablename__ = "reviews"
+    __table_args__ = (
+        CheckConstraint(
+            "decision IS NULL OR " + _in("decision", REVIEW_DECISIONS),
+            name="reviews_decision_valid",
+        ),
+        CheckConstraint(
+            "(decision IS NULL) = (decided_at IS NULL)", name="reviews_decided_has_a_time"
+        ),
+        CheckConstraint(
+            "decided_by IS NULL OR decision IS NOT NULL", name="reviews_decided_by_only_decided"
+        ),
+        CheckConstraint(  # the deadline only ever rejects
+            "decided_by IS NOT NULL OR decision IS DISTINCT FROM 'approve'",
+            name="reviews_only_a_person_approves",
+        ),
+        Index(  # the open queue, and the worker's deadlines
+            "reviews_open_decide_by_idx", "decide_by", postgresql_where=text("decision IS NULL")
+        ),
+    )
+
+    # One review per order: an order goes into review at most once (orders.ALLOWED_FROM).
+    order_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("orders.id", ondelete="RESTRICT"), primary_key=True
+    )
+    opened_at: Mapped[datetime]  # the Clock, like everything about an order
+    decide_by: Mapped[datetime]  # the store rejects it then, a day before the hold runs out
+    decision: Mapped[str | None]
+    decided_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="RESTRICT")
+    )  # the admin; None for the store's reject at the deadline
+    decided_at: Mapped[datetime | None]

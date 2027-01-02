@@ -169,8 +169,9 @@ capture, holding fulfillment, review SLAs, audit logs.
       reuse is recorded, no rule: a candidate for my rule). Image and Compose service
       `decision-service` in the `store` profile
 - [x] Store calls `/decide` with a timeout; fallback policy (ADR); `risk_decisions` table (`risk.py`, ADR-0028: allow ≤ $40 without gift cards, else review, never block; `risk.decided` events). `review` proceeds like `allow` until the next box
-- [ ] `review` → manual-capture hold, shipments `on_hold`, gift cards not issued; approve →
-      capture, release, issue; reject → cancel everything. Done: distinct fake cards (#112), manual capture in both providers (#113), the hold (`in_review`, also after 3D Secure via `amount_capturable_updated`). Left: approve, reject, and what happens at the 7-day hold limit (decision pending)
+- [x] `review` → manual-capture hold, shipments `on_hold`, gift cards not issued; approve →
+      capture, release, issue; reject → cancel everything. Distinct fake cards (#112), manual capture in both providers (#113), the hold (#114, also after 3D Secure via `amount_capturable_updated`), approve/reject (`POST /api/admin/reviews/{id}/decision`, `reviews` table) and the store's own reject at 6 days (ADR-0029)
+- [ ] Tell a rejected customer? A neutral "we couldn't confirm your order, nothing was charged" email, or nothing (decision pending)
 - [ ] Refunds (`charge.refunded`): order `refunded`, gift cards it bought voided like in a dispute (found in S4: today a refund at Stripe leaves its gift cards working)
 - [ ] Admin pages: review queue (flowers by delivery date first) and the review decision page
 - [ ] Blocklist with a durable source of truth (Postgres, copied to Redis) before anything writes to it, e.g. rejecting a review (ADR-0027)
@@ -351,7 +352,8 @@ delayed-label performance, SLIs and SLOs, alert fatigue.
       reference; metrics to Postgres by sim time; HTML reports to the object store
 - [ ] (you, by hand) Compute PSI for one feature yourself before using Evidently, and compare
 - [ ] ML dashboard from Postgres: drift per feature, flag rate, precision/recall on matured labels
-- [ ] Alert rules to a human channel for SLO breaches and threshold drift
+- [ ] Alert rules to a human channel for SLO breaches and threshold drift, and
+      `store_worker_reviews_due_soon > 0` (a held order a day from being rejected unseen, ADR-0029)
 - [ ] Simulator scenarios: `valentines_season` (legit shift), `gift_card_ring`, `reship_hub_shift`, `schema_break`
 - [ ] **Drill (the big one):** run each scenario. Before each, predict which monitor fires first
       and whether performance drops. Record prediction vs reality in `docs/LEARNING.md`.

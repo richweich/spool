@@ -12,7 +12,8 @@ and "declined" can't undo a payment that succeeded. Refunds come later.
 **In review** (S6): PayGuard (or the fallback) said `review`. The card's money is held, not
 taken (manual capture), the gift card money the order uses stays reserved, the cart is closed,
 shipments wait `on_hold`, and the e-gift cards it buys wait unissued. Nothing is emailed yet: a
-review decides between paid (and its confirmation email) and canceled.
+review (`reviews.py`) decides between paid (and its confirmation email) and canceled, and the
+store rejects it itself if nobody decides within `REVIEW_FOR` (ADR-0029).
 
 **Locks:** every path that changes an order locks its cart first, then the order
 (`lock_cart_and_order`). Checkout starts from the cart and `settle("paid")` writes to it, so with
@@ -23,7 +24,7 @@ forever for the other. A gift card that pays for the order comes last (`gift_car
 import contextlib
 import uuid
 from collections.abc import Iterator
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Literal
 
 import structlog
@@ -35,7 +36,7 @@ from payguard.common import schemas as events
 from store_api import fulfillment, gift_card_ledger, gift_cards, outbox
 from store_api.carts import release_promo_use
 from store_api.errors import ApiError
-from store_api.models import ORDER_UNPAID_STATUSES, Cart, Email, Order, Payment
+from store_api.models import ORDER_UNPAID_STATUSES, Cart, Email, Order, Payment, Review
 from store_api.payments import (
     CancelOutcome,
     InvalidPaymentToken,
@@ -45,12 +46,17 @@ from store_api.payments import (
 
 log = structlog.get_logger(__name__)
 
+# How long an order waits for a person's review before the store rejects it (ADR-0029): a day
+# before the card hold runs out (7 days for an online card payment), so the store releases it
+# rather than finding out afterwards.
+REVIEW_FOR = timedelta(days=6)
+
 Outcome = Literal["paid", "declined", "requires_action", "in_review", "disputed"]
 
 ALLOWED_FROM: dict[Outcome, frozenset[str]] = {
     "requires_action": frozenset({"pending_payment"}),
     "in_review": frozenset({"pending_payment", "requires_action"}),
-    "paid": frozenset({"pending_payment", "requires_action"}),
+    "paid": frozenset({"pending_payment", "requires_action", "in_review"}),  # in review: approved
     "declined": frozenset({"pending_payment", "requires_action"}),
     "disputed": frozenset({"paid"}),
 }
@@ -73,9 +79,9 @@ async def settle(db: AsyncSession, order: Order, to: Outcome, now: datetime) -> 
     first: every path that pays or declines an order goes through this one function."""
     if not can_settle(order, to):
         raise IllegalTransition(order, to)
-    order.status = to
+    was, order.status = order.status, to
     if to in ("paid", "declined", "in_review"):
-        await _record_payment(db, order, to, now)
+        await _record_payment(db, order, to, now, approved=was == "in_review")
     if to in ("paid", "in_review"):
         # The basket was bought (or is held for review): the next visit starts a fresh cart
         # (ADR-0011).
@@ -87,6 +93,7 @@ async def settle(db: AsyncSession, order: Order, to: Outcome, now: datetime) -> 
     if to == "in_review":
         # The money is held, nothing is taken: gift card money stays reserved, its e-gift cards
         # stay pending, and its shipments wait for the review.
+        db.add(Review(order_id=order.id, opened_at=now, decide_by=now + REVIEW_FOR))
         await fulfillment.hold(db, order)
     elif to == "paid":
         # Queued in this transaction, sent by the worker (ADR-0013). DO NOTHING: an order is
@@ -109,9 +116,15 @@ async def settle(db: AsyncSession, order: Order, to: Outcome, now: datetime) -> 
 
 
 async def _record_payment(
-    db: AsyncSession, order: Order, to: Literal["paid", "declined", "in_review"], now: datetime
+    db: AsyncSession,
+    order: Order,
+    to: Literal["paid", "declined", "in_review"],
+    now: datetime,
+    *,
+    approved: bool,
 ) -> None:
-    """Publish what the card payment did. An order gift cards pay in full has none."""
+    """Publish what the card payment did. An order gift cards pay in full has none. `approved`:
+    paid after a review, so the hold was published already and only the capture is news."""
     payment = await db.scalar(select(Payment).where(Payment.order_id == order.id))
     if payment is None:
         return
@@ -133,6 +146,8 @@ async def _record_payment(
         # Manual capture: authorized now; captured when the review approves (or never).
         held = events.PaymentAuthorized(**money.model_dump(), capture="manual", card=card)
         outbox.record(db, events.PaymentAuthorizedEvent(**_envelope(now), payload=held))
+    elif to == "paid" and approved:
+        outbox.record(db, events.PaymentCapturedEvent(**_envelope(now), payload=money))
     elif to == "paid":
         # Automatic capture: authorized and captured at once.
         authorized = events.PaymentAuthorized(**money.model_dump(), capture="automatic", card=card)
@@ -243,8 +258,9 @@ async def cancel_unpaid_order(
 async def end_unpaid_order(
     db: AsyncSession, provider: PaymentProvider, order: Order, now: datetime
 ) -> CancelOutcome:
-    """End a locked order that isn't paid yet: canceled, or paid if its payment turns out to have
-    gone through. Doesn't commit. The provider's exceptions are the caller's to handle."""
+    """End a locked order that isn't paid yet (unpaid, or in review with its money held):
+    canceled, or paid if its payment turns out to have gone through. Doesn't commit. The
+    provider's exceptions are the caller's to handle."""
     payment = await _open_payment(db, order)
     if payment is None:
         await _cancel(db, order, now)
@@ -253,10 +269,14 @@ async def end_unpaid_order(
 
 
 async def _open_payment(db: AsyncSession, order: Order) -> Payment | None:
-    """The order's payment, if it exists on the provider's side and may still be charged."""
+    """The order's payment, if it exists on the provider's side and may still be charged (or
+    is held: canceling releases the hold)."""
     payment: Payment | None = await db.scalar(
         select(Payment)
-        .where(Payment.order_id == order.id, Payment.status.in_(("pending", "requires_action")))
+        .where(
+            Payment.order_id == order.id,
+            Payment.status.in_(("pending", "requires_action", "authorized")),
+        )
         .execution_options(populate_existing=True)
     )
     return payment
@@ -275,6 +295,20 @@ async def _cancel_with_payment(
         outcome = "canceled"
     else:
         outcome = await provider.cancel(provider_payment_id=payment.provider_payment_id)
+    await payment_ended(db, order, payment, outcome, now)
+    return outcome
+
+
+async def payment_ended(
+    db: AsyncSession,
+    order: Order,
+    payment: Payment,
+    outcome: Literal["succeeded", "canceled"],
+    now: datetime,
+) -> None:
+    """The provider says how a locked order's payment ended: taken, so the order is paid; or
+    canceled for good (or its hold released), so the order is canceled and gives back what it
+    held."""
     payment.status = outcome
     if outcome == "succeeded":
         payment.captured_at = now
@@ -282,7 +316,6 @@ async def _cancel_with_payment(
     else:
         _record_payment_canceled(db, order, payment, now)
         await _cancel(db, order, now)
-    return outcome
 
 
 async def _cancel(db: AsyncSession, order: Order, now: datetime) -> None:

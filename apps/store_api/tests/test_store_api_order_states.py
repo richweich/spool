@@ -34,6 +34,7 @@ ALLOWED = {
     ("requires_action", "declined"),
     ("pending_payment", "in_review"),
     ("requires_action", "in_review"),
+    ("in_review", "paid"),  # approved (rejected is canceled, like an abandoned order)
     ("paid", "disputed"),
 }
 

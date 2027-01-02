@@ -35,14 +35,16 @@ FLOWERS_ON_THE_ROAD = timedelta(hours=4)
 
 _CANCELABLE = [status for status, targets in ALLOWED.items() if "canceled" in targets]
 _HOLDABLE = [status for status, targets in ALLOWED.items() if "on_hold" in targets]
+_RELEASABLE = ["pending", *(status for status, targets in ALLOWED.items() if "pending" in targets)]
 
 
 async def release(db: AsyncSession, order: Order, now: datetime) -> None:
-    """The order is paid: its shipments are due for work. Doesn't commit."""
+    """The order is paid: its shipments are due for work, those held for review too (back to
+    pending, where the worker picks them up). Doesn't commit."""
     released = await db.scalars(
         update(Shipment)
-        .where(Shipment.order_id == order.id, Shipment.status == "pending")
-        .values(next_move_at=now)
+        .where(Shipment.order_id == order.id, Shipment.status.in_(_RELEASABLE))
+        .values(status="pending", next_move_at=now)
         .returning(Shipment)
     )
     for shipment in released:

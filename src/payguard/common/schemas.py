@@ -254,7 +254,15 @@ class ReviewDecided(_Model):
     order_id: UUID
     user_id_hash: Hash  # the customer
     decision: Literal["approve", "reject"]
-    reviewer_id_hash: Hash
+    # None: nobody decided in time, and the store rejected it at the deadline (ADR-0029). Not
+    # a person's judgment, so not a fraud label.
+    reviewer_id_hash: Hash | None
+
+    @model_validator(mode="after")
+    def _only_a_person_approves(self) -> Self:
+        if self.decision == "approve" and self.reviewer_id_hash is None:
+            raise ValueError("an approval has a reviewer: the deadline only rejects")
+        return self
 
 
 class DisputeCreated(_Model):

@@ -255,7 +255,7 @@ class FakeProvider:
         self._check_up()
         payment = self._by_id.get(provider_payment_id)
         if payment is None:
-            raise RuntimeError(f"unknown payment {provider_payment_id}")
+            return "succeeded"  # made by another process or before a restart, like cancel
         if payment.status == "requires_capture":
             self.capture_calls += 1
             payment.status = "succeeded"

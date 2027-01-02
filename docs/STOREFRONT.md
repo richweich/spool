@@ -200,9 +200,17 @@ becomes `canceled`. A `block` on a retry cancels the intent an earlier attempt c
    `payment_intent.succeeded` / `payment_failed` webhook finalizes the order. A held payment
    (review) sends `payment_intent.amount_capturable_updated` instead, which puts the order
    `in_review`.
-7. **Review:** approve → capture, release shipments, issue gift cards. Reject → cancel the
-   authorization, cancel shipments. Authorizations expire after several days, so the queue has an
-   SLA and an "oldest open review" panel. Flowers with a near delivery date are sorted first.
+7. **Review** (`reviews.py`, `POST /api/admin/reviews/{order_id}/decision`): approve → capture,
+   and the order is paid as usual (email, shipments released, e-gift cards scheduled, gift card
+   money spent); only `payment.captured` is published, the hold was news already. Reject →
+   release the hold, and the order is canceled and gives everything back; the cart stays closed.
+   Both write the `reviews` row, an `audit_log` entry and `review.decided`. The provider has the
+   last word: an approve whose hold ran out cancels the order, a reject of money already taken
+   leaves it paid (a refund gives it back). **Deadline** (ADR-0029): nobody decides within 6 days
+   (`decide_by`), and the worker rejects it itself, a day before the 7-day hold would run out,
+   with no reviewer on the event. `store_worker_reviews_due_soon` counts reviews a day from it,
+   for the alert. So the queue has an SLA and an "oldest open review" panel. Flowers with a near
+   delivery date are sorted first.
 8. Webhooks (`payment_intent.*`, `charge.dispute.created`, `charge.refunded`) are verified, stored
    by Stripe event ID (idempotent), and processed by the worker. A dispute makes a paid order
    `disputed`: it **voids the unspent balance** of the gift cards it bought (ADR-0024) and cancels
@@ -219,7 +227,7 @@ becomes `canceled`. A `block` on a retry cancels the intent an earlier attempt c
 pending_payment ─► requires_action ─► paid
        │                 │
        ├────► in_review ─┼─► paid (approved, captured)
-       │                 └─► canceled (rejected)
+       │                 └─► canceled (rejected by a person, or at the 6-day deadline)
        ├────► declined (blocked, or card declined)
        └────► canceled (replaced by a new checkout, or not paid by `pay_by`; also from
                         requires_action, ADR-0017)
@@ -234,9 +242,10 @@ If Stripe doesn't answer, nothing changes and the worker tries again in 5 minute
 **Shipment states** (`shipments.ALLOWED`; anything else is refused):
 ```
 pending ─► processing ─► shipped ─► delivered
-   │            ▲  └────► canceled
-   ├─► on_hold ─┤  (in review: approved, or rejected ─► canceled)
-   └─► canceled
+ │  ▲           └────► canceled
+ │  │ approved: back in line, due now
+ ├─► on_hold ─► canceled (rejected)
+ └─► canceled
 ```
 A box can be canceled until it ships; after that, money goes back through the order. Flowers take
 the same path ("shipped": the florist's van left).
@@ -336,12 +345,12 @@ dates all use it too.
 | `gift_card_lookups` | id, event_time, source (`balance`/`checkout`), gift_card_id (null: wrong code), user_id, device_id, ip | Every balance check, and wrong codes at checkout. What was typed isn't stored; 429s not recorded |
 | `payments` | id, order_id (unique), provider, provider_payment_id, status, amount_cents, currency, card_brand, card_country, card_funding, card_fingerprint_hash, decline_code, created_at, captured_at | No card numbers, ever. One per order: a declined order is never retried, the customer checks out again (ADR-0011). Fingerprint stored as a keyed hash. `decline_code` is never shown to the customer |
 | `risk_decisions` | order_id, decision, score, rules_fired, reasons, model_version, latency_ms, fallback_used | What PayGuard returned |
-| `reviews` | order_id, status, assigned_to, decided_by, decision, note, decided_at | Review queue |
+| `reviews` | order_id, opened_at, decide_by, decision (`approve`/`reject`, null while open), decided_by (null: the store, at the deadline), decided_at | One per order held for review. `decide_by` is the worker's queue (ADR-0029). The note is in `audit_log`. `assigned_to` comes with the admin pages |
 | `promo_codes` | code, percent_off, max_uses, used, valid_from, valid_to | |
 | `subscriptions` *(optional)* | id, user_id, provider_subscription_id, address_id, status, current_period_end | Monthly care package |
 | `webhook_events` | provider_event_id (unique), type, payload, processed_at | Idempotency |
 | `outbox_events` | id, event_id, topic, key, value, created_at, published_at | Transactional outbox (`outbox.py`): written in the same transaction as the change. `value` is the whole message, `key` the partition key (user hash, or device hash without an account). `store-relay` publishes rows with no `published_at` in `id` order and marks them once Kafka confirms (ADR-0026), then deletes them after the topic's 7-day retention |
-| `audit_log` | id, at, actor_id, action (`gift_card.void`/`gift_card.resend`), target_id, note | Admin actions, written with the change. Append-only, enforced by a trigger |
+| `audit_log` | id, at, actor_id, action (`gift_card.void`/`gift_card.resend`/`review.approve`/`review.reject`), target_id, note | Admin actions, written with the change. Append-only, enforced by a trigger |
 
 ## 7. Risk request contract (store → PayGuard)
 ```json
@@ -436,7 +445,7 @@ the submitted values.
 |---|---|---|
 | GET | `/admin/reviews?status=open` | Oldest first; near flower delivery dates first |
 | GET | `/admin/reviews/{order_id}` | Order, shipments, risk reasons, user timeline, address reuse |
-| POST | `/admin/reviews/{order_id}/decision` | `{approve|reject, note}` → capture or cancel |
+| POST | `/admin/reviews/{order_id}/decision` | `{decision: approve|reject, note}` → capture or cancel; answers what the order ended as (`paid`/`canceled`); a decided review is 409; audited. Built (S6), no page |
 | GET | `/admin/orders`, `/admin/shipments` | Filters by status, decision, country, date |
 | GET | `/admin/gift-cards` | Search by last 4, status. Built (S4), no page |
 | POST | `/admin/gift-cards/{id}/void` | `{note}` → voids the remaining balance; audited. Built (S4), no page |

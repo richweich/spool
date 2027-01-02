@@ -24,6 +24,9 @@ from store_api.errors import ApiError, ErrorResponse
 from store_api.gift_card_ledger import balance_cents, held_cents
 from store_api.gift_cards import CantResend, NothingToVoid, resend, void
 from store_api.models import AUDIT_NOTE_MAX, AuditLogEntry, Email, GiftCard
+from store_api.orders import lock_cart_and_order, provider_errors
+from store_api.payments import Provider
+from store_api.reviews import Decision, Ended, NotInReview, decide
 
 router = APIRouter(
     prefix="/api/admin",
@@ -61,6 +64,18 @@ class AdminRequest(BaseModel):
     note: Annotated[str, StringConstraints(strip_whitespace=True)] = Field(
         min_length=1, max_length=AUDIT_NOTE_MAX
     )
+
+
+class ReviewDecision(AdminRequest):
+    decision: Decision
+
+
+class DecidedReview(BaseModel):
+    order_id: uuid.UUID
+    decision: Decision
+    # Usually what was decided. Not always: an approved order whose hold ran out is canceled
+    # (nothing left to take), and a rejected one whose money was already taken is paid.
+    order_status: Ended
 
 
 class VoidedGiftCard(BaseModel):
@@ -165,3 +180,43 @@ async def resend_gift_card(
     shown = await _shown(db, card)
     await db.commit()
     return shown
+
+
+@router.post(
+    "/reviews/{order_id}/decision",
+    responses={
+        404: {"model": ErrorResponse},
+        409: {"model": ErrorResponse},
+        503: {"model": ErrorResponse},
+    },
+)
+async def decide_review(
+    order_id: uuid.UUID,
+    body: ReviewDecision,
+    db: Db,
+    clock: ClockDep,
+    admin: AdminUser,
+    provider: Provider,
+) -> DecidedReview:
+    """Approve an order held for review (take the held money, confirm and ship it) or reject it
+    (release the hold, cancel it and give back what it held). Once: a decided review is 409."""
+    now = clock.now()
+    order = await lock_cart_and_order(db, order_id)
+    if order is None:
+        raise ApiError(404, "order_not_found", "There's no such order.")
+    try:
+        with provider_errors():
+            ended = await decide(db, provider, order, body.decision, admin.id, now)
+    except NotInReview:
+        raise ApiError(409, "not_in_review", "This order isn't waiting for a review.") from None
+    db.add(
+        AuditLogEntry(
+            at=now,
+            actor_id=admin.id,
+            action=f"review.{body.decision}",
+            target_id=order.id,
+            note=body.note,
+        )
+    )
+    await db.commit()
+    return DecidedReview(order_id=order.id, decision=body.decision, order_status=ended)
