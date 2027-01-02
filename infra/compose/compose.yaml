@@ -303,7 +303,8 @@ services:
           memory: 128m
 
   # PayGuard's decision service (ADR-0027): POST /decide, rules over its own velocity history in
-  # Redis db 1. Ready once Redis answers; without Redis it answers 503 and the store falls back.
+  # Redis db 1. Ready once Redis answers and blocklist-sync has loaded the blocklist; until then
+  # it answers 503 and the store falls back.
   decision-service:
     profiles: [store]
     image: spool/decision-service:dev
@@ -320,6 +321,35 @@ services:
     healthcheck:
       test:
         [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:8100/readyz')"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+    deploy:
+      resources:
+        limits:
+          memory: 128m
+
+  # PayGuard's copy of the store's blocklist (ADR-0031): reads the compacted store.blocklist
+  # topic into Redis db 1, and reads it again from the start when Redis comes back empty.
+  blocklist-sync:
+    profiles: [store]
+    image: spool/decision-service:dev  # the same image, another command
+    build:
+      context: ../..
+      dockerfile: infra/docker/decision-service/Dockerfile
+    command: [payguard-blocklist-sync]
+    environment:
+      PAYGUARD_REDIS_URL: redis://redis:6379/1
+      PAYGUARD_KAFKA_BOOTSTRAP_SERVERS: kafka:19092
+    depends_on:
+      redis:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:9103/metrics')"]
       interval: 5s
       timeout: 5s
       retries: 10

@@ -7,6 +7,7 @@ from typing import Any
 
 import httpx2
 import pytest
+import redis
 from conftest import LAMP, MUG, FakeRisk, Sql
 from fastapi.testclient import TestClient
 from redis.asyncio import Redis
@@ -17,6 +18,7 @@ from test_store_api_pay import order_id, pay, provider
 
 from payguard.common.risk import RiskDecision, RiskRequest
 from payguard.serving.app import create_app as create_payguard
+from payguard.serving.history import BLOCKLIST_READY_KEY
 from payguard.serving.settings import Settings as PayGuardSettings
 from store_api.risk import (
     HttpRiskService,
@@ -245,8 +247,11 @@ def test_the_real_decision_service_reviews_a_big_order_from_a_brand_new_account(
     add(shop, LAMP, headers=csrf_headers(shop))
     new_order = checkout(shop, save_address(shop)).json()
 
+    payguard_redis = db_settings.redis_url.rsplit("/", 1)[0] + "/1"
+    # An empty blocklist, loaded: what payguard-blocklist-sync leaves (ADR-0031).
+    redis.Redis.from_url(payguard_redis).set(BLOCKLIST_READY_KEY, "1")
     payguard = create_payguard(PayGuardSettings())
-    payguard.state.redis = Redis.from_url(db_settings.redis_url.rsplit("/", 1)[0] + "/1")
+    payguard.state.redis = Redis.from_url(payguard_redis)
     use(shop, HttpRiskService("http://payguard", 5, transport=httpx2.ASGITransport(app=payguard)))
     assert pay(shop, new_order["id"]).json()["status"] == "in_review"
 

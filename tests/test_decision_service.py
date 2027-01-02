@@ -34,7 +34,10 @@ def redis_url() -> Iterator[str]:
 
 @pytest.fixture(autouse=True)
 def empty_redis(redis_url: str) -> None:
-    redis.Redis.from_url(redis_url).flushdb()
+    """Nothing seen yet, and the blocklist copy loaded and empty, as the sync leaves it."""
+    client = redis.Redis.from_url(redis_url)
+    client.flushdb()
+    client.set(history.BLOCKLIST_READY_KEY, "1")
 
 
 def seen(redis_url: str, *requests: RiskRequest) -> History:
@@ -147,6 +150,31 @@ def test_without_redis_it_answers_503_fast_so_the_store_falls_back() -> None:
         assert response.json()["error"]["code"] == "unavailable"
         assert client.get("/readyz").status_code == 503
         assert client.get("/healthz").status_code == 200  # alive, just not ready
+
+
+def test_until_the_blocklist_is_loaded_it_answers_503_so_the_store_falls_back(
+    redis_url: str,
+) -> None:
+    """Redis came back empty: deciding now would let blocked cards through unannounced."""
+    redis.Redis.from_url(redis_url).delete(history.BLOCKLIST_READY_KEY)
+    with TestClient(create_app(Settings(redis_url=redis_url))) as client:
+        response = client.post("/decide", content=make_request().model_dump_json(), headers=JSON)
+        assert response.status_code == 503
+        assert response.json()["error"]["code"] == "blocklist_not_loaded"
+        assert client.get("/readyz").json() == {
+            "status": "unavailable", "redis": "ok", "blocklist": "loading"
+        }  # fmt: skip
+        metrics = client.get("/metrics").text
+        assert 'payguard_decide_unavailable_total{reason="blocklist"} ' in metrics
+
+
+def test_a_blocked_hash_can_be_looked_up(redis_url: str) -> None:
+    redis.Redis.from_url(redis_url).sadd(history.blocklist_key("user"), h("user-1"))
+    with TestClient(create_app(Settings(redis_url=redis_url))) as client:
+        assert client.get(f"/blocklist/user/{h('user-1')}").json() == {"blocked": True}
+        assert client.get(f"/blocklist/card/{h('user-1')}").json() == {"blocked": False}
+        assert client.get("/blocklist/user/someone@example.com").status_code == 422
+        assert client.get(f"/blocklist/email/{h('user-1')}").status_code == 422
 
 
 def test_a_bad_request_is_refused(redis_url: str) -> None:

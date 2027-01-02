@@ -1,4 +1,4 @@
-import { expect, test, type Browser, type Page } from "@playwright/test";
+import { expect, test, type APIRequestContext, type Browser, type Page } from "@playwright/test";
 
 import { emailsTo, expectFakePayments, plainText, signUp, signUpAdmin } from "./store";
 
@@ -13,6 +13,8 @@ import { emailsTo, expectFakePayments, plainText, signUp, signUpAdmin } from "./
  */
 
 const PRODUCT = "/p/moonlight-orbs"; // $219 a pair, from the seeded catalog (store_api/catalog.py)
+// The decision service, as compose publishes it: the test asks it what its blocklist copy holds.
+const PAYGUARD = process.env.PAYGUARD_URL ?? "http://127.0.0.1:8100";
 
 test.beforeAll(async ({ request }) => expectFakePayments(request));
 
@@ -50,6 +52,22 @@ async function placeHeldOrder(page: Page): Promise<{ email: string; order: strin
   const number = (await placed.locator(".font-mono").textContent()) ?? "";
   expect(number).toMatch(/^[0-9a-f]{8}$/);
   return { email, order, number };
+}
+
+/** The same customer buys one more pair, $219 + $18, to the address they saved. */
+async function orderAgain(page: Page): Promise<void> {
+  await page.goto(PRODUCT);
+  await page.getByRole("button", { name: "Add to cart" }).click();
+  await expect(page.getByRole("link", { name: "Cart, 1 item" })).toBeVisible();
+  await page.goto("/checkout");
+  await page.getByLabel("Test card").selectOption({ label: "Visa - pays" });
+  await page.getByRole("button", { name: "Place order · $237" }).click();
+}
+
+/** Whether PayGuard's copy of the blocklist blocks this hash (blocklist_sync.py, ADR-0031). */
+async function payGuardBlocks(request: APIRequestContext, kind: string, hash: string): Promise<boolean> {
+  const response = await request.get(`${PAYGUARD}/blocklist/${kind}/${hash}`);
+  return ((await response.json()) as { blocked: boolean }).blocked;
 }
 
 /** A new admin, in a browser of their own, decides the customer's order from the queue. */
@@ -109,7 +127,7 @@ test("rejecting a held order tells the customer nothing was charged, and not why
   request,
   browser,
 }) => {
-  const { email, number } = await placeHeldOrder(page);
+  const { email, order, number } = await placeHeldOrder(page);
 
   const admin = await decide(browser, email, number, "Reject");
   await expect(admin.getByRole("region", { name: "Decision" })).toContainText(
@@ -128,16 +146,38 @@ test("rejecting a held order tells the customer nothing was charged, and not why
   // The reject blocked the card and the account, as the form ticks them (ADR-0031).
   const decision = admin.getByRole("region", { name: "Decision" });
   await expect(decision).toContainText("Blocked:CardAccount");
+
+  // Within seconds PayGuard's copy has it (outbox → relay → store.blocklist → blocklist-sync),
+  // and the same customer's next payment is refused with the words of any bank decline.
+  const blocklist = (await (await admin.request.get("/api/admin/blocklist")).json()) as {
+    kind: string;
+    order_id: string;
+    value_hash: string;
+  }[];
+  const account = blocklist.find((entry) => entry.order_id === order && entry.kind === "user")!;
+  await expect.poll(() => payGuardBlocks(request, "user", account.value_hash), { timeout: 15_000 }).toBe(true);
+  await orderAgain(page);
+  const payment = page.getByRole("form", { name: "Payment" });
+  await expect(payment.getByRole("alert")).toHaveText("Your card was declined. Try another card.");
+
   await decision.getByRole("link", { name: "Blocklist" }).click();
   await expect(admin.getByRole("heading", { level: 1 })).toHaveText("Blocklist");
   const entries = admin.getByRole("listitem").filter({ hasText: number });
   await expect(entries).toHaveCount(2);
-  const account = entries.filter({ hasText: "Account" });
-  await expect(account).toContainText(email);
-  await account.getByRole("button", { name: "Remove" }).click();
-  await account.getByLabel("Why remove it?").fill("e2e: the customer called");
-  await account.getByRole("button", { name: "Remove from blocklist" }).click();
+  const accountEntry = entries.filter({ hasText: "Account" });
+  await expect(accountEntry).toContainText(email);
+  await accountEntry.getByRole("button", { name: "Remove" }).click();
+  await accountEntry.getByLabel("Why remove it?").fill("e2e: the customer called");
+  await accountEntry.getByRole("button", { name: "Remove from blocklist" }).click();
   await expect(admin.getByRole("main").getByRole("status")).toContainText(`Removed: Account ${email}.`);
   await expect(entries).toHaveCount(1);
+
+  // Off the list, the customer can pay again: the cart is still there (a new card each time).
+  await expect.poll(() => payGuardBlocks(request, "user", account.value_hash), { timeout: 15_000 }).toBe(false);
+  await page.getByLabel("Test card").selectOption({ label: "Visa - pays" });
+  await page.getByRole("button", { name: "Place order · $237" }).click();
+  await expect(page.getByRole("main").getByRole("status").getByRole("heading")).toHaveText(
+    "Thank you, your order is placed.",
+  );
   await admin.context().close();
 });

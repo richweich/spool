@@ -494,9 +494,11 @@ and gift card IDs stay as they are.
 ### The blocklist (`store.blocklist`, compacted, keyed by `kind:hash`)
 `blocklist.changed`: a reviewer blocked a card, device, account or address when rejecting an
 order, or an admin removed an entry (ADR-0031). The store's `blocklist` table is the source of
-truth; PayGuard keeps a copy in Redis for `/decide`. The topic is compacted: Kafka keeps the
-latest message per key for good, so PayGuard rebuilds its copy by reading the topic from the
-start. Every message is the entry's whole state (`blocked` true or false), never a change.
+truth; PayGuard keeps a copy in Redis for `/decide` (`payguard-blocklist-sync`). The topic is
+compacted: Kafka keeps the latest message per key for good, so PayGuard rebuilds its copy by
+reading the topic from the start when Redis comes back empty. Every message is the entry's whole
+state (`blocked` true or false), never a change. Messages that break the contract go to
+`store.blocklist.dlq`.
 
 ## 10. Frontend pages and feel
 **Store:** `/` home (hero, categories, "send something far away") · `/c/[category]` ·

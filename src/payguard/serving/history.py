@@ -37,6 +37,17 @@ def blocklist_key(kind: str) -> str:
     return f"{PREFIX}:blocklist:{kind}"
 
 
+# Written by payguard-blocklist-sync together with the sets (blocklist_sync.py, ADR-0031): the
+# next offset to read on `store.blocklist`, and "the copy has read the whole topic once".
+BLOCKLIST_POSITION_KEY = f"{PREFIX}:blocklist:position"
+BLOCKLIST_READY_KEY = f"{PREFIX}:blocklist:ready"
+
+
+class BlocklistNotLoaded(Exception):
+    """PayGuard's copy of the blocklist isn't loaded (Redis came back empty and the sync hasn't
+    read the topic yet): a decision now would let blocked cards through without saying so."""
+
+
 @dataclass(frozen=True)
 class _Count:
     key: str
@@ -62,7 +73,8 @@ def _counts(request: RiskRequest) -> dict[str, _Count]:
 
 
 async def record_and_read(redis: Redis, request: RiskRequest) -> History:
-    """Add this request to the history and read the history back, in one round trip."""
+    """Add this request to the history and read the history back, in one round trip. Raises
+    BlocklistNotLoaded if the blocklist copy isn't loaded."""
     now = request.event_time.timestamp()
     counts = _counts(request)
     gift_key = f"{PREFIX}:user:{request.user.id_hash}:gift_cards"
@@ -90,8 +102,11 @@ async def record_and_read(redis: Redis, request: RiskRequest) -> History:
         pipe.zrangebyscore(gift_key, now - DAY.total_seconds(), now)
         for kind, member in checked:
             pipe.sismember(blocklist_key(kind), member)
+        pipe.exists(BLOCKLIST_READY_KEY)
         results = await pipe.execute()
 
+    if not results.pop():
+        raise BlocklistNotLoaded  # recorded all the same: the attempt happened
     reads = results[len(results) - len(counts) - 1 - len(checked) :]
     values = dict(zip(counts, reads[: len(counts)], strict=True))
     gift_members: list[bytes | str] = reads[len(counts)]

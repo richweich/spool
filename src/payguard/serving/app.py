@@ -2,8 +2,9 @@
 before charging, and waits at most about 150 ms.
 
 v0 decides with rules only (`rules.py`) over the request and the velocity history kept in Redis
-(`history.py`). When Redis can't answer, the service answers 503 rather than deciding without
-history: one fallback policy, in the store, covers "PayGuard can't decide" whatever the cause.
+(`history.py`). When Redis can't answer, or its copy of the blocklist isn't loaded
+(`blocklist_sync.py`, ADR-0031), the service answers 503 rather than deciding without them: one
+fallback policy, in the store, covers "PayGuard can't decide" whatever the cause.
 
 Every decision is logged with the inputs the rules used (hashes and counts, no personal data):
 that log is how a decision gets explained later, and the start of feature logging.
@@ -12,11 +13,11 @@ that log is how a decision gets explained later, and the start of feature loggin
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Annotated
+from typing import Annotated, Literal
 
 import structlog
 import uvicorn
-from fastapi import Depends, FastAPI, Request, Response
+from fastapi import Depends, FastAPI, Path, Request, Response
 from fastapi.responses import JSONResponse
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
 from redis.asyncio import Redis
@@ -24,6 +25,7 @@ from redis.exceptions import RedisError
 
 from payguard.common.logging import configure_logging
 from payguard.common.risk import RiskDecision, RiskRequest
+from payguard.common.schemas import BlockKind
 from payguard.serving import history, rules
 from payguard.serving.settings import Settings
 
@@ -32,7 +34,9 @@ log = structlog.get_logger(__name__)
 DECISIONS = Counter("payguard_decisions_total", "Decisions returned.", ["decision"])
 RULES_FIRED = Counter("payguard_rules_fired_total", "Rules that fired.", ["rule"])
 UNAVAILABLE = Counter(
-    "payguard_decide_unavailable_total", "Requests answered 503: Redis didn't answer in time."
+    "payguard_decide_unavailable_total",
+    "Requests answered 503: Redis didn't answer in time, or the blocklist copy isn't loaded.",
+    ["reason"],
 )
 LATENCY = Histogram(
     "payguard_decide_seconds",
@@ -70,10 +74,17 @@ def create_app(settings: Settings) -> FastAPI:
         try:
             seen = await history.record_and_read(redis, body)
         except (RedisError, OSError) as error:
-            UNAVAILABLE.inc()
+            UNAVAILABLE.labels("redis").inc()
             log.warning("decide_unavailable", request_id=str(body.request_id), error=str(error))
             return JSONResponse(
                 {"error": {"code": "unavailable", "message": "History store unavailable."}},
+                status_code=503,
+            )
+        except history.BlocklistNotLoaded:
+            UNAVAILABLE.labels("blocklist").inc()
+            log.warning("decide_blocklist_not_loaded", request_id=str(body.request_id))
+            return JSONResponse(
+                {"error": {"code": "blocklist_not_loaded", "message": "Blocklist not loaded."}},
                 status_code=503,
             )
         verdict = rules.evaluate(body, seen)
@@ -109,11 +120,26 @@ def create_app(settings: Settings) -> FastAPI:
 
     @app.get("/readyz")
     async def readyz(redis: Annotated[Redis, Depends(_redis)]) -> JSONResponse:
+        """Ready when Redis answers and the blocklist copy is loaded: what /decide needs."""
         try:
-            await redis.ping()
+            loaded = bool(await redis.exists(history.BLOCKLIST_READY_KEY))
         except (RedisError, OSError):
             return JSONResponse({"status": "unavailable", "redis": "down"}, status_code=503)
-        return JSONResponse({"status": "ok", "redis": "ok"})
+        if not loaded:
+            return JSONResponse(
+                {"status": "unavailable", "redis": "ok", "blocklist": "loading"}, status_code=503
+            )
+        return JSONResponse({"status": "ok", "redis": "ok", "blocklist": "loaded"})
+
+    @app.get("/blocklist/{kind}/{value_hash}")
+    async def blocked(
+        kind: BlockKind,
+        value_hash: Annotated[str, Path(pattern=r"^[0-9a-f]{64}$")],
+        redis: Annotated[Redis, Depends(_redis)],
+    ) -> dict[Literal["blocked"], bool]:
+        """Whether PayGuard's copy blocks this hash now: how a test or an operator sees that a
+        change in the store reached PayGuard. Hashes only, nothing to learn from it."""
+        return {"blocked": bool(await redis.sismember(history.blocklist_key(kind), value_hash))}
 
     @app.get("/metrics")
     async def metrics() -> Response:

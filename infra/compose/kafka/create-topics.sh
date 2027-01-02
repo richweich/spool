@@ -31,6 +31,8 @@ create_topic store.events 3 message.timestamp.type=LogAppendTime retention.ms=60
 # keeps at least the latest message per key for good, so reading from the start gives the whole
 # blocklist as it is now. One partition: it is small, and one partition keeps every key in order.
 create_topic store.blocklist 1 cleanup.policy=compact message.timestamp.type=LogAppendTime
+# What payguard-blocklist-sync couldn't read (broke the contract), kept for a person to look at.
+create_topic store.blocklist.dlq 1 message.timestamp.type=LogAppendTime retention.ms=2592000000 # 30 days
 
 "$BIN/kafka-topics.sh" --bootstrap-server "$BROKER" --describe --topic store.events
 "$BIN/kafka-topics.sh" --bootstrap-server "$BROKER" --describe --topic store.blocklist

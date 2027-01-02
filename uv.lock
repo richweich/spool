@@ -569,6 +569,7 @@ name = "payguard"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "confluent-kafka" },
     { name = "fastapi" },
     { name = "prometheus-client" },
     { name = "pydantic" },
@@ -590,6 +591,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "confluent-kafka", specifier = "==2.16.2" },
     { name = "fastapi", specifier = "==0.165.0" },
     { name = "prometheus-client", specifier = "==0.26.0" },
     { name = "pydantic", specifier = "==2.14.4" },
