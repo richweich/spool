@@ -27,4 +27,10 @@ create_topic() {
 # deletes them within minutes (tried it, see the drill log). The time that means something is `event_time`, inside the event.
 create_topic store.events 3 message.timestamp.type=LogAppendTime retention.ms=604800000 # 7 days
 
+# What PayGuard blocks, keyed by "kind:hash" (ADR-0031). Compacted, not deleted by age: Kafka
+# keeps at least the latest message per key for good, so reading from the start gives the whole
+# blocklist as it is now. One partition: it is small, and one partition keeps every key in order.
+create_topic store.blocklist 1 cleanup.policy=compact message.timestamp.type=LogAppendTime
+
 "$BIN/kafka-topics.sh" --bootstrap-server "$BROKER" --describe --topic store.events
+"$BIN/kafka-topics.sh" --bootstrap-server "$BROKER" --describe --topic store.blocklist

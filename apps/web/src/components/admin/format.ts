@@ -73,3 +73,20 @@ const BRANDS: Record<string, string> = {
 export function cardBrand(brand: string): string {
   return BRANDS[brand] ?? brand.charAt(0).toUpperCase() + brand.slice(1);
 }
+
+export type BlockKind = "card" | "device" | "user" | "address";
+
+/** The order a reviewer reads them in, the same as the API's. */
+export const BLOCK_KINDS: readonly BlockKind[] = ["card", "device", "user", "address"];
+
+const KIND_NAMES: Record<BlockKind, string> = {
+  card: "Card",
+  device: "Device",
+  user: "Account",
+  address: "Address",
+};
+
+/** `user` → "Account": what a reviewer calls each kind of blocklist entry. */
+export function blockKindName(kind: BlockKind): string {
+  return KIND_NAMES[kind];
+}

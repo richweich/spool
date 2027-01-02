@@ -69,6 +69,7 @@ How to use it:
 - [ ] The store rejects an unreviewed order at day 6. Why not approve it, or let the hold run out? And why does that reject carry no reviewer, for the labels later?
 - [ ] The review queue sorts by one due time, not oldest first. What goes into it, and what would go wrong with oldest first on a Friday full of flower orders?
 - [ ] A full refund voids the order's gift cards but a partial one doesn't. Why not void "the refunded part"? And why listen to `refund.created`, not `charge.refunded`?
+- [ ] A reject blocks the card and the account by default, not the device or the address. Why? And why is the blocklist in the store's Postgres, sent to PayGuard on a compacted topic, instead of only in PayGuard's Redis or on `store.events`?
 
 ### Phase S7 — Simulator
 - [ ] What's the difference between `sim_truth` and chargeback labels, and why can't the model use `sim_truth`?

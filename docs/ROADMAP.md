@@ -175,7 +175,8 @@ capture, holding fulfillment, review SLAs, audit logs.
 - [x] Refunds (`refund.created`, ADR-0030): a full refund undoes the sale like a dispute (order `refunded`, gift cards voided, unshipped boxes canceled); a partial one is only recorded (`partially_refunded`); `refunds` table, `payment.refunded` with Stripe's reason
 - [ ] Refunds that fail (`refund.failed`) or are canceled in the Dashboard: record them and show them to a person (the order stays refunded, the safe side; ADR-0030)
 - [x] Admin pages: review queue and review page (`/admin/reviews`, `/admin/reviews/[orderId]`): sorted by `due_at` (the deadline, or sooner when the florist needs flowers confirmed); risk reasons, address reuse, the customer's other orders; approve/reject with a note; e2e decides through the pages. No reviewer assignment (one admin)
-- [ ] Blocklist with a durable source of truth (Postgres, copied to Redis) before anything writes to it, e.g. rejecting a review (ADR-0027)
+- [ ] Blocklist with a durable source of truth (Postgres, copied to Redis) before anything writes to it, e.g. rejecting a review (ADR-0027, ADR-0031).
+      Store side done: a reject blocks what the reviewer ticks (card and account by default), `blocklist` table, `blocklist.changed` on the compacted `store.blocklist` topic, `/admin/blocklist` to remove entries. Left: PayGuard's copy (consume the topic into Redis, rebuild when Redis is empty, 503 until loaded) and an e2e where a blocked card is refused
 - [ ] Admin view of `failed` webhook events (contradictions, gave up after retries) and `failed` emails (moved from S2)
 - [ ] (you) Write one rule yourself, with tests
 - [ ] **Drill:** stop the decision service mid-checkout. The fallback applies and a metric shows it.

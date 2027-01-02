@@ -89,7 +89,7 @@ def relay(settings: Settings, publisher: object, batch_size: int = 100) -> int:
 def test_rows_go_out_in_id_order_and_only_confirmed_ones_are_marked(
     clean_state: Settings, sql: Sql
 ) -> None:
-    rows = [add_row(sql) for _ in range(4)]
+    rows = [add_row(sql, key=f"user{n}") for n in range(4)]  # keys of their own: see below
     publisher = FakePublisher(refuse={rows[2]})
 
     assert relay(clean_state, publisher) == 3
@@ -101,6 +101,24 @@ def test_rows_go_out_in_id_order_and_only_confirmed_ones_are_marked(
     assert publisher.batches[-1] == [rows[2]]
     assert unpublished(sql) == []
     assert relay(clean_state, publisher) == 0  # nothing left: nothing sent
+
+
+def test_after_a_failure_later_rows_with_its_key_go_again_after_it(
+    clean_state: Settings, sql: Sql
+) -> None:
+    """The blocklist's compacted topic keeps a key's last message: it must be the newest."""
+    blocked = add_row(sql, "card:x")
+    add_row(sql, "card:y")  # another key: marked as usual
+    removed = add_row(sql, "card:x")
+    publisher = FakePublisher(refuse={blocked})
+
+    assert relay(clean_state, publisher) == 1
+    assert unpublished(sql) == [blocked, removed]  # Kafka has `removed`; it goes again anyway
+
+    publisher.refuse = set()
+    assert relay(clean_state, publisher) == 2
+    assert publisher.batches[-1] == [blocked, removed]  # the key's last message is `removed`
+    assert unpublished(sql) == []
 
 
 def test_a_failed_send_marks_nothing(clean_state: Settings, sql: Sql) -> None:

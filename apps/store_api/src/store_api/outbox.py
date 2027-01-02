@@ -17,9 +17,12 @@ from fastapi import Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from payguard.common.schemas import (
+    BLOCKLIST_TOPIC,
     STORE_EVENTS_TOPIC,
     Actor,
+    BlocklistChangedEvent,
     StoreEvent,
+    blocklist_key,
     partition_key,
     serialize_store_event,
 )
@@ -39,6 +42,18 @@ def record(db: AsyncSession, event: StoreEvent) -> None:
             topic=STORE_EVENTS_TOPIC,
             key=partition_key(event),
             value=json.loads(serialize_store_event(event)),
+        )
+    )
+
+
+def record_blocklist(db: AsyncSession, event: BlocklistChangedEvent) -> None:
+    """Like `record`, for the blocklist's own compacted topic (ADR-0031)."""
+    db.add(
+        OutboxEvent(
+            event_id=event.event_id,
+            topic=BLOCKLIST_TOPIC,
+            key=blocklist_key(event),
+            value=json.loads(event.model_dump_json()),
         )
     )
 

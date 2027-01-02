@@ -59,6 +59,8 @@ const OPEN: Review = {
     signed_up_at: "2027-01-08T11:00:00Z",
     other_orders: [],
   },
+  blockable: ["card", "device", "user", "address"],
+  blocks: [],
 };
 const APPROVED: Review = {
   ...OPEN,
@@ -109,7 +111,7 @@ describe("ReviewDetail", () => {
   it("approves, then shows the decision as the store has it", async () => {
     const server = serve(
       () => json(OPEN),
-      () => json({ order_id: ORDER, decision: "approve", order_status: "paid" }),
+      () => json({ order_id: ORDER, decision: "approve", order_status: "paid", blocked: [] }),
     );
     const { user } = renderPage(<ReviewDetail orderId={ORDER} />);
     await user.type(await screen.findByLabelText("Note"), "Called them");
@@ -123,9 +125,63 @@ describe("ReviewDetail", () => {
     expect(await server.to(`${URL}/decision`)[0]?.json()).toEqual({
       decision: "approve",
       note: "Called them",
+      block: [], // whatever is ticked: only a reject blocks
     });
     expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
     expect(screen.getByText("On the card")).toBeTruthy();
+  });
+
+  it("rejects, blocking the card and the account unless the reviewer says otherwise", async () => {
+    const server = serve(
+      () => json(OPEN),
+      () => json({ order_id: ORDER, decision: "reject", order_status: "canceled", blocked: [] }),
+    );
+    const { user } = renderPage(<ReviewDetail orderId={ORDER} />);
+    const blocking = within(await screen.findByRole("group", { name: "If rejected, also block" }));
+    const box = (name: string) => blocking.getByRole("checkbox", { name: new RegExp(`^${name}`) });
+    expect([box("Card"), box("Device"), box("Account"), box("Address")].map((b) => (b as HTMLInputElement).checked))
+      .toEqual([true, false, true, false]);
+    expect(blocking.getByText("Often shared by a household.")).toBeTruthy();
+
+    await user.click(box("Device"));
+    await user.click(box("Card"));
+    await user.type(screen.getByLabelText("Note"), "Stolen card");
+    server.routes[`GET ${URL}`] = () =>
+      json({
+        ...OPEN,
+        order_status: "canceled",
+        decision: "reject",
+        decided_at: NOW.toISOString(),
+        decided_by: ADMIN.email,
+        note: "Stolen card",
+        blocks: [
+          { id: "b1", kind: "device", removed_at: null },
+          { id: "b2", kind: "user", removed_at: "2027-01-08T15:30:00Z" },
+        ],
+      });
+    await user.click(screen.getByRole("button", { name: "Reject" }));
+
+    const decision = within(await screen.findByRole("region", { name: "Decision" }));
+    expect(await server.to(`${URL}/decision`)[0]?.json()).toEqual({
+      decision: "reject",
+      note: "Stolen card",
+      block: ["user", "device"],
+    });
+    expect(decision.getByText("Blocked:")).toBeTruthy();
+    expect(decision.getByText("Device")).toBeTruthy();
+    expect(decision.getByText("Account").getAttribute("title")).toBe("Removed Jan 8, 3:30 PM UTC");
+    expect(decision.getByRole("link", { name: "Blocklist" }).getAttribute("href")).toBe("/admin/blocklist");
+  });
+
+  it("can't block a card or an address the order doesn't have", async () => {
+    serve(() => json({ ...OPEN, blockable: ["device", "user"] }));
+    renderPage(<ReviewDetail orderId={ORDER} />);
+    const blocking = within(await screen.findByRole("group", { name: "If rejected, also block" }));
+    const card = blocking.getByRole("checkbox", { name: /^Card/ }) as HTMLInputElement;
+    expect([card.checked, card.disabled]).toEqual([false, true]);
+    expect(blocking.getByText("No card: gift cards paid it all.")).toBeTruthy();
+    expect(blocking.getByText("Nothing ships to an address.")).toBeTruthy();
+    expect((blocking.getByRole("checkbox", { name: /^Account/ }) as HTMLInputElement).checked).toBe(true);
   });
 
   it("shows another admin's decision when they were first", async () => {

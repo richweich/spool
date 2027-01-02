@@ -605,9 +605,51 @@ export interface paths {
         /**
          * Decide Review
          * @description Approve an order held for review (take the held money, confirm and ship it) or reject it
-         *     (release the hold, cancel it and give back what it held). Once: a decided review is 409.
+         *     (release the hold, cancel it and give back what it held), and block what the reviewer
+         *     ticked. Once: a decided review is 409.
          */
         post: operations["decide_review_api_admin_reviews__order_id__decision_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/blocklist": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Blocked
+         * @description Everything PayGuard blocks now, the newest first (ADR-0031).
+         */
+        get: operations["blocked_api_admin_blocklist_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/blocklist/{entry_id}/removal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Remove Block
+         * @description Take an entry off the blocklist: a reviewer got it wrong, or a household shared the
+         *     device. PayGuard lets it through again once its copy has the change, within seconds.
+         */
+        post: operations["remove_block_api_admin_blocklist__entry_id__removal_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -743,6 +785,51 @@ export interface components {
             /** Code */
             code: string;
         };
+        /** BlockedCard */
+        BlockedCard: {
+            /** Brand */
+            brand: string;
+            /** Country */
+            country: string | null;
+            /** Funding */
+            funding: string | null;
+        };
+        /** BlockedEntry */
+        BlockedEntry: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "card" | "device" | "user" | "address";
+            /** Value Hash */
+            value_hash: string;
+            /**
+             * Order Id
+             * Format: uuid
+             */
+            order_id: string;
+            /** Customer Email */
+            customer_email: string;
+            /** Added By */
+            added_by: string;
+            /**
+             * Added At
+             * Format: date-time
+             */
+            added_at: string;
+            /** Note */
+            note: string;
+            card?: components["schemas"]["BlockedCard"] | null;
+            /** Place */
+            place?: string | null;
+            /** Browser */
+            browser?: string | null;
+        };
         /** CartLine */
         CartLine: {
             /**
@@ -834,6 +921,8 @@ export interface components {
              * @enum {string}
              */
             order_status: "paid" | "canceled";
+            /** Blocked */
+            blocked: ("card" | "device" | "user" | "address")[];
         };
         /** ErrorDetail */
         ErrorDetail: {
@@ -1252,6 +1341,21 @@ export interface components {
             /** Gift Card Code */
             gift_card_code?: string | null;
         };
+        /** ReviewBlock */
+        ReviewBlock: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "card" | "device" | "user" | "address";
+            /** Removed At */
+            removed_at: string | null;
+        };
         /** ReviewCard */
         ReviewCard: {
             /** Brand */
@@ -1282,6 +1386,8 @@ export interface components {
              * @enum {string}
              */
             decision: "approve" | "reject";
+            /** Block */
+            block?: ("card" | "device" | "user" | "address")[];
         };
         /** ReviewDetail */
         ReviewDetail: {
@@ -1343,6 +1449,10 @@ export interface components {
             card: components["schemas"]["ReviewCard"] | null;
             risk: components["schemas"]["ReviewRisk"] | null;
             customer: components["schemas"]["ReviewCustomer"];
+            /** Blockable */
+            blockable: ("card" | "device" | "user" | "address")[];
+            /** Blocks */
+            blocks: components["schemas"]["ReviewBlock"][];
         };
         /** ReviewGiftCard */
         ReviewGiftCard: {
@@ -3120,6 +3230,126 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    blocked_api_admin_blocklist_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: {
+                spool_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BlockedEntry"][];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationErrorResponse"];
+                };
+            };
+        };
+    };
+    remove_block_api_admin_blocklist__entry_id__removal_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                entry_id: string;
+            };
+            cookie?: {
+                spool_session?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationErrorResponse"];
                 };
             };
         };

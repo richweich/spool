@@ -1,4 +1,5 @@
-"""What only an admin can do, under `/api/admin`. Pages come one at a time: the review queue (S6).
+"""What only an admin can do, under `/api/admin`. Pages come one at a time: the review queue and
+the blocklist (S6).
 
 The router checks the role, so no endpoint here can forget to. Whatever changes something writes
 its `audit_log` row in the same transaction: no change without its record, and no record of a
@@ -10,13 +11,15 @@ reach the database.
 
 import uuid
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 
 from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints, model_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from payguard.common.schemas import BlockKind
+from store_api import blocklist
 from store_api.admin_reviews import QueuedReview, ReviewDetail, detail, queue
 from store_api.auth import AdminUser, admin_user
 from store_api.clock import Clock, get_clock
@@ -69,6 +72,14 @@ class AdminRequest(BaseModel):
 
 class ReviewDecision(AdminRequest):
     decision: Decision
+    # A reject only: what to put on the blocklist too (ADR-0031). The page ticks card and user.
+    block: list[BlockKind] = Field(default_factory=list, max_length=4)
+
+    @model_validator(mode="after")
+    def _only_a_reject_blocks(self) -> Self:
+        if self.decision == "approve" and self.block:
+            raise ValueError("only a reject blocks")
+        return self
 
 
 class DecidedReview(BaseModel):
@@ -77,6 +88,7 @@ class DecidedReview(BaseModel):
     # Usually what was decided. Not always: an approved order whose hold ran out is canceled
     # (nothing left to take), and a rejected one whose money was already taken is paid.
     order_status: Ended
+    blocked: list[BlockKind]  # blocked now, whether by this reject or an earlier one
 
 
 class VoidedGiftCard(BaseModel):
@@ -217,11 +229,18 @@ async def decide_review(
     provider: Provider,
 ) -> DecidedReview:
     """Approve an order held for review (take the held money, confirm and ship it) or reject it
-    (release the hold, cancel it and give back what it held). Once: a decided review is 409."""
+    (release the hold, cancel it and give back what it held), and block what the reviewer
+    ticked. Once: a decided review is 409."""
     now = clock.now()
     order = await lock_cart_and_order(db, order_id)
     if order is None:
         raise ApiError(404, "order_not_found", "There's no such order.")
+    try:  # before the provider is asked: a bad request changes nothing
+        await blocklist.check_blockable(db, order, body.block)
+    except blocklist.NotBlockable as error:
+        raise ApiError(
+            409, "nothing_to_block", f"This order has nothing to block for: {error}."
+        ) from None
     try:
         with provider_errors():
             ended = await decide(db, provider, order, body.decision, admin.id, now)
@@ -236,5 +255,33 @@ async def decide_review(
             note=body.note,
         )
     )
+    blocked = await blocklist.block(db, order, body.block, admin.id, body.note, now)
     await db.commit()
-    return DecidedReview(order_id=order.id, decision=body.decision, order_status=ended)
+    return DecidedReview(
+        order_id=order.id, decision=body.decision, order_status=ended, blocked=blocked
+    )
+
+
+@router.get("/blocklist")
+async def blocked(db: Db) -> list[blocklist.BlockedEntry]:
+    """Everything PayGuard blocks now, the newest first (ADR-0031)."""
+    return await blocklist.active(db)
+
+
+@router.post(
+    "/blocklist/{entry_id}/removal",
+    status_code=204,
+    responses={404: {"model": ErrorResponse}, 409: {"model": ErrorResponse}},
+)
+async def remove_block(
+    entry_id: uuid.UUID, body: AdminRequest, db: Db, clock: ClockDep, admin: AdminUser
+) -> None:
+    """Take an entry off the blocklist: a reviewer got it wrong, or a household shared the
+    device. PayGuard lets it through again once its copy has the change, within seconds."""
+    try:
+        await blocklist.remove(db, entry_id, admin.id, body.note, clock.now())
+    except blocklist.NoSuchEntry:
+        raise ApiError(404, "block_not_found", "There's no such blocklist entry.") from None
+    except blocklist.AlreadyRemoved:
+        raise ApiError(409, "block_removed", "Someone removed this entry already.") from None
+    await db.commit()

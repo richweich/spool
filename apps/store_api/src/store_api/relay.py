@@ -13,8 +13,12 @@ rows are sent again. That is at-least-once delivery, and consumers deduplicate o
   can appear after a bigger one was sent; a cursor would skip it forever.
 - **One relay at a time is the plan.** SKIP LOCKED makes a second one safe (no row sent by both
   in one go), but two relays can interleave one user's events; one keeps them in order.
-- **Order within a user** holds except after a delivery failure: a failed row is retried after
-  later ones went out. Consumers use `event_time` for anything about time, never arrival order.
+- **After a delivery failure, the last message per key is still the newest.** A failed row is
+  retried after later ones went out. So a later row with the same topic and key, confirmed in
+  the same batch, isn't marked either: it goes again after the failed one. Kafka gets a
+  duplicate, and a key's last message is its latest event, which the compacted blocklist topic
+  relies on (ADR-0031). A consumer that drops duplicates by `event_id` can still see that key's
+  events out of order: consumers use `event_time` for anything about time, never arrival order.
 
 Every few minutes the relay also deletes published rows older than the topic's retention, so
 the table holds about a week of events however long the store runs. Unpublished rows are never
@@ -139,17 +143,34 @@ async def relay_batch(
             for row_id, topic, key, value in rows
         ]
         delivered = await publisher.publish(messages)
-        if delivered:
+        done = markable(messages, delivered)
+        if done:
             await db.execute(
                 update(OutboxEvent)
-                .where(OutboxEvent.id.in_(delivered))
+                .where(OutboxEvent.id.in_(done))
                 .values(published_at=func.now())  # operations time, like created_at
             )
         await db.commit()
-    PUBLISHED.inc(len(delivered))
+    PUBLISHED.inc(len(done))
     FAILED.inc(len(rows) - len(delivered))
-    log.info("relay_batch", sent=len(rows), confirmed=len(delivered))
-    return len(delivered)
+    log.info(
+        "relay_batch", sent=len(rows), confirmed=len(delivered), held_back=len(delivered - done)
+    )
+    return len(done)
+
+
+def markable(messages: Sequence[Outgoing], delivered: set[int]) -> set[int]:
+    """The confirmed rows to mark published: not those after a failed row with the same topic and
+    key. They go again next batch, after it, so a key's last message stays its newest."""
+    failed: set[tuple[str, bytes]] = set()
+    done: set[int] = set()
+    for message in messages:  # in id order
+        key = (message.topic, message.key)
+        if message.id not in delivered:
+            failed.add(key)
+        elif key not in failed:
+            done.add(message.id)
+    return done
 
 
 async def measure_backlog(sessionmaker: async_sessionmaker[AsyncSession]) -> None:

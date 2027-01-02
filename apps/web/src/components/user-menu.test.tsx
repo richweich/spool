@@ -27,17 +27,19 @@ describe("UserMenu", () => {
     expect(header().getByText("Signed in as")).toBeTruthy();
   });
 
-  it("links admins, and only admins, to the reviews", async () => {
+  it("links admins, and only admins, to the reviews and the blocklist", async () => {
     fakeStoreApi({ "GET /api/auth/session": () => json({ user: { ...ALEX, role: "admin" } }) });
     const { unmount } = renderPage();
     const reviews = await header().findByRole("link", { name: "Reviews" });
     expect(reviews.getAttribute("href")).toBe("/admin/reviews");
+    expect(header().getByRole("link", { name: "Blocklist" }).getAttribute("href")).toBe("/admin/blocklist");
     unmount();
 
     fakeStoreApi({ "GET /api/auth/session": () => json({ user: ALEX }) });
     renderPage();
     expect(await header().findByText(ALEX.email)).toBeTruthy();
     expect(header().queryByRole("link", { name: "Reviews" })).toBeNull();
+    expect(header().queryByRole("link", { name: "Blocklist" })).toBeNull();
   });
 
   it("logs out with the session's CSRF token and goes back to the signed-out menu", async () => {

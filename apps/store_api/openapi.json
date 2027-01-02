@@ -2421,7 +2421,7 @@
           "admin"
         ],
         "summary": "Decide Review",
-        "description": "Approve an order held for review (take the held money, confirm and ship it) or reject it\n(release the hold, cancel it and give back what it held). Once: a decided review is 409.",
+        "description": "Approve an order held for review (take the held money, confirm and ship it) or reject it\n(release the hold, cancel it and give back what it held), and block what the reviewer\nticked. Once: a decided review is 409.",
         "operationId": "decide_review_api_admin_reviews__order_id__decision_post",
         "parameters": [
           {
@@ -2521,6 +2521,183 @@
               }
             },
             "description": "Service Unavailable"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/blocklist": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Blocked",
+        "description": "Everything PayGuard blocks now, the newest first (ADR-0031).",
+        "operationId": "blocked_api_admin_blocklist_get",
+        "parameters": [
+          {
+            "name": "spool_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Spool Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/BlockedEntry"
+                  },
+                  "title": "Response Blocked Api Admin Blocklist Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/blocklist/{entry_id}/removal": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Remove Block",
+        "description": "Take an entry off the blocklist: a reviewer got it wrong, or a household shared the\ndevice. PayGuard lets it through again once its copy has the change, within seconds.",
+        "operationId": "remove_block_api_admin_blocklist__entry_id__removal_post",
+        "parameters": [
+          {
+            "name": "entry_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Entry Id"
+            }
+          },
+          {
+            "name": "spool_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Spool Session"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
           },
           "422": {
             "description": "Validation Error",
@@ -2919,6 +3096,132 @@
         ],
         "title": "BalanceRequest"
       },
+      "BlockedCard": {
+        "properties": {
+          "brand": {
+            "type": "string",
+            "title": "Brand"
+          },
+          "country": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Country"
+          },
+          "funding": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Funding"
+          }
+        },
+        "type": "object",
+        "required": [
+          "brand",
+          "country",
+          "funding"
+        ],
+        "title": "BlockedCard"
+      },
+      "BlockedEntry": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "card",
+              "device",
+              "user",
+              "address"
+            ],
+            "title": "Kind"
+          },
+          "value_hash": {
+            "type": "string",
+            "title": "Value Hash"
+          },
+          "order_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Order Id"
+          },
+          "customer_email": {
+            "type": "string",
+            "title": "Customer Email"
+          },
+          "added_by": {
+            "type": "string",
+            "title": "Added By"
+          },
+          "added_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Added At"
+          },
+          "note": {
+            "type": "string",
+            "title": "Note"
+          },
+          "card": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BlockedCard"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "place": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Place"
+          },
+          "browser": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Browser"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "value_hash",
+          "order_id",
+          "customer_email",
+          "added_by",
+          "added_at",
+          "note"
+        ],
+        "title": "BlockedEntry"
+      },
       "CartLine": {
         "properties": {
           "id": {
@@ -3198,13 +3501,27 @@
               "canceled"
             ],
             "title": "Order Status"
+          },
+          "blocked": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "card",
+                "device",
+                "user",
+                "address"
+              ]
+            },
+            "type": "array",
+            "title": "Blocked"
           }
         },
         "type": "object",
         "required": [
           "order_id",
           "decision",
-          "order_status"
+          "order_status",
+          "blocked"
         ],
         "title": "DecidedReview"
       },
@@ -4231,6 +4548,44 @@
         "type": "object",
         "title": "QuoteRequest"
       },
+      "ReviewBlock": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "card",
+              "device",
+              "user",
+              "address"
+            ],
+            "title": "Kind"
+          },
+          "removed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Removed At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "removed_at"
+        ],
+        "title": "ReviewBlock"
+      },
       "ReviewCard": {
         "properties": {
           "brand": {
@@ -4310,6 +4665,20 @@
               "reject"
             ],
             "title": "Decision"
+          },
+          "block": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "card",
+                "device",
+                "user",
+                "address"
+              ]
+            },
+            "type": "array",
+            "maxItems": 4,
+            "title": "Block"
           }
         },
         "type": "object",
@@ -4473,6 +4842,26 @@
           },
           "customer": {
             "$ref": "#/components/schemas/ReviewCustomer"
+          },
+          "blockable": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "card",
+                "device",
+                "user",
+                "address"
+              ]
+            },
+            "type": "array",
+            "title": "Blockable"
+          },
+          "blocks": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewBlock"
+            },
+            "type": "array",
+            "title": "Blocks"
           }
         },
         "type": "object",
@@ -4499,7 +4888,9 @@
           "gift_cards",
           "card",
           "risk",
-          "customer"
+          "customer",
+          "blockable",
+          "blocks"
         ],
         "title": "ReviewDetail"
       },

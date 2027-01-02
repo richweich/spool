@@ -6,6 +6,9 @@ import { useEffect, useId, useState } from "react";
 
 import { AdminGate } from "@/components/admin/admin-gate";
 import {
+  BLOCK_KINDS,
+  type BlockKind,
+  blockKindName,
   cardBrand,
   duration,
   formatDay,
@@ -124,16 +127,18 @@ export function ReviewDetail({ orderId }: { orderId: string }) {
           {notice}
         </p>
       )}
-      <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_22rem] lg:items-start">
-        <div className="flex flex-col gap-8">
+      {/* minmax(0, …): a long email or address wraps or truncates instead of widening the page. */}
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-8 lg:grid-cols-[minmax(0,1fr)_22rem] lg:items-start">
+        <div className="flex min-w-0 flex-col gap-8">
           <WhyHeld review={review} />
           <OrderSection review={review} />
           <Deliveries review={review} />
         </div>
-        <div className="flex flex-col gap-6">
+        <div className="flex min-w-0 flex-col gap-6">
           {review.decision === null ? (
             <DecideForm
               orderId={review.order_id}
+              blockable={review.blockable}
               onDecided={(message) => {
                 setNotice(message);
                 setVersion((current) => current + 1);
@@ -365,20 +370,61 @@ function Decided({ review }: { review: Review }) {
           {review.note ?? "Nobody decided in time, so the store rejected it at the deadline."}
         </p>
         <p className="text-muted-foreground">{outcome(review)}</p>
+        {review.blocks.length > 0 && (
+          <div className="mt-1 flex flex-wrap items-center gap-1.5 border-t pt-3">
+            <span className="mr-0.5 text-muted-foreground">Blocked:</span>
+            {review.blocks.map((block) => (
+              <span
+                key={block.id}
+                className={
+                  block.removed_at
+                    ? "rounded-md bg-muted px-1.5 py-0.5 text-xs text-muted-foreground line-through"
+                    : "rounded-md bg-destructive/10 px-1.5 py-0.5 text-xs font-medium text-destructive"
+                }
+                title={block.removed_at ? `Removed ${formatMoment(block.removed_at)}` : undefined}
+              >
+                {blockKindName(block.kind)}
+              </span>
+            ))}
+            <Link
+              href="/admin/blocklist"
+              className="ml-auto text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground"
+            >
+              Blocklist
+            </Link>
+          </div>
+        )}
       </div>
     </Section>
   );
 }
 
+// Why each box is or isn't ticked to begin with: card and account point at the fraudster; a
+// device or an address is often shared, so blocking one can stop innocent people (ADR-0031).
+const BLOCK_HINTS: Record<BlockKind, string> = {
+  card: "Refused next time, on any account.",
+  device: "Often shared by a household.",
+  user: "This customer can't check out again.",
+  address: "Often shared: families, dorms, forwarders.",
+};
+const NOTHING_TO_BLOCK: Partial<Record<BlockKind, string>> = {
+  card: "No card: gift cards paid it all.",
+  address: "Nothing ships to an address.",
+};
+const TICKED: readonly BlockKind[] = ["card", "user"];
+
 function DecideForm({
   orderId,
+  blockable,
   onDecided,
 }: {
   orderId: string;
+  blockable: BlockKind[];
   onDecided: (notice: string | null) => void;
 }) {
   const noteId = useId();
   const [note, setNote] = useState("");
+  const [block, setBlock] = useState<BlockKind[]>(() => blockable.filter((kind) => TICKED.includes(kind)));
   const [deciding, setDeciding] = useState<Decision | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -390,12 +436,14 @@ function DecideForm({
     setDeciding(decision);
     setError(null);
     try {
-      const { data, response } = await api.POST("/api/admin/reviews/{order_id}/decision", {
+      const { data, error: refused, response } = await api.POST("/api/admin/reviews/{order_id}/decision", {
         params: { path: { order_id: orderId } },
-        body: { decision, note },
+        body: { decision, note, block: decision === "reject" ? block : [] },
       });
       if (data) {
         onDecided(null); // the page loads the review again and shows the decision
+      } else if (response.status === 409 && refused?.error.code === "nothing_to_block") {
+        setError("This order has nothing to block for one of the boxes ticked. Untick it and try again.");
       } else if (response.status === 409) {
         onDecided("Someone else decided this review first. This is what they decided.");
       } else if (response.status === 503) {
@@ -425,6 +473,33 @@ function DecideForm({
           />
           <p className="text-xs text-muted-foreground">Kept in the audit log with your decision.</p>
         </div>
+        <fieldset className="flex flex-col gap-3" disabled={deciding !== null}>
+          <legend className="mb-3 text-sm font-medium">If rejected, also block</legend>
+          {BLOCK_KINDS.map((kind) => {
+            const there = blockable.includes(kind);
+            return (
+              <label key={kind} className={there ? "flex items-start gap-3" : "flex items-start gap-3 opacity-50"}>
+                <input
+                  type="checkbox"
+                  className="mt-0.5 size-4 shrink-0 accent-primary"
+                  checked={block.includes(kind)}
+                  disabled={!there}
+                  onChange={(event) =>
+                    setBlock((current) =>
+                      event.target.checked ? [...current, kind] : current.filter((k) => k !== kind),
+                    )
+                  }
+                />
+                <span className="flex flex-col gap-0.5">
+                  <span className="text-sm leading-none font-medium">{blockKindName(kind)}</span>
+                  <span className="text-xs text-muted-foreground">
+                    {there ? BLOCK_HINTS[kind] : NOTHING_TO_BLOCK[kind]}
+                  </span>
+                </span>
+              </label>
+            );
+          })}
+        </fieldset>
         {error && (
           <p role="alert" className="text-sm text-destructive">
             {error}
@@ -444,7 +519,7 @@ function DecideForm({
           </Button>
         </div>
         <p className="text-xs text-muted-foreground">
-          Approve takes the held money and ships it. Reject releases the hold, cancels it, and tells the customer we couldn&apos;t confirm it, never why.
+          Approve takes the held money and ships it. Reject releases the hold, cancels it, blocks what&apos;s ticked, and tells the customer we couldn&apos;t confirm it, never why.
         </p>
       </form>
     </Section>
