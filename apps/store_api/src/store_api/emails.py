@@ -1,5 +1,5 @@
-"""Customer emails: what each one says, and how it leaves (SMTP). Queued by `orders.settle`,
-sent by store-worker (ADR-0013).
+"""Customer emails: what each one says, and how it leaves (SMTP). Queued by `orders.settle`
+(and `reviews.decide`), sent by store-worker (ADR-0013).
 
 A message is built when it is sent, from the order's snapshot: items at the prices they sold
 for, the address as copied at checkout. Nothing it shows can change between queuing and
@@ -128,6 +128,50 @@ async def order_confirmation(
     message.add_alternative(
         _html(number, placed, lines, totals, total, paid, addresses, notes), subtype="html"
     )
+    return message
+
+
+async def order_not_confirmed(
+    db: AsyncSession, order_id: uuid.UUID, *, sender: str, now: datetime
+) -> EmailMessage:
+    """A review canceled the order (ADR-0029): it won't happen, and nothing was taken. Never why,
+    and no word of a review: a fraudster learns nothing, a customer isn't left waiting."""
+    order, to = (
+        await db.execute(
+            select(Order, User.email)
+            .join(User, User.id == Order.user_id)
+            .where(Order.id == order_id)
+        )
+    ).one()
+    number = order_number(order.id)
+    placed = f"{order.created_at:%B} {order.created_at.day}, {order.created_at.year}"
+    title = f"We couldn't confirm your Spool order {number}"
+    heading = "We couldn't confirm your order."
+    said = ["We weren't able to confirm this order, so we've canceled it.", "Nothing was charged."]
+    if order.card_amount_cents:
+        said.append(
+            f"We've released the hold of {money(order.card_amount_cents)} on your card."
+            " Your bank may take a few days to remove it."
+        )
+    if order.gift_card_cents:
+        said.append(f"The {money(order.gift_card_cents)} from your gift card is back on it.")
+
+    message = EmailMessage()
+    message["Subject"] = title
+    message["From"] = sender
+    message["To"] = to
+    message["Date"] = format_datetime(now)
+    message["Message-ID"] = f"<order-not-confirmed-{order.id}@spool.test>"  # like a confirmation
+    text = [heading, "", f"Order {number}, placed {placed}.", "", said[0], "", " ".join(said[1:])]
+    message.set_content("\n".join([*text, "", TAGLINE, "Spool"]) + "\n")
+    body = f"""\
+<p style="margin:0 0 24px;color:{_MUTED};font-size:14px;">
+Order <span style="font-family:Menlo, Consolas, monospace;">{escape(number)}</span>,
+placed {escape(placed)}</p>
+<p style="margin:0 0 12px;line-height:1.5;">{escape(said[0])}</p>
+<p style="margin:0;line-height:1.5;">{escape(" ".join(said[1:]))}</p>
+"""
+    message.add_alternative(_page(title=title, heading=heading, body=body), subtype="html")
     return message
 
 

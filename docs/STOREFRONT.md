@@ -80,7 +80,7 @@ holidays change legit behavior sharply every year.
 | Cache / rate limits | Redis | Login, pay, and gift-card balance rate limits |
 | Events | Kafka `store.events` via a transactional outbox | Feeds PayGuard and the lakehouse |
 | Files | Object store (SeaweedFS → S3), presigned upload/download URLs | Voice messages, product images |
-| Email | **Mailpit** locally (catches all mail in a web UI) | Order confirmations, gift card emails, shipping updates; nothing is really sent |
+| Email | **Mailpit** locally (catches all mail in a web UI) | Order confirmations, gift card emails, "we couldn't confirm your order" after a review cancels one, shipping updates; nothing is really sent |
 | Audio | Browser `MediaRecorder` to record; `ffprobe` in the worker to check length and format | Voice messages |
 | Tests | pytest, Vitest, **Playwright** (end to end on the fake payment provider, ADR-0014; Stripe covered by `make stripe-check`) | |
 | Local dev | Compose profile `store`; Stripe CLI forwards webhooks | |
@@ -204,9 +204,11 @@ becomes `canceled`. A `block` on a retry cancels the intent an earlier attempt c
    and the order is paid as usual (email, shipments released, e-gift cards scheduled, gift card
    money spent); only `payment.captured` is published, the hold was news already. Reject →
    release the hold, and the order is canceled and gives everything back; the cart stays closed.
-   Both write the `reviews` row, an `audit_log` entry and `review.decided`. The provider has the
-   last word: an approve whose hold ran out cancels the order, a reject of money already taken
-   leaves it paid (a refund gives it back). **Deadline** (ADR-0029): nobody decides within 6 days
+   Both write the `reviews` row, an `audit_log` entry and `review.decided`. A review that ends
+   canceled emails the customer "we couldn't confirm your order, nothing was charged", with the
+   hold released (and gift card money back); never why, and no word of a review. The provider
+   has the last word: an approve whose hold ran out cancels the order, a reject of money already
+   taken leaves it paid (a refund gives it back). **Deadline** (ADR-0029): nobody decides within 6 days
    (`decide_by`), and the worker rejects it itself, a day before the 7-day hold would run out,
    with no reviewer on the event. `store_worker_reviews_due_soon` counts reviews a day from it,
    for the alert. So the queue has an SLA and an "oldest open review" panel. Flowers with a near

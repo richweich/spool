@@ -42,5 +42,8 @@ alert (the alert rule comes with the monitoring phase).
   because we were slow.
 - Reviews are now on a clock: the queue needs its SLA and "oldest open review" panel (admin
   pages, next box), and the alert needs its rule (monitoring phase).
-- Whether a rejected customer is told (an email) is still open: today they only see the hold
-  disappear from their card.
+- A rejected customer is told (decided after this ADR, same day): a neutral email, "we
+  couldn't confirm your order, nothing was charged", with the hold released and gift card
+  money back. Never why: a fraudster learns nothing their card statement doesn't already show,
+  and a real customer isn't left waiting for an order that won't come. I agreed with Claude's
+  recommendation without stating my own reason.
