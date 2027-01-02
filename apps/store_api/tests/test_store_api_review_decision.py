@@ -14,6 +14,7 @@ from conftest import LAMP, FakeRisk, Sql
 from fastapi.testclient import TestClient
 from test_store_api_admin import ADMIN, audit, promote
 from test_store_api_auth import csrf_headers, signup
+from test_store_api_emails import FakeMailer, body, send_emails
 from test_store_api_flowers import FRIDAY, FixedClock, florist
 from test_store_api_gift_card_ledger import balance
 from test_store_api_gift_cards import shop
@@ -115,13 +116,13 @@ def due_soon(settings: Settings, now: Any) -> int:
 
 
 def assert_given_back(sql: Sql) -> None:
-    """Canceled: the hold released, nothing ships, no card is sent, nothing is emailed."""
+    """Canceled: the hold released, nothing ships, no card is sent, and the customer is told."""
     assert sql("SELECT status FROM orders") == [("canceled",)]
     assert sql("SELECT status, captured_at FROM payments") == [("canceled", None)]
     assert sql("SELECT status FROM carts") == [("checked_out",)]  # a new visit, a new cart
     assert sql("SELECT status, next_move_at FROM shipments") == [("canceled", None)]
     assert sql("SELECT status FROM gift_cards") == [("canceled",)]
-    assert sql("SELECT kind FROM emails") == []
+    assert sql("SELECT kind FROM emails") == [("order_not_confirmed",)]
     assert payment_events(sql) == [("payment.authorized", "manual"), ("payment.canceled", None)]
     assert shipment_events(sql) == [("shipment.canceled",)]
 
@@ -172,6 +173,42 @@ def test_rejecting_releases_the_hold_and_gives_everything_back(
     assert review(sql) == [("reject", ADMIN, FRIDAY)]
     assert decided_events(sql) == [("reject", True)]
     assert [action for _, action, *_ in audit(sql)] == ["review.reject"]
+
+
+# What the customer must never read in it: why, or that anyone looked.
+UNSAID = ("review", "fraud", "stolen", "risk", "reject", "suspicious")
+
+
+def sent_to_customer(settings: Settings) -> Any:
+    mailer = FakeMailer()
+    send_emails(settings, mailer, Clock(FRIDAY))
+    [message] = mailer.sent
+    return message
+
+
+def test_the_customer_hears_the_order_wont_happen_and_nothing_was_charged_but_not_why(
+    reviewer: TestClient, held: str, db_settings: Settings
+) -> None:
+    decide(reviewer, held, "reject", "Card reported stolen")
+
+    message = sent_to_customer(db_settings)
+    assert message["To"] == "alex@example.com"
+    assert message["Subject"] == f"We couldn't confirm your Spool order {held[:8]}"
+    text = body(message, "plain")
+    assert text.startswith("We couldn't confirm your order.\n\nOrder ")
+    assert "Nothing was charged. We've released the hold of $108.00 on your card." in text
+    assert "gift card" not in text  # it bought one, but paid with none
+    for part in (text, body(message, "html")):
+        assert not [word for word in UNSAID if word in part.lower()]
+
+
+def test_an_approve_that_finds_the_hold_gone_tells_the_customer_too(
+    shop: TestClient, reviewer: TestClient, held: str, sql: Sql, db_settings: Settings
+) -> None:
+    [(payment_id,)] = sql("SELECT provider_payment_id FROM payments")
+    provider(shop).expire_hold(payment_id)
+    decide(reviewer, held, "approve")
+    assert "Nothing was charged." in body(sent_to_customer(db_settings), "plain")
 
 
 @pytest.mark.parametrize("first", ["approve", "reject"])
@@ -289,6 +326,27 @@ def test_with_the_provider_down_at_the_deadline_the_store_tries_again(
     later = DEADLINE + timedelta(minutes=5)
     assert at_deadline(db_settings, provider(shop), later) == [Overdue(order_id, "canceled")]
     assert_given_back(sql)
+
+
+def test_a_rejected_order_gift_cards_paid_for_gives_their_money_back(
+    sam: TestClient, address: str, code: str, card_id: uuid.UUID, sql: Sql, db_settings: Settings
+) -> None:
+    sql("UPDATE products SET price_cents = 1000 WHERE id = :id", {"id": LAMP})
+    order = checkout(sam, address, code).json()
+    sam.app.state.risk_service = FakeRisk("review")  # type: ignore[attr-defined]
+    assert pay_without_card(sam, order["id"]).json()["status"] == "in_review"
+    with TestClient(create_app(db_settings, clock=FixedClock())) as admin:
+        signup(admin, email=ADMIN)
+        assert promote(db_settings, ADMIN)
+        assert decide(admin, order["id"], "reject").json()["order_status"] == "canceled"
+
+    assert balance(db_settings, card_id) == 5000
+    mailer = FakeMailer()
+    send_emails(db_settings, mailer, Clock(FRIDAY))
+    [message] = [m for m in mailer.sent if m["To"] == "sam@example.com"]
+    text = body(message, "plain")
+    assert "Nothing was charged. The $28.00 from your gift card is back on it." in text
+    assert "hold" not in text  # no card, nothing held on one
 
 
 def test_an_order_gift_cards_pay_for_is_approved_without_a_card(

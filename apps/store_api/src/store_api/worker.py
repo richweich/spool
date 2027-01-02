@@ -34,7 +34,13 @@ from payguard.common.logging import configure_logging
 from store_api.abandoned import end_next_abandoned_order
 from store_api.clock import Clock, WallClock
 from store_api.db import create_engine, create_sessionmaker
-from store_api.emails import Mailer, SmtpMailer, gift_card_email, order_confirmation
+from store_api.emails import (
+    Mailer,
+    SmtpMailer,
+    gift_card_email,
+    order_confirmation,
+    order_not_confirmed,
+)
 from store_api.fulfillment import move_next_shipment
 from store_api.gift_card_ledger import balance_cents, lock_card
 from store_api.gift_cards import issue, new_code
@@ -180,8 +186,8 @@ async def send_next_email(
 async def _send(db: AsyncSession, email: Email, mailer: Mailer, sender: str, now: datetime) -> bool:
     """Whether it was sent: False if there is nothing to send anymore."""
     if email.gift_card_id is None:
-        message = await order_confirmation(db, email.order_id, sender=sender, now=now)
-        await mailer.send(message)
+        build = order_not_confirmed if email.kind == "order_not_confirmed" else order_confirmation
+        await mailer.send(await build(db, email.order_id, sender=sender, now=now))
         return True
     # Locked while it is sent: voiding the card waits, instead of being overwritten by `issue`.
     card = await lock_card(db, email.gift_card_id)

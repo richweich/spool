@@ -767,7 +767,8 @@ class GiftCardLookup(Base):
     ip: Mapped[str | None] = mapped_column(INET)
 
 
-EMAIL_KINDS = ("order_confirmation", "gift_card")
+# `order_not_confirmed`: a review canceled the order (ADR-0029). It never says why.
+EMAIL_KINDS = ("order_confirmation", "gift_card", "order_not_confirmed")
 EMAIL_STATUSES = ("pending", "sent", "failed", "canceled")
 
 

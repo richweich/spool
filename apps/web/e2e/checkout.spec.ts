@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 
-import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+
+import { MAILPIT, emailsTo, expectFakePayments, signUp } from "./store";
 
 /**
  * A customer buys something, start to finish, in a real browser against the running stack:
@@ -8,24 +10,9 @@ import { expect, test, type APIRequestContext, type Page } from "@playwright/tes
  * The fake payment provider stands in for Stripe (ADR-0014).
  */
 
-const MAILPIT = process.env.E2E_MAILPIT_URL ?? "http://localhost:8025";
 const PRODUCT = "/p/open-when-letters"; // $22, from the seeded catalog (store_api/catalog.py)
 
-test.beforeAll(async ({ request }) => {
-  // Against a store taking real (sandbox) payments these tests would fail confusingly.
-  const config = (await (await request.get("/api/payments/config")).json()) as { provider: string };
-  expect(config.provider, "start the store with `make e2e-up` (fake payments)").toBe("fake");
-});
-
-async function signUp(page: Page): Promise<string> {
-  const email = `e2e-${randomUUID()}@example.com`;
-  await page.goto("/signup");
-  await page.getByLabel("Email").fill(email);
-  await page.getByLabel("Password").fill("correct-horse-battery");
-  await page.getByRole("button", { name: "Create account" }).click();
-  await expect(page.getByRole("button", { name: "Log out" })).toBeVisible();
-  return email;
-}
+test.beforeAll(async ({ request }) => expectFakePayments(request));
 
 async function addToCartAndCheckOut(page: Page): Promise<void> {
   await page.goto(PRODUCT);
@@ -46,17 +33,6 @@ async function addToCartAndCheckOut(page: Page): Promise<void> {
 async function pay(page: Page, card: string): Promise<void> {
   await page.getByLabel("Test card").selectOption({ label: card });
   await page.getByRole("button", { name: "Place order · $40" }).click();
-}
-
-type MailpitMessage = { ID: string; Subject: string; To: { Address: string }[] };
-
-async function emailsTo(request: APIRequestContext, address: string): Promise<MailpitMessage[]> {
-  const response = await request.get(`${MAILPIT}/api/v1/search`, {
-    params: { query: `to:"${address}"` },
-  });
-  expect(response.ok()).toBe(true);
-  const body = (await response.json()) as { messages: MailpitMessage[] };
-  return body.messages;
 }
 
 test("a paid order thanks the customer and emails a confirmation", async ({ page, request }) => {

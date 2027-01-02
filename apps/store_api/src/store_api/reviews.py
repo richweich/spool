@@ -8,6 +8,8 @@ nobody does in time and the worker rejects it at the deadline (ADR-0029).
 - **Reject:** release the hold (`cancel`), and the order is canceled and gives back what it
   held, like an abandoned one (`orders.end_unpaid_order`). If the money was taken after all,
   the provider says so and the order is paid (ADR-0017); giving it back is a refund.
+- A review that ends canceled, either way, emails the customer that the order couldn't be
+  confirmed and nothing was charged (`emails.order_not_confirmed`), never why.
 - **Deadline:** `decide_by`, `orders.REVIEW_FOR` after the order went into review: a day
   before the card hold runs out. Losing a sale beats shipping to a fraudster, and beats
   finding out afterwards that the hold is gone. `store_worker_reviews_due_soon` counts the
@@ -27,12 +29,13 @@ from typing import Literal
 
 import structlog
 from sqlalchemy import ColumnElement, func, select, update
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from payguard.common import schemas as events
 from store_api import outbox
 from store_api.clock import Clock
-from store_api.models import Cart, Order, Payment, Review
+from store_api.models import Cart, Email, Order, Payment, Review
 from store_api.orders import end_unpaid_order, payment_ended, settle
 from store_api.payments import CaptureOutcome, PaymentProvider, PaymentProviderUnavailable
 
@@ -76,6 +79,14 @@ async def decide(
         released = await end_unpaid_order(db, provider, order, now)
         ended = "paid" if released == "succeeded" else "canceled"
     review.decision, review.decided_by, review.decided_at = decision, reviewer_id, now
+    if ended == "canceled":
+        # The customer saw "we're confirming your order": tell them it won't happen, and that
+        # nothing was taken. Never why: a fraudster learns nothing from it (ADR-0029).
+        await db.execute(
+            insert(Email)
+            .values(order_id=order.id, kind="order_not_confirmed", created_at=now, send_after=now)
+            .on_conflict_do_nothing(constraint="emails_one_of_each")
+        )
     hashes = outbox.hashes(db)
     payload = events.ReviewDecided(
         order_id=order.id,

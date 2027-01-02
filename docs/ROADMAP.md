@@ -171,7 +171,7 @@ capture, holding fulfillment, review SLAs, audit logs.
 - [x] Store calls `/decide` with a timeout; fallback policy (ADR); `risk_decisions` table (`risk.py`, ADR-0028: allow ≤ $40 without gift cards, else review, never block; `risk.decided` events). `review` proceeds like `allow` until the next box
 - [x] `review` → manual-capture hold, shipments `on_hold`, gift cards not issued; approve →
       capture, release, issue; reject → cancel everything. Distinct fake cards (#112), manual capture in both providers (#113), the hold (#114, also after 3D Secure via `amount_capturable_updated`), approve/reject (`POST /api/admin/reviews/{id}/decision`, `reviews` table) and the store's own reject at 6 days (ADR-0029)
-- [ ] Tell a rejected customer? A neutral "we couldn't confirm your order, nothing was charged" email, or nothing (decision pending)
+- [x] A rejected customer gets a neutral "we couldn't confirm your order, nothing was charged" email, never why (ADR-0029); e2e: a real rule holds a $456 order, approve and reject (`review.spec.ts`)
 - [ ] Refunds (`charge.refunded`): order `refunded`, gift cards it bought voided like in a dispute (found in S4: today a refund at Stripe leaves its gift cards working)
 - [ ] Admin pages: review queue (flowers by delivery date first) and the review decision page
 - [ ] Blocklist with a durable source of truth (Postgres, copied to Redis) before anything writes to it, e.g. rejecting a review (ADR-0027)
