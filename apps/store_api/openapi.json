@@ -2251,6 +2251,170 @@
         }
       }
     },
+    "/api/admin/reviews": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Open Reviews",
+        "description": "Orders waiting for a person, the most urgent first: by `due_at`, the store's own reject\nat the deadline or sooner for flowers (admin_reviews.py).",
+        "operationId": "open_reviews_api_admin_reviews_get",
+        "parameters": [
+          {
+            "name": "spool_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Spool Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/QueuedReview"
+                  },
+                  "title": "Response Open Reviews Api Admin Reviews Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/reviews/{order_id}": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Review",
+        "description": "One review, open or decided, with what an admin decides on: the order, where it goes,\nthe card, PayGuard's reasons, and the customer's earlier orders.",
+        "operationId": "review_api_admin_reviews__order_id__get",
+        "parameters": [
+          {
+            "name": "order_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Order Id"
+            }
+          },
+          {
+            "name": "spool_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Spool Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/admin/reviews/{order_id}/decision": {
       "post": {
         "tags": [
@@ -3569,6 +3733,36 @@
         ],
         "title": "OrderOut"
       },
+      "OtherOrder": {
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Order Id"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "total_cents": {
+            "type": "integer",
+            "title": "Total Cents"
+          }
+        },
+        "type": "object",
+        "required": [
+          "order_id",
+          "created_at",
+          "status",
+          "total_cents"
+        ],
+        "title": "OtherOrder"
+      },
       "PayOut": {
         "properties": {
           "order_id": {
@@ -3844,6 +4038,92 @@
         ],
         "title": "PromoRequest"
       },
+      "QueuedReview": {
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Order Id"
+          },
+          "customer_email": {
+            "type": "string",
+            "title": "Customer Email"
+          },
+          "opened_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Opened At"
+          },
+          "decide_by": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Decide By"
+          },
+          "due_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Due At"
+          },
+          "flowers_on": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flowers On"
+          },
+          "total_cents": {
+            "type": "integer",
+            "title": "Total Cents"
+          },
+          "card_amount_cents": {
+            "type": "integer",
+            "title": "Card Amount Cents"
+          },
+          "gift_cards_cents": {
+            "type": "integer",
+            "title": "Gift Cards Cents"
+          },
+          "countries": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Countries"
+          },
+          "rules_fired": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Rules Fired"
+          },
+          "fallback_used": {
+            "type": "boolean",
+            "title": "Fallback Used"
+          }
+        },
+        "type": "object",
+        "required": [
+          "order_id",
+          "customer_email",
+          "opened_at",
+          "decide_by",
+          "due_at",
+          "flowers_on",
+          "total_cents",
+          "card_amount_cents",
+          "gift_cards_cents",
+          "countries",
+          "rules_fired",
+          "fallback_used"
+        ],
+        "title": "QueuedReview"
+      },
       "Quote": {
         "properties": {
           "cart": {
@@ -3951,6 +4231,70 @@
         "type": "object",
         "title": "QuoteRequest"
       },
+      "ReviewCard": {
+        "properties": {
+          "brand": {
+            "type": "string",
+            "title": "Brand"
+          },
+          "country": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Country"
+          },
+          "funding": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Funding"
+          }
+        },
+        "type": "object",
+        "required": [
+          "brand",
+          "country",
+          "funding"
+        ],
+        "title": "ReviewCard"
+      },
+      "ReviewCustomer": {
+        "properties": {
+          "email": {
+            "type": "string",
+            "title": "Email"
+          },
+          "signed_up_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Signed Up At"
+          },
+          "other_orders": {
+            "items": {
+              "$ref": "#/components/schemas/OtherOrder"
+            },
+            "type": "array",
+            "title": "Other Orders"
+          }
+        },
+        "type": "object",
+        "required": [
+          "email",
+          "signed_up_at",
+          "other_orders"
+        ],
+        "title": "ReviewCustomer"
+      },
       "ReviewDecision": {
         "properties": {
           "note": {
@@ -3974,6 +4318,367 @@
           "decision"
         ],
         "title": "ReviewDecision"
+      },
+      "ReviewDetail": {
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Order Id"
+          },
+          "order_status": {
+            "type": "string",
+            "title": "Order Status"
+          },
+          "placed_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Placed At"
+          },
+          "ip": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ip"
+          },
+          "opened_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Opened At"
+          },
+          "decide_by": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Decide By"
+          },
+          "due_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Due At"
+          },
+          "decision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "decided_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "subtotal_cents": {
+            "type": "integer",
+            "title": "Subtotal Cents"
+          },
+          "discount_cents": {
+            "type": "integer",
+            "title": "Discount Cents"
+          },
+          "shipping_cents": {
+            "type": "integer",
+            "title": "Shipping Cents"
+          },
+          "gift_card_cents": {
+            "type": "integer",
+            "title": "Gift Card Cents"
+          },
+          "card_amount_cents": {
+            "type": "integer",
+            "title": "Card Amount Cents"
+          },
+          "total_cents": {
+            "type": "integer",
+            "title": "Total Cents"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewItem"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "shipments": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewShipment"
+            },
+            "type": "array",
+            "title": "Shipments"
+          },
+          "gift_cards": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewGiftCard"
+            },
+            "type": "array",
+            "title": "Gift Cards"
+          },
+          "card": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReviewCard"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "risk": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReviewRisk"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "customer": {
+            "$ref": "#/components/schemas/ReviewCustomer"
+          }
+        },
+        "type": "object",
+        "required": [
+          "order_id",
+          "order_status",
+          "placed_at",
+          "ip",
+          "opened_at",
+          "decide_by",
+          "due_at",
+          "decision",
+          "decided_at",
+          "decided_by",
+          "note",
+          "subtotal_cents",
+          "discount_cents",
+          "shipping_cents",
+          "gift_card_cents",
+          "card_amount_cents",
+          "total_cents",
+          "items",
+          "shipments",
+          "gift_cards",
+          "card",
+          "risk",
+          "customer"
+        ],
+        "title": "ReviewDetail"
+      },
+      "ReviewGiftCard": {
+        "properties": {
+          "initial_cents": {
+            "type": "integer",
+            "title": "Initial Cents"
+          },
+          "recipient_email": {
+            "type": "string",
+            "title": "Recipient Email"
+          }
+        },
+        "type": "object",
+        "required": [
+          "initial_cents",
+          "recipient_email"
+        ],
+        "title": "ReviewGiftCard"
+      },
+      "ReviewItem": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "quantity": {
+            "type": "integer",
+            "title": "Quantity"
+          },
+          "unit_price_cents": {
+            "type": "integer",
+            "title": "Unit Price Cents"
+          }
+        },
+        "type": "object",
+        "required": [
+          "title",
+          "quantity",
+          "unit_price_cents"
+        ],
+        "title": "ReviewItem"
+      },
+      "ReviewReason": {
+        "properties": {
+          "rule": {
+            "type": "string",
+            "title": "Rule"
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rule",
+          "detail"
+        ],
+        "title": "ReviewReason"
+      },
+      "ReviewRisk": {
+        "properties": {
+          "decision": {
+            "type": "string",
+            "title": "Decision"
+          },
+          "score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score"
+          },
+          "reasons": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewReason"
+            },
+            "type": "array",
+            "title": "Reasons"
+          },
+          "model_version": {
+            "type": "string",
+            "title": "Model Version"
+          },
+          "fallback_used": {
+            "type": "boolean",
+            "title": "Fallback Used"
+          },
+          "fallback_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fallback Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "decision",
+          "score",
+          "reasons",
+          "model_version",
+          "fallback_used",
+          "fallback_reason"
+        ],
+        "title": "ReviewRisk"
+      },
+      "ReviewShipment": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "recipient_name": {
+            "type": "string",
+            "title": "Recipient Name"
+          },
+          "city": {
+            "type": "string",
+            "title": "City"
+          },
+          "region": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Region"
+          },
+          "country": {
+            "type": "string",
+            "title": "Country"
+          },
+          "delivery_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivery Date"
+          },
+          "other_accounts_here": {
+            "type": "integer",
+            "title": "Other Accounts Here"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "status",
+          "recipient_name",
+          "city",
+          "region",
+          "country",
+          "delivery_date",
+          "other_accounts_here"
+        ],
+        "title": "ReviewShipment"
       },
       "SessionInfo": {
         "properties": {

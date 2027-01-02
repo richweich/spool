@@ -551,6 +551,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/reviews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Open Reviews
+         * @description Orders waiting for a person, the most urgent first: by `due_at`, the store's own reject
+         *     at the deadline or sooner for flowers (admin_reviews.py).
+         */
+        get: operations["open_reviews_api_admin_reviews_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/reviews/{order_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Review
+         * @description One review, open or decided, with what an admin decides on: the order, where it goes,
+         *     the card, PayGuard's reasons, and the customer's earlier orders.
+         */
+        get: operations["review_api_admin_reviews__order_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/reviews/{order_id}/decision": {
         parameters: {
             query?: never;
@@ -1016,6 +1058,23 @@ export interface components {
             /** Currency */
             currency: string;
         };
+        /** OtherOrder */
+        OtherOrder: {
+            /**
+             * Order Id
+             * Format: uuid
+             */
+            order_id: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Status */
+            status: string;
+            /** Total Cents */
+            total_cents: number;
+        };
         /** PayOut */
         PayOut: {
             /**
@@ -1131,6 +1190,45 @@ export interface components {
             /** Code */
             code: string;
         };
+        /** QueuedReview */
+        QueuedReview: {
+            /**
+             * Order Id
+             * Format: uuid
+             */
+            order_id: string;
+            /** Customer Email */
+            customer_email: string;
+            /**
+             * Opened At
+             * Format: date-time
+             */
+            opened_at: string;
+            /**
+             * Decide By
+             * Format: date-time
+             */
+            decide_by: string;
+            /**
+             * Due At
+             * Format: date-time
+             */
+            due_at: string;
+            /** Flowers On */
+            flowers_on: string | null;
+            /** Total Cents */
+            total_cents: number;
+            /** Card Amount Cents */
+            card_amount_cents: number;
+            /** Gift Cards Cents */
+            gift_cards_cents: number;
+            /** Countries */
+            countries: string[];
+            /** Rules Fired */
+            rules_fired: string[];
+            /** Fallback Used */
+            fallback_used: boolean;
+        };
         /** Quote */
         Quote: {
             cart: components["schemas"]["CartOut"];
@@ -1154,6 +1252,27 @@ export interface components {
             /** Gift Card Code */
             gift_card_code?: string | null;
         };
+        /** ReviewCard */
+        ReviewCard: {
+            /** Brand */
+            brand: string;
+            /** Country */
+            country: string | null;
+            /** Funding */
+            funding: string | null;
+        };
+        /** ReviewCustomer */
+        ReviewCustomer: {
+            /** Email */
+            email: string;
+            /**
+             * Signed Up At
+             * Format: date-time
+             */
+            signed_up_at: string;
+            /** Other Orders */
+            other_orders: components["schemas"]["OtherOrder"][];
+        };
         /** ReviewDecision */
         ReviewDecision: {
             /** Note */
@@ -1163,6 +1282,124 @@ export interface components {
              * @enum {string}
              */
             decision: "approve" | "reject";
+        };
+        /** ReviewDetail */
+        ReviewDetail: {
+            /**
+             * Order Id
+             * Format: uuid
+             */
+            order_id: string;
+            /** Order Status */
+            order_status: string;
+            /**
+             * Placed At
+             * Format: date-time
+             */
+            placed_at: string;
+            /** Ip */
+            ip: string | null;
+            /**
+             * Opened At
+             * Format: date-time
+             */
+            opened_at: string;
+            /**
+             * Decide By
+             * Format: date-time
+             */
+            decide_by: string;
+            /**
+             * Due At
+             * Format: date-time
+             */
+            due_at: string;
+            /** Decision */
+            decision: string | null;
+            /** Decided At */
+            decided_at: string | null;
+            /** Decided By */
+            decided_by: string | null;
+            /** Note */
+            note: string | null;
+            /** Subtotal Cents */
+            subtotal_cents: number;
+            /** Discount Cents */
+            discount_cents: number;
+            /** Shipping Cents */
+            shipping_cents: number;
+            /** Gift Card Cents */
+            gift_card_cents: number;
+            /** Card Amount Cents */
+            card_amount_cents: number;
+            /** Total Cents */
+            total_cents: number;
+            /** Items */
+            items: components["schemas"]["ReviewItem"][];
+            /** Shipments */
+            shipments: components["schemas"]["ReviewShipment"][];
+            /** Gift Cards */
+            gift_cards: components["schemas"]["ReviewGiftCard"][];
+            card: components["schemas"]["ReviewCard"] | null;
+            risk: components["schemas"]["ReviewRisk"] | null;
+            customer: components["schemas"]["ReviewCustomer"];
+        };
+        /** ReviewGiftCard */
+        ReviewGiftCard: {
+            /** Initial Cents */
+            initial_cents: number;
+            /** Recipient Email */
+            recipient_email: string;
+        };
+        /** ReviewItem */
+        ReviewItem: {
+            /** Title */
+            title: string;
+            /** Quantity */
+            quantity: number;
+            /** Unit Price Cents */
+            unit_price_cents: number;
+        };
+        /** ReviewReason */
+        ReviewReason: {
+            /** Rule */
+            rule: string;
+            /** Detail */
+            detail: string;
+        };
+        /** ReviewRisk */
+        ReviewRisk: {
+            /** Decision */
+            decision: string;
+            /** Score */
+            score: number | null;
+            /** Reasons */
+            reasons: components["schemas"]["ReviewReason"][];
+            /** Model Version */
+            model_version: string;
+            /** Fallback Used */
+            fallback_used: boolean;
+            /** Fallback Reason */
+            fallback_reason: string | null;
+        };
+        /** ReviewShipment */
+        ReviewShipment: {
+            /** Kind */
+            kind: string;
+            /** Status */
+            status: string;
+            /** Recipient Name */
+            recipient_name: string;
+            /** City */
+            city: string;
+            /** Region */
+            region: string | null;
+            /** Country */
+            country: string;
+            /** Delivery Date */
+            delivery_date: string | null;
+            /** Other Accounts Here */
+            other_accounts_here: number;
         };
         /** SessionInfo */
         SessionInfo: {
@@ -2678,6 +2915,115 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationErrorResponse"];
+                };
+            };
+        };
+    };
+    open_reviews_api_admin_reviews_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: {
+                spool_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QueuedReview"][];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationErrorResponse"];
+                };
+            };
+        };
+    };
+    review_api_admin_reviews__order_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                order_id: string;
+            };
+            cookie?: {
+                spool_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewDetail"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

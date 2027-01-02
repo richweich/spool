@@ -452,8 +452,8 @@ the submitted values.
 **Admin** (role `admin`)
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/admin/reviews?status=open` | Oldest first; near flower delivery dates first |
-| GET | `/admin/reviews/{order_id}` | Order, shipments, risk reasons, user timeline, address reuse |
+| GET | `/admin/reviews` | Open reviews, by `due_at`: the store's reject at the deadline, or sooner when a florist needs flowers confirmed (delivery date less the country's lead days). Rules fired, fallback, e-gift card value, countries. Built (S6) |
+| GET | `/admin/reviews/{order_id}` | Open or decided: order, items, shipments (with other accounts at the same address), card, risk reasons, the customer's other orders, decision and note. Built (S6) |
 | POST | `/admin/reviews/{order_id}/decision` | `{decision: approve|reject, note}` → capture or cancel; answers what the order ended as (`paid`/`canceled`); a decided review is 409; audited. Built (S6), no page |
 | GET | `/admin/orders`, `/admin/shipments` | Filters by status, decision, country, date |
 | GET | `/admin/gift-cards` | Search by last 4, status. Built (S4), no page |
