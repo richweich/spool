@@ -10,7 +10,8 @@ on the order, not a shipment status.
 # From each status (models.SHIPMENT_STATUSES), where a shipment can go next.
 ALLOWED: dict[str, frozenset[str]] = {
     "pending": frozenset({"processing", "on_hold", "canceled"}),
-    "on_hold": frozenset({"processing", "canceled"}),  # the review (S6) approves or rejects
+    # The review (S6) approves (back in line: pending, due now) or rejects.
+    "on_hold": frozenset({"pending", "canceled"}),
     "processing": frozenset({"shipped", "canceled"}),
     "shipped": frozenset({"delivered"}),
     "delivered": frozenset(),

@@ -89,7 +89,9 @@ async def apply_event(db: AsyncSession, event: WebhookEvent, now: datetime) -> A
             payment, order = await _payment_and_order(db, event.provider, str(intent["id"]))
             if order.status in ("paid", "disputed"):  # disputed: it was paid before that
                 return "already_applied"
-            if not can_settle(order, "paid"):
+            # In review, the money is only taken by approving (which pays the order before this
+            # arrives): taken any other way, say in Stripe's Dashboard, a person looks at it.
+            if order.status == "in_review" or not can_settle(order, "paid"):
                 # Money taken for an order we already declined or canceled: a person must refund
                 # it (admin pages, S6). Recorded on the event, never silently dropped.
                 return "conflict"

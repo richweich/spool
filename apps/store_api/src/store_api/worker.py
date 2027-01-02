@@ -17,7 +17,7 @@ before the commit sends it again on restart. Gift card emails wait for their day
 queue; each send makes the card a new code (ADR-0021), so after a resend the newest one works.
 
 Shipments move on the same way, one due move per transaction (fulfillment.py), and so do unpaid
-orders past their deadline (abandoned.py).
+orders past their deadline (abandoned.py) and reviews nobody decided in time (reviews.py).
 """
 
 import asyncio
@@ -26,7 +26,7 @@ import signal
 from datetime import datetime, timedelta
 
 import structlog
-from prometheus_client import Counter, start_http_server
+from prometheus_client import Counter, Gauge, start_http_server
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -42,6 +42,7 @@ from store_api.models import Email, WebhookEvent
 from store_api.payment_events import TooEarly, apply_event
 from store_api.payments import PaymentProvider
 from store_api.providers import create_payment_provider
+from store_api.reviews import count_due_soon, reject_next_overdue
 from store_api.settings import Settings
 
 log = structlog.get_logger(__name__)
@@ -56,6 +57,15 @@ SHIPMENTS = Counter(
 )
 ABANDONED = Counter(
     "store_worker_abandoned_orders_total", "Unpaid orders past their deadline.", ["outcome"]
+)
+OVERDUE_REVIEWS = Counter(
+    "store_worker_overdue_reviews_total",
+    "Reviews nobody decided in time, rejected by the store.",
+    ["outcome"],
+)
+# The alert (monitoring phase): above 0 means a held order is a day from being rejected unseen.
+REVIEWS_DUE_SOON = Gauge(
+    "store_worker_reviews_due_soon", "Open reviews within a day of their deadline, or past it."
 )
 
 
@@ -218,6 +228,21 @@ async def end_abandoned_order(
     return True
 
 
+async def reject_overdue_review(
+    sessionmaker: async_sessionmaker[AsyncSession], clock: Clock, provider: PaymentProvider
+) -> bool:
+    """Reject the next review past its deadline, if any. Returns whether there was one."""
+    REVIEWS_DUE_SOON.set(await count_due_soon(sessionmaker, clock))
+    rejected = await reject_next_overdue(sessionmaker, clock, provider)
+    if rejected is None:
+        return False
+    OVERDUE_REVIEWS.labels(outcome=rejected.outcome).inc()
+    log.warning(
+        "overdue_review_rejected", order_id=str(rejected.order_id), outcome=rejected.outcome
+    )
+    return True
+
+
 async def run(
     settings: Settings, clock: Clock, stop: asyncio.Event, mailer: Mailer | None = None
 ) -> None:
@@ -237,7 +262,8 @@ async def run(
                 moved_shipment = await advance_shipment(sessionmaker, clock)
                 # Last: a payment event waiting above settles its order better than a cancel.
                 ended_order = await end_abandoned_order(sessionmaker, clock, provider)
-                busy = handled_event or sent_email or moved_shipment or ended_order
+                rejected = await reject_overdue_review(sessionmaker, clock, provider)
+                busy = handled_event or sent_email or moved_shipment or ended_order or rejected
             except Exception:
                 # Database down, for example: keep the process up and try again shortly.
                 log.exception("worker_iteration_failed")

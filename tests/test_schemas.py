@@ -182,6 +182,13 @@ def test_order_amounts_and_shipments_must_add_up(change: dict[str, Any]) -> None
         build(envelope("order.created/1", payload=PAYLOADS["order.created/1"] | change))
 
 
+def test_only_a_person_approves_a_review_the_deadline_only_rejects() -> None:
+    expired = PAYLOADS["review.decided/1"] | {"decision": "reject", "reviewer_id_hash": None}
+    build(envelope("review.decided/1", payload=expired))
+    with pytest.raises(ValidationError, match="reviewer"):
+        build(envelope("review.decided/1", payload=expired | {"decision": "approve"}))
+
+
 def test_event_time_must_carry_a_timezone_and_is_stored_in_utc() -> None:
     manila = timezone(timedelta(hours=8))
     event = build(envelope("user.logged_in/1", event_time=EVENT_TIME.astimezone(manila)))

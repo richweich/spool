@@ -66,6 +66,7 @@ How to use it:
 - [ ] Why does a blocked customer see exactly the same message as a bank decline?
 - [ ] The store waits 150 ms for PayGuard. Why bound the whole call and not just the connection?
 - [ ] Review holds the card's money (manual capture) instead of charging and refunding. What does a hold give the store, and what does it cost (7 days, and no switching while 3D Secure waits)?
+- [ ] The store rejects an unreviewed order at day 6. Why not approve it, or let the hold run out? And why does that reject carry no reviewer, for the labels later?
 
 ### Phase S7 — Simulator
 - [ ] What's the difference between `sim_truth` and chargeback labels, and why can't the model use `sim_truth`?

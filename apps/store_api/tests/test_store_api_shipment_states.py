@@ -12,7 +12,7 @@ MOVES = {
     ("pending", "processing"),
     ("pending", "on_hold"),
     ("pending", "canceled"),
-    ("on_hold", "processing"),
+    ("on_hold", "pending"),  # approved: back in line
     ("on_hold", "canceled"),
     ("processing", "shipped"),
     ("processing", "canceled"),
