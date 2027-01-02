@@ -117,6 +117,8 @@ class RateLimiter:
                 pipe.ttl(key)
                 count, _, ttl = await pipe.execute()
         except RedisError as exc:
+            # A timeout can come after Redis counted the hit; counted again below, it costs one
+            # attempt of this window. The strict side, for a limit.
             self._unavailable(limit, exc)
             if limit.when_redis_down == "open":
                 return

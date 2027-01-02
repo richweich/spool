@@ -93,6 +93,10 @@ def db_settings(postgres: PostgresContainer, redis_container: RedisContainer) ->
     return Settings(
         # Never the Compose Redis on localhost:6379: tests must not depend on dev state.
         redis_url=f"redis://{redis_host}:{redis_port}/0",
+        # Not the store's 250 ms: a busy CI runner can stall that long, and a hit that times out
+        # may have counted in Redis and is counted again locally, so a test's limit runs out one
+        # early. Tests of Redis being down point at a closed port, refused at once.
+        redis_timeout_seconds=5.0,
         db_host=postgres.get_container_host_ip(),
         db_port=int(postgres.get_exposed_port(5432)),
         db_password=SecretStr(postgres.password),

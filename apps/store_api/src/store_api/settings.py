@@ -46,6 +46,9 @@ class Settings(BaseSettings):
     # Rate limits (fixed windows in Redis). If Redis is unreachable, login, signup and promo
     # checks are allowed (fail open) and counted in ratelimit_unavailable_total.
     redis_url: str = "redis://localhost:6379/0"
+    # Short: when Redis is down, rate limiting falls back fast instead of making every login
+    # wait for a connection that won't come.
+    redis_timeout_seconds: float = 0.25
     login_failures_per_email: int = 5
     login_failures_per_email_window_seconds: int = 15 * 60
     login_attempts_per_ip: int = 30

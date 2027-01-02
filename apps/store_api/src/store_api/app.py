@@ -56,9 +56,10 @@ def create_app(
         app.state.head_revision = head_revision(settings)
         app.state.engine = create_engine(settings)
         app.state.sessionmaker = create_sessionmaker(app.state.engine, settings)
-        # Short timeouts: when Redis is down, rate limiting fails open fast instead of making
-        # every login wait for a connection that won't come.
-        redis = Redis.from_url(settings.redis_url, socket_timeout=0.25, socket_connect_timeout=0.25)
+        timeout = settings.redis_timeout_seconds
+        redis = Redis.from_url(
+            settings.redis_url, socket_timeout=timeout, socket_connect_timeout=timeout
+        )
         app.state.ratelimiter = RateLimiter(redis)
         yield
         await app.state.risk_service.aclose()
