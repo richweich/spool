@@ -1,4 +1,4 @@
-"""What only an admin can do, under `/api/admin`. No pages for it yet (ADR-0009): the API only.
+"""What only an admin can do, under `/api/admin`. Pages come one at a time (S6: the review queue).
 
 The router checks the role, so no endpoint here can forget to. Whatever changes something writes
 its `audit_log` row in the same transaction: no change without its record, and no record of a
@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from store_api.admin_reviews import QueuedReview, ReviewDetail, detail, queue
 from store_api.auth import AdminUser, admin_user
 from store_api.clock import Clock, get_clock
 from store_api.db import get_db
@@ -180,6 +181,23 @@ async def resend_gift_card(
     shown = await _shown(db, card)
     await db.commit()
     return shown
+
+
+@router.get("/reviews")
+async def open_reviews(db: Db) -> list[QueuedReview]:
+    """Orders waiting for a person, the most urgent first: by `due_at`, the store's own reject
+    at the deadline or sooner for flowers (admin_reviews.py)."""
+    return await queue(db)
+
+
+@router.get("/reviews/{order_id}", responses={404: {"model": ErrorResponse}})
+async def review(order_id: uuid.UUID, db: Db) -> ReviewDetail:
+    """One review, open or decided, with what an admin decides on: the order, where it goes,
+    the card, PayGuard's reasons, and the customer's earlier orders."""
+    found = await detail(db, order_id)
+    if found is None:
+        raise ApiError(404, "review_not_found", "There's no review for this order.")
+    return found
 
 
 @router.post(
