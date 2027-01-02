@@ -233,6 +233,33 @@ describe("CheckoutView", () => {
       expect(server.to("/api/cart").length).toBeGreaterThan(1);
     });
 
+    it("says the order is being confirmed when the store holds the money for a review", async () => {
+      const server = shop(() =>
+        json({
+          order_id: ORDER_ID,
+          status: "in_review",
+          client_secret: null,
+          message: "We're confirming your order.",
+        }),
+      );
+      const { user } = renderPage(<CheckoutView />);
+
+      await user.click(await placeOrder());
+
+      expect(
+        await screen.findByRole("heading", { name: "Thanks, we're confirming your order." }),
+      ).toBeTruthy();
+      expect(
+        screen.getByText(
+          "We've placed a hold of $52 on your card and will charge it once your order is confirmed. We'll email you then.",
+        ),
+      ).toBeTruthy();
+      // Nothing says why: no fraud check, no rule.
+      expect(screen.queryByText(/review|fraud|risk/i)).toBeNull();
+      // The held cart is closed too: the header badge asks for the new, empty one.
+      expect(server.to("/api/cart").length).toBeGreaterThan(1);
+    });
+
     it("sends a gift with its message, and says who it goes to", async () => {
       const server = shop(
         () =>
@@ -682,6 +709,20 @@ describe("CheckoutView", () => {
         ).toBeTruthy();
         expect(server.to("/api/cart").length).toBeGreaterThan(cartLoads); // the badge empties
 
+        const polls = server.to(`/api/orders/${ORDER_ID}`).length;
+        await vi.advanceTimersByTimeAsync(POLL_EVERY_MS * 3);
+        expect(server.to(`/api/orders/${ORDER_ID}`)).toHaveLength(polls); // polling stopped
+      });
+
+      it("says the order is being confirmed once the webhook has put it in review", async () => {
+        const server = await payWith3ds(["in_review"]);
+        const cartLoads = server.to("/api/cart").length;
+
+        await vi.advanceTimersByTimeAsync(POLL_EVERY_MS);
+        expect(
+          await screen.findByRole("heading", { name: "Thanks, we're confirming your order." }),
+        ).toBeTruthy();
+        expect(server.to("/api/cart").length).toBeGreaterThan(cartLoads); // the badge empties
         const polls = server.to(`/api/orders/${ORDER_ID}`).length;
         await vi.advanceTimersByTimeAsync(POLL_EVERY_MS * 3);
         expect(server.to(`/api/orders/${ORDER_ID}`)).toHaveLength(polls); // polling stopped

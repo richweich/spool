@@ -7,7 +7,7 @@ from typing import Any
 
 import httpx2
 import pytest
-from conftest import LAMP, MUG, Sql
+from conftest import LAMP, MUG, FakeRisk, Sql
 from fastapi.testclient import TestClient
 from redis.asyncio import Redis
 from test_store_api_auth import csrf_headers, signup
@@ -15,7 +15,7 @@ from test_store_api_cart_api import add
 from test_store_api_checkout import checkout, customer, save_address
 from test_store_api_pay import order_id, pay, provider
 
-from payguard.common.risk import Reason, RiskDecision, RiskRequest
+from payguard.common.risk import RiskDecision, RiskRequest
 from payguard.serving.app import create_app as create_payguard
 from payguard.serving.settings import Settings as PayGuardSettings
 from store_api.risk import (
@@ -30,32 +30,6 @@ from store_api.settings import Settings
 pytestmark = pytest.mark.integration
 
 __all__ = ["customer", "order_id"]  # fixtures, imported so pytest finds them here too
-
-
-class FakeRisk:
-    """Answers with `decision`, or raises `unavailable`; keeps every request it got."""
-
-    def __init__(self, decision: str = "allow", unavailable: RiskUnavailable | None = None) -> None:
-        self.decision = decision
-        self.unavailable = unavailable
-        self.requests: list[RiskRequest] = []
-
-    async def decide(self, request: RiskRequest) -> RiskDecision:
-        self.requests.append(request)
-        if self.unavailable is not None:
-            raise self.unavailable
-        rules = [] if self.decision == "allow" else ["test_rule"]
-        return RiskDecision(
-            decision=self.decision,  # type: ignore[arg-type]
-            score=None,
-            rules_fired=rules,
-            reasons=[Reason(rule=rule, detail="because") for rule in rules],
-            model_version="rules/1",
-            latency_ms=1,
-        )
-
-    async def aclose(self) -> None:
-        return None
 
 
 def use(client: TestClient, risk: Any) -> Any:
@@ -150,19 +124,18 @@ def test_a_block_cancels_a_payment_an_earlier_attempt_left_open(
     assert sql("SELECT status FROM orders") == [("canceled",)]
 
 
-def test_review_is_recorded_and_for_now_proceeds(
-    customer: TestClient, order_id: str, sql: Sql
-) -> None:
+def test_review_holds_the_money_for_a_review(customer: TestClient, order_id: str, sql: Sql) -> None:
     use(customer, FakeRisk("review"))
-    assert pay(customer, order_id).json()["status"] == "paid"  # until the review hold exists
+    assert pay(customer, order_id).json()["status"] == "in_review"  # test_store_api_review_hold
     assert decisions(sql)[0][0] == "review"
+    assert sql("SELECT status FROM payments") == [("authorized",)]
 
 
 def test_without_an_answer_a_big_order_falls_back_to_review(
     customer: TestClient, order_id: str, sql: Sql
 ) -> None:
     use(customer, FakeRisk(unavailable=RiskUnavailable("timeout", "slow")))
-    assert pay(customer, order_id).json()["status"] == "paid"
+    assert pay(customer, order_id).json()["status"] == "in_review"
     assert decisions(sql) == [("review", ["fallback_review"], "fallback/1", True, "timeout")]
     assert risk_events(sql)[0]["fallback_used"] is True
 
@@ -275,7 +248,7 @@ def test_the_real_decision_service_reviews_a_big_order_from_a_brand_new_account(
     payguard = create_payguard(PayGuardSettings())
     payguard.state.redis = Redis.from_url(db_settings.redis_url.rsplit("/", 1)[0] + "/1")
     use(shop, HttpRiskService("http://payguard", 5, transport=httpx2.ASGITransport(app=payguard)))
-    assert pay(shop, new_order["id"]).json()["status"] == "paid"  # review proceeds, for now
+    assert pay(shop, new_order["id"]).json()["status"] == "in_review"
 
     [(decision, rules, model, fallback_used, _)] = decisions(sql)
     assert (decision, rules, model, fallback_used) == (

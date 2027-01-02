@@ -65,6 +65,7 @@ How to use it:
 - [ ] Why does `/decide` answer 503 when Redis is down instead of deciding without history?
 - [ ] Why does a blocked customer see exactly the same message as a bank decline?
 - [ ] The store waits 150 ms for PayGuard. Why bound the whole call and not just the connection?
+- [ ] Review holds the card's money (manual capture) instead of charging and refunding. What does a hold give the store, and what does it cost (7 days, and no switching while 3D Secure waits)?
 
 ### Phase S7 — Simulator
 - [ ] What's the difference between `sim_truth` and chargeback labels, and why can't the model use `sim_truth`?

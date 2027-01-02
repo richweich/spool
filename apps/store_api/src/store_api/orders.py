@@ -7,8 +7,12 @@ gives back the gift card money the order held.
 
 The allowed moves are written out below; anything else is refused. That refusal is what makes
 a replayed or late event harmless: "paid" can't be applied to an order that is already paid,
-and "declined" can't undo a payment that succeeded. (S6 adds `in_review`; refunds
-come later.)
+and "declined" can't undo a payment that succeeded. Refunds come later.
+
+**In review** (S6): PayGuard (or the fallback) said `review`. The card's money is held, not
+taken (manual capture), the gift card money the order uses stays reserved, the cart is closed,
+shipments wait `on_hold`, and the e-gift cards it buys wait unissued. Nothing is emailed yet: a
+review decides between paid (and its confirmation email) and canceled.
 
 **Locks:** every path that changes an order locks its cart first, then the order
 (`lock_cart_and_order`). Checkout starts from the cart and `settle("paid")` writes to it, so with
@@ -41,10 +45,11 @@ from store_api.payments import (
 
 log = structlog.get_logger(__name__)
 
-Outcome = Literal["paid", "declined", "requires_action", "disputed"]
+Outcome = Literal["paid", "declined", "requires_action", "in_review", "disputed"]
 
 ALLOWED_FROM: dict[Outcome, frozenset[str]] = {
     "requires_action": frozenset({"pending_payment"}),
+    "in_review": frozenset({"pending_payment", "requires_action"}),
     "paid": frozenset({"pending_payment", "requires_action"}),
     "declined": frozenset({"pending_payment", "requires_action"}),
     "disputed": frozenset({"paid"}),
@@ -69,15 +74,21 @@ async def settle(db: AsyncSession, order: Order, to: Outcome, now: datetime) -> 
     if not can_settle(order, to):
         raise IllegalTransition(order, to)
     order.status = to
-    if to in ("paid", "declined"):
+    if to in ("paid", "declined", "in_review"):
         await _record_payment(db, order, to, now)
-    if to == "paid":
-        # The basket was bought: the next visit starts a fresh cart (ADR-0011).
+    if to in ("paid", "in_review"):
+        # The basket was bought (or is held for review): the next visit starts a fresh cart
+        # (ADR-0011).
         await db.execute(
             update(Cart)
             .where(Cart.id == order.cart_id)
             .values(status="checked_out", updated_at=now)
         )
+    if to == "in_review":
+        # The money is held, nothing is taken: gift card money stays reserved, its e-gift cards
+        # stay pending, and its shipments wait for the review.
+        await fulfillment.hold(db, order)
+    elif to == "paid":
         # Queued in this transaction, sent by the worker (ADR-0013). DO NOTHING: an order is
         # paid once (the check above), but the unique key is the guarantee, not this code path.
         await db.execute(
@@ -98,7 +109,7 @@ async def settle(db: AsyncSession, order: Order, to: Outcome, now: datetime) -> 
 
 
 async def _record_payment(
-    db: AsyncSession, order: Order, to: Literal["paid", "declined"], now: datetime
+    db: AsyncSession, order: Order, to: Literal["paid", "declined", "in_review"], now: datetime
 ) -> None:
     """Publish what the card payment did. An order gift cards pay in full has none."""
     payment = await db.scalar(select(Payment).where(Payment.order_id == order.id))
@@ -118,9 +129,12 @@ async def _record_payment(
         funding=payment.card_funding,
         fingerprint_hash=payment.card_fingerprint_hash,
     )
-    if to == "paid":
-        # Automatic capture: authorized and captured at once. S6's manual capture (review)
-        # publishes the two apart.
+    if to == "in_review":
+        # Manual capture: authorized now; captured when the review approves (or never).
+        held = events.PaymentAuthorized(**money.model_dump(), capture="manual", card=card)
+        outbox.record(db, events.PaymentAuthorizedEvent(**_envelope(now), payload=held))
+    elif to == "paid":
+        # Automatic capture: authorized and captured at once.
         authorized = events.PaymentAuthorized(**money.model_dump(), capture="automatic", card=card)
         outbox.record(db, events.PaymentAuthorizedEvent(**_envelope(now), payload=authorized))
         outbox.record(db, events.PaymentCapturedEvent(**_envelope(now), payload=money))

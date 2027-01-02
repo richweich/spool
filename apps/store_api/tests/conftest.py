@@ -13,8 +13,11 @@ from testcontainers.community.postgres import PostgresContainer
 from testcontainers.community.redis import RedisContainer
 from testcontainers.core.docker_client import DockerClient
 
+from payguard.common.risk import Reason, RiskDecision, RiskRequest
+from store_api import app as store_app
 from store_api.app import create_app
 from store_api.migrate import upgrade
+from store_api.risk import RiskUnavailable
 from store_api.settings import Settings
 
 # Same images as infra/compose/compose.yaml (pinned in ADR-0001 and compose).
@@ -47,6 +50,40 @@ def redis_container(postgres: PostgresContainer) -> Iterator[RedisContainer]:
     # Depends on `postgres` only so its Docker check runs first and fails with a clear message.
     with RedisContainer(REDIS_IMAGE) as container:
         yield container
+
+
+class FakeRisk:
+    """Answers with `decision`, or raises `unavailable`; keeps every request it got."""
+
+    def __init__(self, decision: str = "allow", unavailable: RiskUnavailable | None = None) -> None:
+        self.decision = decision
+        self.unavailable = unavailable
+        self.requests: list[RiskRequest] = []
+
+    async def decide(self, request: RiskRequest) -> RiskDecision:
+        self.requests.append(request)
+        if self.unavailable is not None:
+            raise self.unavailable
+        rules = [] if self.decision == "allow" else ["test_rule"]
+        return RiskDecision(
+            decision=self.decision,  # type: ignore[arg-type]
+            score=None,
+            rules_fired=rules,
+            reasons=[Reason(rule=rule, detail="because") for rule in rules],
+            model_version="rules/1",
+            latency_ms=1,
+        )
+
+    async def aclose(self) -> None:
+        return None
+
+
+@pytest.fixture(autouse=True)
+def payguard_allows(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every test app asks a PayGuard that allows: with none configured, the fallback would
+    send most test orders (over $40, or buying gift cards) to review. Tests about the risk
+    decision swap in their own (test_store_api_risk.use)."""
+    monkeypatch.setattr(store_app, "create_risk_service", lambda settings: FakeRisk())
 
 
 @pytest.fixture

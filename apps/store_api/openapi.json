@@ -1525,7 +1525,7 @@
           "orders"
         ],
         "summary": "Pay",
-        "description": "Charge the card for an order waiting for payment. An order a gift card covers completely\nhas nothing to charge: it is paid here too, without a card or the payment provider.\n\n`paid` closes the cart. `declined` ends the order and gives back its promo code use; the\ncustomer checks out again to retry (ADR-0011). `requires_action` means 3D Secure: the\nbrowser completes it and the payment webhook finishes the order.\n\nEvery attempt is first decided by PayGuard, or by the fallback when PayGuard doesn't answer\n(`risk.py`, ADR-0028). `block` declines the order without charging anything. `review` is\nrecorded but, until the review hold is built (next S6 task), proceeds like `allow`.",
+        "description": "Charge the card for an order waiting for payment. An order a gift card covers completely\nhas nothing to charge: it is paid here too, without a card or the payment provider.\n\n`paid` closes the cart. `declined` ends the order and gives back its promo code use; the\ncustomer checks out again to retry (ADR-0011). `requires_action` means 3D Secure: the\nbrowser completes it and the payment webhook finishes the order.\n\nEvery attempt is first decided by PayGuard, or by the fallback when PayGuard doesn't answer\n(`risk.py`, ADR-0028). `block` declines the order without charging anything. `review`\nholds the card's money instead of taking it (manual capture) and puts the order\n`in_review` (`orders.py`); the review decides later.",
         "operationId": "pay_api_orders__order_id__pay_post",
         "parameters": [
           {
@@ -3421,6 +3421,7 @@
             "type": "string",
             "enum": [
               "paid",
+              "in_review",
               "requires_action",
               "declined"
             ],

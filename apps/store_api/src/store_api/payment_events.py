@@ -3,6 +3,8 @@
 These events matter:
 - `payment_intent.succeeded`: the money moved. Usually /pay already knew (no 3D Secure), so the
   order is already paid and nothing changes. After 3D Secure, this is how the order gets paid.
+- `payment_intent.amount_capturable_updated`: the money is held (manual capture, for review).
+  Usually /pay already knew. After 3D Secure, this is how the order goes into review.
 - `payment_intent.payment_failed`: e.g. the customer failed or abandoned 3D Secure. The order
   is declined and its promo use given back.
 - `charge.dispute.*`: the buyer's bank takes the money back, often because the card was stolen.
@@ -94,6 +96,17 @@ async def apply_event(db: AsyncSession, event: WebhookEvent, now: datetime) -> A
             payment.status = "succeeded"  # before settle, which publishes the payment
             payment.captured_at = now
             await settle(db, order, "paid", now)
+            return "applied"
+        case "payment_intent.amount_capturable_updated":
+            payment, order = await _payment_and_order(db, event.provider, str(intent["id"]))
+            # Our payment is past the hold already: held, taken after the review, or released.
+            if payment.status in ("authorized", "succeeded", "canceled"):
+                return "already_applied"
+            if not can_settle(order, "in_review"):
+                return "conflict"  # e.g. a hold reported for an order we already declined
+            payment.status = "authorized"  # before settle, which publishes the payment
+            payment.authorized_at = now
+            await settle(db, order, "in_review", now)
             return "applied"
         case "payment_intent.payment_failed":
             payment, order = await _payment_and_order(db, event.provider, str(intent["id"]))

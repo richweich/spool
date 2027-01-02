@@ -49,7 +49,7 @@ export function CheckoutView() {
     return (
       <OrderPlaced
         placed={placed}
-        onPaid={reloadCart} // paid after 3D Secure: the cart closed, so the badge empties
+        onPaid={reloadCart} // paid or held after 3D Secure: the cart closed, the badge empties
         onRetry={() => setPlaced(null)} // declined by the bank: the cart is still open
       />
     );
@@ -105,8 +105,8 @@ function useSettledStatus(placed: Placed, onPaid: () => void): Shown {
           signal: controller.signal,
         });
         if (controller.signal.aborted) return;
-        if (data?.status === "paid") {
-          setShown("paid");
+        if (data?.status === "paid" || data?.status === "in_review") {
+          setShown(data.status);
           onPaid();
           return;
         }
@@ -147,6 +147,14 @@ const PLACED_COPY: Record<Shown, { title: string; body: (placed: Placed) => stri
   paid: {
     title: "Thank you, your order is placed.",
     body: charged,
+  },
+  // Held for review: nothing is taken yet, and the customer isn't told why.
+  in_review: {
+    title: "Thanks, we're confirming your order.",
+    body: ({ cardCents }) =>
+      cardCents
+        ? `We've placed a hold of ${formatPrice(cardCents)} on your card and will charge it once your order is confirmed. We'll email you then.`
+        : "We'll email you as soon as it's confirmed.",
   },
   requires_action: {
     title: "We're confirming your payment.",

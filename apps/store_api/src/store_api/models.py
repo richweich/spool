@@ -492,11 +492,11 @@ class OrderItem(Base):
 
 
 PAYMENT_PROVIDERS = ("stripe", "fake")
-# S2: automatic capture only. `pending`: created on the provider's side and saved, no card
-# charged yet (ADR-0015). `canceled`: canceled on the provider's side before its order was
-# replaced, so it can never be charged (ADR-0017). Manual capture for review (S6) adds
-# `authorized`; refunds and disputes stay on the order (ORDER_STATUSES).
-PAYMENT_STATUSES = ("pending", "requires_action", "succeeded", "declined", "canceled")
+# `pending`: created on the provider's side and saved, no card charged yet (ADR-0015).
+# `authorized`: the money is held on the card for review (manual capture, S6), not taken.
+# `canceled`: canceled on the provider's side, so it can never be charged (ADR-0017); a hold is
+# released. Refunds and disputes stay on the order (ORDER_STATUSES).
+PAYMENT_STATUSES = ("pending", "requires_action", "authorized", "succeeded", "declined", "canceled")
 
 
 class Payment(Base):
@@ -544,6 +544,8 @@ class Payment(Base):
     # shown to the customer: specific decline reasons help card testers sort their stolen cards.
     decline_code: Mapped[str | None] = mapped_column(String(50))
     created_at: Mapped[datetime]
+    # When the money was held for review (the hold lasts 7 days for an online card payment).
+    authorized_at: Mapped[datetime | None]
     captured_at: Mapped[datetime | None]
 
 

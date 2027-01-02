@@ -34,6 +34,7 @@ FLOWERS_OUT = time(8, tzinfo=UTC)
 FLOWERS_ON_THE_ROAD = timedelta(hours=4)
 
 _CANCELABLE = [status for status, targets in ALLOWED.items() if "canceled" in targets]
+_HOLDABLE = [status for status, targets in ALLOWED.items() if "on_hold" in targets]
 
 
 async def release(db: AsyncSession, order: Order, now: datetime) -> None:
@@ -46,6 +47,17 @@ async def release(db: AsyncSession, order: Order, now: datetime) -> None:
     )
     for shipment in released:
         _record(db, events.ShipmentReleased, shipment, order.user_id, now)
+
+
+async def hold(db: AsyncSession, order: Order) -> None:
+    """The order is in review: its shipments wait, not due for any work. Doesn't commit. No
+    event: nothing was released, and `payment.authorized` (capture manual) already says the
+    order is held."""
+    await db.execute(
+        update(Shipment)
+        .where(Shipment.order_id == order.id, Shipment.status.in_(_HOLDABLE))
+        .values(status="on_hold", next_move_at=None)
+    )
 
 
 async def cancel(db: AsyncSession, order: Order, now: datetime) -> None:

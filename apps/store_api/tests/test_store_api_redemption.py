@@ -8,7 +8,7 @@ from collections.abc import Iterator
 from typing import Any
 
 import pytest
-from conftest import LAMP, Sql
+from conftest import LAMP, FakeRisk, Sql
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -28,7 +28,6 @@ from test_store_api_gift_cards import (
     shop,
 )
 from test_store_api_pay import pay, provider
-from test_store_api_risk import FakeRisk
 from test_store_api_webhooks import Clock, intent_event, send, work
 
 from store_api.app import create_app
@@ -510,3 +509,20 @@ def test_an_order_gift_cards_pay_for_is_decided_by_payguard_too(
     assert risk.requests[0].card is None
     assert risk.requests[0].order.gift_card_cents_redeemed == order["gift_card_cents"]
     assert balance(db_settings, card_id) == 5000  # blocked: the held money goes back
+
+
+def test_an_order_gift_cards_pay_for_can_be_held_for_review(
+    sam: TestClient, address: str, code: str, card_id: uuid.UUID, sql: Sql, db_settings: Settings
+) -> None:
+    sql("UPDATE products SET price_cents = 1000 WHERE id = :id", {"id": LAMP})
+    order = checkout(sam, address, code).json()
+    sam.app.state.risk_service = FakeRisk("review")  # type: ignore[attr-defined]
+    assert pay_without_card(sam, order["id"]).json()["status"] == "in_review"
+    # No card to hold: the gift card money stays reserved, not spent, until the review.
+    assert balance(db_settings, card_id) == 5000 - order["gift_card_cents"]
+    assert sql(
+        "SELECT kind FROM gift_card_ledger WHERE order_id = :id ORDER BY at", {"id": order["id"]}
+    ) == [("reserve",)]
+    assert sql("SELECT status FROM shipments WHERE order_id = :id", {"id": order["id"]}) == [
+        ("on_hold",)
+    ]

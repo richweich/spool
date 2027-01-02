@@ -393,8 +393,9 @@ export interface paths {
          *     browser completes it and the payment webhook finishes the order.
          *
          *     Every attempt is first decided by PayGuard, or by the fallback when PayGuard doesn't answer
-         *     (`risk.py`, ADR-0028). `block` declines the order without charging anything. `review` is
-         *     recorded but, until the review hold is built (next S6 task), proceeds like `allow`.
+         *     (`risk.py`, ADR-0028). `block` declines the order without charging anything. `review`
+         *     holds the card's money instead of taking it (manual capture) and puts the order
+         *     `in_review` (`orders.py`); the review decides later.
          */
         post: operations["pay_api_orders__order_id__pay_post"];
         delete?: never;
@@ -981,7 +982,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "paid" | "requires_action" | "declined";
+            status: "paid" | "in_review" | "requires_action" | "declined";
             /** Client Secret */
             client_secret?: string | null;
             /** Message */
