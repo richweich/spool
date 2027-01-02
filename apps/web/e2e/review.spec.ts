@@ -124,5 +124,20 @@ test("rejecting a held order tells the customer nothing was charged, and not why
   expect(text).toContain("We weren't able to confirm this order, so we've canceled it.");
   expect(text).toContain("Nothing was charged. We've released the hold of $456.00 on your card.");
   expect(text.toLowerCase()).not.toMatch(/review|fraud|risk|reject|suspicious/);
+
+  // The reject blocked the card and the account, as the form ticks them (ADR-0031).
+  const decision = admin.getByRole("region", { name: "Decision" });
+  await expect(decision).toContainText("Blocked:CardAccount");
+  await decision.getByRole("link", { name: "Blocklist" }).click();
+  await expect(admin.getByRole("heading", { level: 1 })).toHaveText("Blocklist");
+  const entries = admin.getByRole("listitem").filter({ hasText: number });
+  await expect(entries).toHaveCount(2);
+  const account = entries.filter({ hasText: "Account" });
+  await expect(account).toContainText(email);
+  await account.getByRole("button", { name: "Remove" }).click();
+  await account.getByLabel("Why remove it?").fill("e2e: the customer called");
+  await account.getByRole("button", { name: "Remove from blocklist" }).click();
+  await expect(admin.getByRole("main").getByRole("status")).toContainText(`Removed: Account ${email}.`);
+  await expect(entries).toHaveCount(1);
   await admin.context().close();
 });

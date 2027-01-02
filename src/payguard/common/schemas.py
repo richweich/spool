@@ -34,6 +34,8 @@ from pydantic import (
 )
 
 STORE_EVENTS_TOPIC = "store.events"
+# What PayGuard blocks, one compacted topic apart from `store.events`: see BlocklistChangedEvent.
+BLOCKLIST_TOPIC = "store.blocklist"
 
 # A keyed hash (HMAC-SHA256, hex) of an identifier. The pattern makes a raw email or IP fail
 # validation instead of reaching Kafka.
@@ -548,3 +550,39 @@ def parse_store_event(message: str | bytes) -> StoreEvent:
 def serialize_store_event(event: StoreEvent) -> bytes:
     """The JSON the store writes to the outbox and the relay publishes, unchanged."""
     return _store_event.dump_json(event)
+
+
+# --- the blocklist ---------------------------------------------------------------------------
+
+BlockKind = Literal["card", "device", "user", "address"]
+
+
+class BlocklistChanged(_Model):
+    entry_id: UUID  # the store's blocklist row: one add, then at most one removal
+    kind: BlockKind
+    value_hash: Hash  # as in the risk request: `card.fingerprint_hash`, `device.id_hash`, ...
+    blocked: bool  # False: a person removed it
+    order_id: UUID  # the rejected order it came from
+
+
+class BlocklistChangedEvent(_Envelope):
+    """On `store.blocklist`, not `store.events` (ADR-0031). The topic is compacted and keyed by
+    `blocklist_key`: Kafka keeps at least the latest message per key for good, so reading it from
+    the start gives the whole blocklist as it is now. That is how PayGuard rebuilds its Redis
+    copy, and why every message is the entry's whole state, not a change to apply on top of
+    something older."""
+
+    event_type: Literal["blocklist.changed"] = "blocklist.changed"
+    schema_version: Literal[1] = 1
+    payload: BlocklistChanged
+
+
+def blocklist_key(event: BlocklistChangedEvent) -> str:
+    """The Kafka key, what compaction keeps one message of: the thing blocked, not the entry.
+    Blocking a card again after it was removed replaces its removal."""
+    return f"{event.payload.kind}:{event.payload.value_hash}"
+
+
+def parse_blocklist_event(message: str | bytes) -> BlocklistChangedEvent:
+    """Read a message from `store.blocklist`; tolerant like `parse_store_event`."""
+    return BlocklistChangedEvent.model_validate_json(message, extra="ignore")

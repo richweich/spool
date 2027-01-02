@@ -133,7 +133,12 @@ def test_approving_takes_the_held_money_and_the_order_goes_ahead(
     decided = decide(reviewer, held, "approve", "  Regular customer, new address ")
 
     assert decided.status_code == 200, decided.text
-    assert decided.json() == {"order_id": held, "decision": "approve", "order_status": "paid"}
+    assert decided.json() == {
+        "order_id": held,
+        "decision": "approve",
+        "order_status": "paid",
+        "blocked": [],
+    }
     assert provider(shop).capture_calls == 1
     assert sql("SELECT status FROM orders") == [("paid",)]
     assert sql("SELECT status, captured_at FROM payments") == [("succeeded", FRIDAY)]
@@ -167,7 +172,12 @@ def test_rejecting_releases_the_hold_and_gives_everything_back(
 ) -> None:
     decided = decide(reviewer, held, "reject", "Card reported stolen")
 
-    assert decided.json() == {"order_id": held, "decision": "reject", "order_status": "canceled"}
+    assert decided.json() == {
+        "order_id": held,
+        "decision": "reject",
+        "order_status": "canceled",
+        "blocked": [],
+    }
     assert provider(shop).capture_calls == 0
     assert_given_back(sql)
     assert review(sql) == [("reject", ADMIN, FRIDAY)]

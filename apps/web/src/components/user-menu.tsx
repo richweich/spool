@@ -45,11 +45,23 @@ export function UserMenu() {
   return (
     <nav className="flex min-w-0 items-center gap-3" aria-label="Account">
       {session.user.role === "admin" && (
-        <Button asChild variant="ghost" size="sm">
-          <Link href="/admin/reviews">Reviews</Link>
-        </Button>
+        <>
+          <Button asChild variant="ghost" size="sm">
+            <Link href="/admin/reviews">Reviews</Link>
+          </Button>
+          <Button asChild variant="ghost" size="sm" className="hidden sm:inline-flex">
+            <Link href="/admin/blocklist">Blocklist</Link>
+          </Button>
+        </>
       )}
-      <p className="min-w-0 truncate text-sm text-muted-foreground">
+      {/* On a phone an admin's links leave no room for the email: it would show as "e…". */}
+      <p
+        className={
+          session.user.role === "admin"
+            ? "hidden min-w-0 truncate text-sm text-muted-foreground sm:block"
+            : "min-w-0 truncate text-sm text-muted-foreground"
+        }
+      >
         <span className="hidden sm:inline">Signed in as </span>
         <span className="font-medium text-foreground">{session.user.email}</span>
       </p>

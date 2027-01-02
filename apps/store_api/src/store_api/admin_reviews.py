@@ -14,6 +14,8 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from payguard.common.schemas import BlockKind
+from store_api import blocklist
 from store_api.models import (
     AuditLogEntry,
     GiftCard,
@@ -105,6 +107,12 @@ class ReviewCustomer(BaseModel):
     other_orders: list[OtherOrder]
 
 
+class ReviewBlock(BaseModel):
+    id: uuid.UUID
+    kind: BlockKind
+    removed_at: datetime | None
+
+
 class ReviewDetail(BaseModel):
     order_id: uuid.UUID
     order_status: str
@@ -129,6 +137,8 @@ class ReviewDetail(BaseModel):
     card: ReviewCard | None  # None: gift cards paid it all
     risk: ReviewRisk | None
     customer: ReviewCustomer
+    blockable: list[BlockKind]  # what a reject could block: a card and an address if it had one
+    blocks: list[ReviewBlock]  # what rejecting it blocked, removed entries included
 
 
 def _florist_needs_it_by(shipment: Shipment) -> datetime | None:
@@ -333,6 +343,11 @@ async def detail(db: AsyncSession, order_id: uuid.UUID) -> ReviewDetail | None:
                 for o in others
             ],
         ),
+        blockable=list(await blocklist.blockable(db, order)),
+        blocks=[
+            ReviewBlock(id=b.id, kind=b.kind, removed_at=b.removed_at)  # type: ignore[arg-type]
+            for b in await blocklist.of_order(db, order.id)
+        ],
     )
 
 

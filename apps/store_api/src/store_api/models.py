@@ -714,7 +714,14 @@ class GiftCardEntry(Base):
     at: Mapped[datetime]
 
 
-AUDIT_ACTIONS = ("gift_card.void", "gift_card.resend", "review.approve", "review.reject")
+AUDIT_ACTIONS = (
+    "gift_card.void",
+    "gift_card.resend",
+    "review.approve",
+    "review.reject",
+    "blocklist.add",
+    "blocklist.remove",
+)
 AUDIT_NOTE_MAX = 500
 
 
@@ -837,7 +844,9 @@ class OutboxEvent(Base):
     id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
     event_id: Mapped[uuid.UUID]
     topic: Mapped[str] = mapped_column(String(249))  # Kafka's longest topic name
-    key: Mapped[str] = mapped_column(String(64))  # partition key: a user or device hash
+    # The Kafka key. On `store.events` a user or device hash (the partition); on
+    # `store.blocklist`, "kind:hash" (what compaction keeps the latest message of).
+    key: Mapped[str] = mapped_column(String(80))
     value: Mapped[dict[str, Any]] = mapped_column(JSONB)  # the whole message, envelope included
     # Database time, not the Clock: when the row was written is operations, not data. The
     # event's own time is in the message.
@@ -955,3 +964,46 @@ class Refund(Base):
     # `fraudulent` (the person refunding thinks the card was stolen: a label, Phase 3).
     reason: Mapped[str | None] = mapped_column(String(50))
     created_at: Mapped[datetime]  # when the store heard of it (the Clock)
+
+
+BLOCK_KINDS = ("card", "device", "user", "address")
+
+
+class BlocklistEntry(Base):
+    """Something PayGuard blocks whatever else it sees: a card, a device, an account or an address,
+    as the same keyed hash PayGuard gets in `/decide` (S6, ADR-0031). The source of truth:
+    PayGuard's Redis set is a copy, fed by `blocklist.changed` events on the compacted
+    `store.blocklist` topic, and rebuilt from that topic when Redis comes back empty.
+
+    Only a person adds to it, by rejecting a review and ticking what to block; the store's reject
+    at the deadline blocks nothing (ADR-0029). Removing an entry keeps the row (who, when) for
+    the audit trail, and blocking the same thing again makes a new row. At most one entry per
+    thing is active."""
+
+    __tablename__ = "blocklist"
+    __table_args__ = (
+        CheckConstraint(_in("kind", BLOCK_KINDS), name="blocklist_kind_valid"),
+        CheckConstraint(
+            "(removed_at IS NULL) = (removed_by IS NULL)", name="blocklist_removed_by_someone"
+        ),
+        Index(
+            "blocklist_active_key",
+            "kind",
+            "value_hash",
+            unique=True,
+            postgresql_where=text("removed_at IS NULL"),
+        ),
+        Index("blocklist_order_id_idx", "order_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, server_default=func.gen_random_uuid())
+    kind: Mapped[str] = mapped_column(String(10))
+    value_hash: Mapped[str] = mapped_column(String(64))  # keyed hash, as in the risk request
+    # The rejected order it came from. RESTRICT: an audit record outlives nothing it explains.
+    order_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orders.id", ondelete="RESTRICT"))
+    added_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    added_at: Mapped[datetime]  # the Clock
+    removed_at: Mapped[datetime | None]
+    removed_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="RESTRICT")
+    )

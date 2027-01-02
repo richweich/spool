@@ -11,10 +11,13 @@ import pytest
 from pydantic import TypeAdapter, ValidationError
 
 from payguard.common.schemas import (
+    BlocklistChangedEvent,
     LoginAttempt,
     OrderCreatedEvent,
     StoreEvent,
     UserLoggedIn,
+    blocklist_key,
+    parse_blocklist_event,
     parse_store_event,
     partition_key,
     serialize_store_event,
@@ -120,9 +123,11 @@ def test_every_event_round_trips(tag: str) -> None:
 def test_every_event_in_the_storefront_doc_has_a_schema() -> None:
     doc = (Path(__file__).parents[1] / "docs" / "STOREFRONT.md").read_text()
     section = doc.split("## 9. Events", 1)[1].split("\n## ", 1)[0]
-    documented = set(re.findall(r"`([a-z_]+\.[a-z_]+)`", section)) - {"store.events"}
+    store_events, blocklist = section.split("\n### The blocklist", 1)
+    documented = set(re.findall(r"`([a-z_]+\.[a-z_]+)`", store_events)) - {"store.events"}
     modeled = {tag.split("/")[0] for tag in PAYLOADS}
     assert documented == modeled
+    assert "`blocklist.changed`" in blocklist and "`store.blocklist`" in blocklist
     assert len(get_args(get_args(StoreEvent)[0])) == len(PAYLOADS)
 
 
@@ -221,3 +226,27 @@ def test_every_event_has_a_partition_key(tag: str) -> None:
     event = build(envelope(tag))
     user = PAYLOADS[tag]["user_id_hash"]
     assert partition_key(event) == (user or ACTOR["device_id_hash"])
+
+
+BLOCKED = {"entry_id": str(uuid.uuid4()), "kind": "card", "value_hash": H, "blocked": True,
+           "order_id": ORDER}  # fmt: skip
+
+
+def test_a_blocklist_change_round_trips_keyed_by_what_it_blocks() -> None:
+    event = BlocklistChangedEvent.model_validate(
+        {"event_id": str(uuid.uuid4()), "event_time": EVENT_TIME.isoformat(), "payload": BLOCKED}
+    )
+    assert parse_blocklist_event(event.model_dump_json()) == event
+    assert blocklist_key(event) == f"card:{H}"  # not the entry: a new entry replaces a removal
+
+
+@pytest.mark.parametrize("change", [{"kind": "email"}, {"value_hash": "4242424242424242"}])
+def test_a_blocklist_change_blocks_only_known_kinds_of_hashes(change: dict[str, Any]) -> None:
+    with pytest.raises(ValidationError):
+        BlocklistChangedEvent.model_validate(
+            {
+                "event_id": str(uuid.uuid4()),
+                "event_time": EVENT_TIME.isoformat(),
+                "payload": BLOCKED | change,
+            }  # fmt: skip
+        )

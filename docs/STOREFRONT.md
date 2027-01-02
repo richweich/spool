@@ -204,7 +204,9 @@ becomes `canceled`. A `block` on a retry cancels the intent an earlier attempt c
    and the order is paid as usual (email, shipments released, e-gift cards scheduled, gift card
    money spent); only `payment.captured` is published, the hold was news already. Reject →
    release the hold, and the order is canceled and gives everything back; the cart stays closed.
-   Both write the `reviews` row, an `audit_log` entry and `review.decided`. A review that ends
+   Both write the `reviews` row, an `audit_log` entry and `review.decided`. A person's reject
+   also blocks what they ticked (card and account ticked by default, device and address not):
+   a `blocklist` row, an audit entry and a `blocklist.changed` event each (ADR-0031). A review that ends
    canceled emails the customer "we couldn't confirm your order, nothing was charged", with the
    hold released (and gift card money back); never why, and no word of a review. The provider
    has the last word: an approve whose hold ran out cancels the order, a reject of money already
@@ -358,8 +360,9 @@ dates all use it too.
 | `promo_codes` | code, percent_off, max_uses, used, valid_from, valid_to | |
 | `subscriptions` *(optional)* | id, user_id, provider_subscription_id, address_id, status, current_period_end | Monthly care package |
 | `webhook_events` | provider_event_id (unique), type, payload, processed_at | Idempotency |
-| `outbox_events` | id, event_id, topic, key, value, created_at, published_at | Transactional outbox (`outbox.py`): written in the same transaction as the change. `value` is the whole message, `key` the partition key (user hash, or device hash without an account). `store-relay` publishes rows with no `published_at` in `id` order and marks them once Kafka confirms (ADR-0026), then deletes them after the topic's 7-day retention |
-| `audit_log` | id, at, actor_id, action (`gift_card.void`/`gift_card.resend`/`review.approve`/`review.reject`), target_id, note | Admin actions, written with the change. Append-only, enforced by a trigger |
+| `outbox_events` | id, event_id, topic, key, value, created_at, published_at | Transactional outbox (`outbox.py`): written in the same transaction as the change. `value` is the whole message, `key` the partition key (user hash, or device hash without an account; `kind:hash` on `store.blocklist`). After a failed send, later rows with the same key go again after it. `store-relay` publishes rows with no `published_at` in `id` order and marks them once Kafka confirms (ADR-0026), then deletes them after the topic's 7-day retention |
+| `audit_log` | id, at, actor_id, action (`gift_card.void`/`gift_card.resend`/`review.approve`/`review.reject`/`blocklist.add`/`blocklist.remove`), target_id, note | Admin actions, written with the change. Append-only, enforced by a trigger |
+| `blocklist` | id, kind (`card`/`device`/`user`/`address`), value_hash, order_id, added_by, added_at, removed_at, removed_by | What PayGuard blocks, as the hashes in the risk request (ADR-0031). The source of truth for PayGuard's Redis copy. One active row per kind and hash; a removal keeps the row |
 
 ## 7. Risk request contract (store → PayGuard)
 ```json
@@ -454,7 +457,9 @@ the submitted values.
 |---|---|---|
 | GET | `/admin/reviews` | Open reviews, by `due_at`: the store's reject at the deadline, or sooner when a florist needs flowers confirmed (delivery date less the country's lead days). Rules fired, fallback, e-gift card value, countries. Built (S6) |
 | GET | `/admin/reviews/{order_id}` | Open or decided: order, items, shipments (with other accounts at the same address), card, risk reasons, the customer's other orders, decision and note. Built (S6) |
-| POST | `/admin/reviews/{order_id}/decision` | `{decision: approve|reject, note}` → capture or cancel; answers what the order ended as (`paid`/`canceled`); a decided review is 409; audited. Built (S6), page `/admin/reviews/[orderId]` |
+| POST | `/admin/reviews/{order_id}/decision` | `{decision: approve|reject, note, block}` → capture or cancel; `block` (reject only) lists what to blocklist; answers what the order ended as (`paid`/`canceled`) and what is blocked; a decided review is 409, a kind the order doesn't have 409 too; audited. Built (S6), page `/admin/reviews/[orderId]` |
+| GET | `/admin/blocklist` | Everything blocked now, newest first: kind, hash, the order and customer, who and why, and what the hash stands for (card brand, city, browser). Built (S6), page `/admin/blocklist` |
+| POST | `/admin/blocklist/{id}/removal` | `{note}` → off the blocklist, `blocklist.changed` with `blocked: false`; a removed entry is 409; audited. Built (S6) |
 | GET | `/admin/orders`, `/admin/shipments` | Filters by status, decision, country, date |
 | GET | `/admin/gift-cards` | Search by last 4, status. Built (S4), no page |
 | POST | `/admin/gift-cards/{id}/void` | `{note}` → voids the remaining balance; audited. Built (S4), no page |
@@ -486,6 +491,13 @@ Pydantic schemas live in `src/payguard/common/schemas.py`, shared by the store a
 Identifiers are keyed hashes, as in the risk request (section 7); our own order, shipment, payment
 and gift card IDs stay as they are.
 
+### The blocklist (`store.blocklist`, compacted, keyed by `kind:hash`)
+`blocklist.changed`: a reviewer blocked a card, device, account or address when rejecting an
+order, or an admin removed an entry (ADR-0031). The store's `blocklist` table is the source of
+truth; PayGuard keeps a copy in Redis for `/decide`. The topic is compacted: Kafka keeps the
+latest message per key for good, so PayGuard rebuilds its copy by reading the topic from the
+start. Every message is the entry's whole state (`blocked` true or false), never a change.
+
 ## 10. Frontend pages and feel
 **Store:** `/` home (hero, categories, "send something far away") · `/c/[category]` ·
 `/p/[slug]` product (engraving field, **voice recorder** with play-back and re-record, Add to
@@ -495,7 +507,7 @@ else / split pair; step 2: address and gift options; step 3: gift card and payme
 (addresses, orders, password, devices) · `/login` · `/signup`
 
 **Admin:** `/admin` overview · `/admin/reviews` (built, S6) · `/admin/reviews/[orderId]` (built, S6: risk
-reasons, address reuse, the customer's other orders, approve/reject with a note; a map of countries later) · `/admin/orders` ·
+reasons, address reuse, the customer's other orders, approve/reject with a note and what to block; a map of countries later) · `/admin/blocklist` (built, S6) · `/admin/orders` ·
 `/admin/shipments` · `/admin/gift-cards` · `/admin/users/[id]` · `/admin/model`
 
 **Feel:** warm and personal, not techy. Soft palette, rounded cards, real product photos you
