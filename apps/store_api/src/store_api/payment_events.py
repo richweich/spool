@@ -12,6 +12,12 @@ These events matter:
   status decides, not the event's name: `created` is also sent for an inquiry (`warning_...`),
   where the bank only asks and no money moves. If that becomes a real dispute, a later event
   says so. A dispute we win doesn't undo anything: a person decides that.
+- `refund.created`: someone gave money back, in Stripe's Dashboard for now (ADR-0030). Each
+  refund is stored once, by its ID. When they add up to what was taken, the order is refunded
+  and undone like a lost dispute; until then it is `partially_refunded` and nothing else
+  changes. Stripe's own advice is this event, not `charge.refunded`: that one carries the
+  charge's running total, not the refund, so two partial refunds that arrive out of order, or
+  twice, can't be told apart.
 
 Everything is decided from our own state, not from event order: Stripe doesn't promise order,
 and the same event can come twice. `orders.settle` refuses moves that make no sense (paid ->
@@ -21,13 +27,19 @@ declined), so a late or repeated event is a no-op.
 from datetime import datetime
 from typing import Any, Literal
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from payguard.common import schemas as events
 from store_api import outbox
-from store_api.models import ORDER_UNPAID_STATUSES, Order, Payment, WebhookEvent
-from store_api.orders import IllegalTransition, can_settle, lock_cart_and_order, settle
+from store_api.models import ORDER_UNPAID_STATUSES, Order, Payment, Refund, WebhookEvent
+from store_api.orders import (
+    IllegalTransition,
+    Outcome,
+    can_settle,
+    lock_cart_and_order,
+    settle,
+)
 
 Applied = Literal["applied", "already_applied", "conflict", "ignored"]
 
@@ -37,6 +49,10 @@ Applied = Literal["applied", "already_applied", "conflict", "ignored"]
 DISPUTED = frozenset(
     {"needs_response", "under_review", "appeal_needs_response", "appeal_under_review", "lost"}
 )
+
+# Orders whose card money was taken, so it can be given back. In review it is only held (a
+# refund there means it was taken some other way), and declined or canceled ones took nothing.
+REFUNDABLE = frozenset({"paid", "partially_refunded", "refunded", "disputed"})
 
 
 class TooEarly(Exception):
@@ -77,6 +93,45 @@ def _record_dispute(
         reason=str(dispute["reason"]),
     )
     event = events.DisputeCreatedEvent(
+        event_id=outbox.new_event_id(), event_time=now, payload=payload
+    )
+    outbox.record(db, event)
+
+
+async def _refund(
+    db: AsyncSession, order: Order, payment: Payment, refund: dict[str, Any], now: datetime
+) -> None:
+    """Store the refund, move the order by what has been given back in all, and publish it."""
+    amount = int(refund["amount"])  # Stripe: the refund's amount, in cents
+    reason = refund.get("reason")
+    db.add(
+        Refund(
+            payment_id=payment.id,
+            provider_refund_id=str(refund["id"]),
+            amount_cents=amount,
+            reason=None if reason is None else str(reason),
+            created_at=now,
+        )
+    )
+    await db.flush()
+    given_back = await db.scalar(
+        select(func.sum(Refund.amount_cents)).where(Refund.payment_id == payment.id)
+    )
+    full = (given_back or 0) >= payment.amount_cents
+    to: Outcome = "refunded" if full else "partially_refunded"
+    # A disputed order stays disputed: the dispute undid the sale already.
+    if order.status != to and can_settle(order, to):
+        await settle(db, order, to, now)
+    payload = events.PaymentRefunded(
+        order_id=order.id,
+        payment_id=payment.id,
+        user_id_hash=outbox.hashes(db).of(order.user_id),
+        amount_cents=amount,
+        currency=payment.currency,
+        full=full,
+        reason=None if reason is None else str(reason),
+    )
+    event = events.PaymentRefundedEvent(
         event_id=outbox.new_event_id(), event_time=now, payload=payload
     )
     outbox.record(db, event)
@@ -137,6 +192,22 @@ async def apply_event(db: AsyncSession, event: WebhookEvent, now: datetime) -> A
             except IllegalTransition:
                 return "conflict"
             _record_dispute(db, order, payment, dispute, now)
+            return "applied"
+        case "refund.created":
+            refund = event.payload["data"]["object"]
+            if refund.get("payment_intent") is None:
+                return "ignored"  # not a refund of a payment (Stripe refunds other things too)
+            payment, order = await _payment_and_order(
+                db, event.provider, str(refund["payment_intent"])
+            )
+            stored = select(Refund.id).where(Refund.provider_refund_id == str(refund["id"]))
+            if await db.scalar(stored) is not None:
+                return "already_applied"
+            if order.status in ORDER_UNPAID_STATUSES:
+                raise TooEarly(f"order {order.id} isn't paid yet")
+            if order.status not in REFUNDABLE:
+                return "conflict"  # money we never took, as far as we know: a person looks
+            await _refund(db, order, payment, refund, now)
             return "applied"
         case _:
             return "ignored"  # Stripe sends what the endpoint subscribes to; extras are harmless

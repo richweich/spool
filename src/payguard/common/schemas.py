@@ -248,6 +248,9 @@ class PaymentRefunded(_Model):
     amount_cents: PositiveCents  # this refund
     currency: Currency
     full: bool  # everything captured has now been refunded
+    # The provider's reason, if the person refunding gave one: `fraudulent` says they think the
+    # card was stolen (a label), `requested_by_customer` and `duplicate` don't.
+    reason: Code | None = None
 
 
 class ReviewDecided(_Model):
@@ -319,7 +322,7 @@ class GiftCardVoided(_Model):
     gift_card_id: UUID
     user_id_hash: Hash  # the buyer
     amount_cents: Cents  # what was left and taken back
-    reason: Literal["admin", "dispute"]
+    reason: Literal["admin", "dispute", "refund"]
 
 
 # --- envelopes -------------------------------------------------------------------------------

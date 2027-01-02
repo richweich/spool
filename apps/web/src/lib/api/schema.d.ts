@@ -865,6 +865,9 @@ export interface components {
         /**
          * GiftCardOut
          * @description A gift card as its buyer sees it: never the code, which only the recipient gets.
+         *
+         *     `voided`: issued, then what was left taken back (an admin, a dispute, a full refund). The
+         *     table keeps such a card `issued` with a `voided_at`; the buyer sees the one word.
          */
         GiftCardOut: {
             /**
@@ -872,8 +875,11 @@ export interface components {
              * Format: uuid
              */
             id: string;
-            /** Status */
-            status: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "scheduled" | "issued" | "canceled" | "voided";
             /** Initial Cents */
             initial_cents: number;
             /** Recipient Email */
