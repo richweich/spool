@@ -1,4 +1,4 @@
-"""What only an admin can do, under `/api/admin`. Pages come one at a time (S6: the review queue).
+"""What only an admin can do, under `/api/admin`. Pages come one at a time: the review queue (S6).
 
 The router checks the role, so no endpoint here can forget to. Whatever changes something writes
 its `audit_log` row in the same transaction: no change without its record, and no record of a

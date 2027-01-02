@@ -454,7 +454,7 @@ the submitted values.
 |---|---|---|
 | GET | `/admin/reviews` | Open reviews, by `due_at`: the store's reject at the deadline, or sooner when a florist needs flowers confirmed (delivery date less the country's lead days). Rules fired, fallback, e-gift card value, countries. Built (S6) |
 | GET | `/admin/reviews/{order_id}` | Open or decided: order, items, shipments (with other accounts at the same address), card, risk reasons, the customer's other orders, decision and note. Built (S6) |
-| POST | `/admin/reviews/{order_id}/decision` | `{decision: approve|reject, note}` → capture or cancel; answers what the order ended as (`paid`/`canceled`); a decided review is 409; audited. Built (S6), no page |
+| POST | `/admin/reviews/{order_id}/decision` | `{decision: approve|reject, note}` → capture or cancel; answers what the order ended as (`paid`/`canceled`); a decided review is 409; audited. Built (S6), page `/admin/reviews/[orderId]` |
 | GET | `/admin/orders`, `/admin/shipments` | Filters by status, decision, country, date |
 | GET | `/admin/gift-cards` | Search by last 4, status. Built (S4), no page |
 | POST | `/admin/gift-cards/{id}/void` | `{note}` → voids the remaining balance; audited. Built (S4), no page |
@@ -494,8 +494,8 @@ else / split pair; step 2: address and gift options; step 3: gift card and payme
 `/orders/[id]` (status per shipment, tracking) · `/gift-cards` (buy, check balance) · `/account`
 (addresses, orders, password, devices) · `/login` · `/signup`
 
-**Admin:** `/admin` overview · `/admin/reviews` · `/admin/reviews/[orderId]` (risk reasons, map of
-billing/IP/shipping countries, address reuse, timeline, approve/reject) · `/admin/orders` ·
+**Admin:** `/admin` overview · `/admin/reviews` (built, S6) · `/admin/reviews/[orderId]` (built, S6: risk
+reasons, address reuse, the customer's other orders, approve/reject with a note; a map of countries later) · `/admin/orders` ·
 `/admin/shipments` · `/admin/gift-cards` · `/admin/users/[id]` · `/admin/model`
 
 **Feel:** warm and personal, not techy. Soft palette, rounded cards, real product photos you

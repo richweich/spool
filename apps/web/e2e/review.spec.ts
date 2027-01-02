@@ -1,11 +1,12 @@
-import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { expect, test, type Browser, type Page } from "@playwright/test";
 
-import { csrfHeaders, emailsTo, expectFakePayments, plainText, signUp, signUpAdmin } from "./store";
+import { emailsTo, expectFakePayments, plainText, signUp, signUpAdmin } from "./store";
 
 /**
  * PayGuard holds an order for review (S6): the card's money is held, not taken, and the
- * customer is told we're confirming it. An admin then approves it (charged, confirmed,
- * shipped) or rejects it (nothing charged, and the customer is told, never why).
+ * customer is told we're confirming it. An admin finds it in the queue (/admin/reviews) and
+ * approves it (charged, confirmed, shipped) or rejects it (nothing charged, and the customer is
+ * told, never why).
  *
  * The hold comes from a real rule of the running decision service: an account under a day
  * old paying $300 or more by card (`brand_new_account_big_order`).
@@ -51,31 +52,43 @@ async function placeHeldOrder(page: Page): Promise<{ email: string; order: strin
   return { email, order, number };
 }
 
+/** A new admin, in a browser of their own, decides the customer's order from the queue. */
 async function decide(
-  admin: APIRequestContext,
-  order: string,
-  decision: "approve" | "reject",
-): Promise<string> {
-  const response = await admin.post(`/api/admin/reviews/${order}/decision`, {
-    data: { decision, note: "e2e" },
-    headers: await csrfHeaders(admin),
-  });
-  expect(response.status()).toBe(200);
-  return ((await response.json()) as { order_status: string }).order_status;
+  browser: Browser,
+  customer: string,
+  number: string,
+  decision: "Approve" | "Reject",
+): Promise<Page> {
+  const admin = await (await browser.newContext()).newPage();
+  await signUpAdmin(admin);
+  await admin.goto("/admin/reviews");
+  await expect(admin.getByRole("banner").getByRole("link", { name: "Reviews" })).toBeVisible();
+  await admin.getByRole("link", { name: new RegExp(customer) }).click();
+
+  await expect(admin.getByRole("heading", { level: 1 })).toHaveText(`Order ${number}`);
+  const why = admin.getByRole("region", { name: "Why it's held" });
+  await expect(why).toContainText("Brand new account big order");
+  await admin.getByLabel("Note").fill("e2e: checked the order");
+  await admin.getByRole("button", { name: decision, exact: true }).click();
+  await expect(admin.getByRole("region", { name: "Decision" })).toContainText(
+    decision === "Approve" ? "Approved" : "Rejected",
+  );
+  return admin;
 }
 
 test("approving a held order charges it, confirms it and ships it", async ({
   page,
   request,
-  playwright,
+  browser,
 }) => {
   const { email, order, number } = await placeHeldOrder(page);
   // Held: nothing confirmed, so nothing emailed (the worker would have sent it by now).
   await expect.poll(async () => (await emailsTo(request, email)).length).toBe(0);
 
-  const admin = await playwright.request.newContext({ baseURL: test.info().project.use.baseURL });
-  await signUpAdmin(admin);
-  expect(await decide(admin, order, "approve")).toBe("paid");
+  const admin = await decide(browser, email, number, "Approve");
+  await expect(admin.getByRole("region", { name: "Decision" })).toContainText(
+    "The order is paid: it ships.",
+  );
 
   await expect
     .poll(async () => (await emailsTo(request, email)).map((m) => m.Subject), { timeout: 15_000 })
@@ -88,19 +101,20 @@ test("approving a held order charges it, confirms it and ships it", async ({
       return detail.shipments.map((shipment) => shipment.status);
     })
     .toEqual(["processing"]);
-  await admin.dispose();
+  await admin.context().close();
 });
 
 test("rejecting a held order tells the customer nothing was charged, and not why", async ({
   page,
   request,
-  playwright,
+  browser,
 }) => {
-  const { email, order, number } = await placeHeldOrder(page);
+  const { email, number } = await placeHeldOrder(page);
 
-  const admin = await playwright.request.newContext({ baseURL: test.info().project.use.baseURL });
-  await signUpAdmin(admin);
-  expect(await decide(admin, order, "reject")).toBe("canceled");
+  const admin = await decide(browser, email, number, "Reject");
+  await expect(admin.getByRole("region", { name: "Decision" })).toContainText(
+    "The order is canceled and the hold released.",
+  );
 
   await expect
     .poll(async () => (await emailsTo(request, email)).map((m) => m.Subject), { timeout: 15_000 })
@@ -110,5 +124,5 @@ test("rejecting a held order tells the customer nothing was charged, and not why
   expect(text).toContain("We weren't able to confirm this order, so we've canceled it.");
   expect(text).toContain("Nothing was charged. We've released the hold of $456.00 on your card.");
   expect(text.toLowerCase()).not.toMatch(/review|fraud|risk|reject|suspicious/);
-  await admin.dispose();
+  await admin.context().close();
 });

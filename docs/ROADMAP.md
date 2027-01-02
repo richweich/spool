@@ -174,7 +174,7 @@ capture, holding fulfillment, review SLAs, audit logs.
 - [x] A rejected customer gets a neutral "we couldn't confirm your order, nothing was charged" email, never why (ADR-0029); e2e: a real rule holds a $456 order, approve and reject (`review.spec.ts`)
 - [x] Refunds (`refund.created`, ADR-0030): a full refund undoes the sale like a dispute (order `refunded`, gift cards voided, unshipped boxes canceled); a partial one is only recorded (`partially_refunded`); `refunds` table, `payment.refunded` with Stripe's reason
 - [ ] Refunds that fail (`refund.failed`) or are canceled in the Dashboard: record them and show them to a person (the order stays refunded, the safe side; ADR-0030)
-- [ ] Admin pages: review queue (flowers by delivery date first) and the review decision page
+- [x] Admin pages: review queue and review page (`/admin/reviews`, `/admin/reviews/[orderId]`): sorted by `due_at` (the deadline, or sooner when the florist needs flowers confirmed); risk reasons, address reuse, the customer's other orders; approve/reject with a note; e2e decides through the pages. No reviewer assignment (one admin)
 - [ ] Blocklist with a durable source of truth (Postgres, copied to Redis) before anything writes to it, e.g. rejecting a review (ADR-0027)
 - [ ] Admin view of `failed` webhook events (contradictions, gave up after retries) and `failed` emails (moved from S2)
 - [ ] (you) Write one rule yourself, with tests

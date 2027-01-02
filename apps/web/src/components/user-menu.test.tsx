@@ -27,6 +27,19 @@ describe("UserMenu", () => {
     expect(header().getByText("Signed in as")).toBeTruthy();
   });
 
+  it("links admins, and only admins, to the reviews", async () => {
+    fakeStoreApi({ "GET /api/auth/session": () => json({ user: { ...ALEX, role: "admin" } }) });
+    const { unmount } = renderPage();
+    const reviews = await header().findByRole("link", { name: "Reviews" });
+    expect(reviews.getAttribute("href")).toBe("/admin/reviews");
+    unmount();
+
+    fakeStoreApi({ "GET /api/auth/session": () => json({ user: ALEX }) });
+    renderPage();
+    expect(await header().findByText(ALEX.email)).toBeTruthy();
+    expect(header().queryByRole("link", { name: "Reviews" })).toBeNull();
+  });
+
   it("logs out with the session's CSRF token and goes back to the signed-out menu", async () => {
     const server = fakeStoreApi({
       "GET /api/auth/session": () => json({ user: ALEX }),
