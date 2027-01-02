@@ -7,7 +7,11 @@ gives back the gift card money the order held.
 
 The allowed moves are written out below; anything else is refused. That refusal is what makes
 a replayed or late event harmless: "paid" can't be applied to an order that is already paid,
-and "declined" can't undo a payment that succeeded. Refunds come later.
+and "declined" can't undo a payment that succeeded.
+
+**Refunds** (S6, ADR-0030): a full refund undoes the sale like a lost dispute does. A partial
+one is only recorded (`partially_refunded`): the provider doesn't say which item it was for, and
+it is usually goodwill (late flowers, a chipped lamp), so the gift cards and boxes stay.
 
 **In review** (S6): PayGuard (or the fallback) said `review`. The card's money is held, not
 taken (manual capture), the gift card money the order uses stays reserved, the cart is closed,
@@ -51,14 +55,26 @@ log = structlog.get_logger(__name__)
 # rather than finding out afterwards.
 REVIEW_FOR = timedelta(days=6)
 
-Outcome = Literal["paid", "declined", "requires_action", "in_review", "disputed"]
+Outcome = Literal[
+    "paid",
+    "declined",
+    "requires_action",
+    "in_review",
+    "partially_refunded",
+    "refunded",
+    "disputed",
+]
 
 ALLOWED_FROM: dict[Outcome, frozenset[str]] = {
     "requires_action": frozenset({"pending_payment"}),
     "in_review": frozenset({"pending_payment", "requires_action"}),
     "paid": frozenset({"pending_payment", "requires_action", "in_review"}),  # in review: approved
     "declined": frozenset({"pending_payment", "requires_action"}),
-    "disputed": frozenset({"paid"}),
+    "partially_refunded": frozenset({"paid"}),
+    "refunded": frozenset({"paid", "partially_refunded"}),
+    # Not from refunded: the money is back already. A bank taking it a second time is for a
+    # person (the webhook is a conflict).
+    "disputed": frozenset({"paid", "partially_refunded"}),
 }
 
 
@@ -108,11 +124,11 @@ async def settle(db: AsyncSession, order: Order, to: Outcome, now: datetime) -> 
         await gift_card_ledger.spend(db, order, now)
     elif to == "declined":
         await _give_back(db, order, now)
-    elif to == "disputed":
-        # The money is being taken back: stop what hasn't left yet. A box on its way is gone, and
-        # so is gift card money already spent.
+    elif to in ("disputed", "refunded"):
+        # The money is being taken back, or was given back: stop what hasn't left yet. A box on
+        # its way is gone, and so is gift card money already spent.
         await fulfillment.cancel(db, order, now)
-        await gift_cards.void_bought(db, order.id, now)
+        await gift_cards.void_bought(db, order.id, now, "dispute" if to == "disputed" else "refund")
 
 
 async def _record_payment(

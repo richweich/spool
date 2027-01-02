@@ -131,14 +131,22 @@ class ShipmentOut(BaseModel):
 
 
 class GiftCardOut(BaseModel):
-    """A gift card as its buyer sees it: never the code, which only the recipient gets."""
+    """A gift card as its buyer sees it: never the code, which only the recipient gets.
+
+    `voided`: issued, then what was left taken back (an admin, a dispute, a full refund). The
+    table keeps such a card `issued` with a `voided_at`; the buyer sees the one word."""
 
     id: uuid.UUID
-    status: str
+    status: Literal["pending", "scheduled", "issued", "canceled", "voided"]
     initial_cents: int
     recipient_email: str
     send_at: datetime
     code_last4: str | None
+
+    @classmethod
+    def of(cls, card: GiftCard) -> "GiftCardOut":
+        out = cls.model_validate(card, from_attributes=True)
+        return out.model_copy(update={"status": "voided"}) if card.voided_at else out
 
 
 class OrderDetailOut(BaseModel):
@@ -204,7 +212,7 @@ async def get_order(order_id: uuid.UUID, db: Db, user: CurrentUser) -> OrderDeta
             for item, title in items
         ],
         shipments=[ShipmentOut.model_validate(s, from_attributes=True) for s in shipments],
-        gift_cards=[GiftCardOut.model_validate(c, from_attributes=True) for c in cards],
+        gift_cards=[GiftCardOut.of(c) for c in cards],
         subtotal_cents=order.subtotal_cents,
         promo_code=order.promo_code,
         discount_cents=order.discount_cents,

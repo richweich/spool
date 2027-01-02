@@ -36,6 +36,11 @@ ALLOWED = {
     ("requires_action", "in_review"),
     ("in_review", "paid"),  # approved (rejected is canceled, like an abandoned order)
     ("paid", "disputed"),
+    # Refunds (ADR-0030). Not refunded -> disputed: that customer would be paid back twice.
+    ("paid", "partially_refunded"),
+    ("paid", "refunded"),
+    ("partially_refunded", "refunded"),
+    ("partially_refunded", "disputed"),
 }
 
 
@@ -109,5 +114,9 @@ def test_every_move(
         # The bank takes the money back. The promo use stays used (`order_in` didn't close the
         # cart). Gift cards and shipments: test_store_api_disputes.py.
         "disputed": ("disputed", "open", 1, 0),
+        # Money given back: a full refund undoes the sale like a dispute (gift cards and
+        # shipments: test_store_api_refunds.py), a partial one changes nothing else.
+        "refunded": ("refunded", "open", 1, 0),
+        "partially_refunded": ("partially_refunded", "open", 1, 0),
     }
     assert state(sql) == expected[to]

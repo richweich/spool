@@ -929,3 +929,29 @@ class Review(Base):
         ForeignKey("users.id", ondelete="RESTRICT")
     )  # the admin; None for the store's reject at the deadline
     decided_at: Mapped[datetime | None]
+
+
+class Refund(Base):
+    """Money given back on a card payment, one row per refund at the provider (S6, ADR-0030).
+
+    Refunds are made in Stripe's Dashboard for now, and the store hears of each from its
+    `refund.created` event. The provider's refund ID is unique, so the same event twice adds
+    nothing. A payment can have several, partial ones; once they add up to what was taken, the
+    order is `refunded` and the sale undone (`payment_events.py`)."""
+
+    __tablename__ = "refunds"
+    __table_args__ = (
+        CheckConstraint("amount_cents > 0", name="refunds_amount_positive"),
+        UniqueConstraint("provider_refund_id", name="refunds_provider_refund_id_key"),
+        Index("refunds_payment_id_idx", "payment_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, server_default=func.gen_random_uuid())
+    # RESTRICT: refunds are financial records, like the payments they give back.
+    payment_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("payments.id", ondelete="RESTRICT"))
+    provider_refund_id: Mapped[str] = mapped_column(String(255))
+    amount_cents: Mapped[int]
+    # The provider's reason, if one was given: `requested_by_customer`, `duplicate`, or
+    # `fraudulent` (the person refunding thinks the card was stolen: a label, Phase 3).
+    reason: Mapped[str | None] = mapped_column(String(50))
+    created_at: Mapped[datetime]  # when the store heard of it (the Clock)

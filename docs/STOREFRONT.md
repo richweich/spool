@@ -213,12 +213,17 @@ becomes `canceled`. A `block` on a retry cancels the intent an earlier attempt c
    with no reviewer on the event. `store_worker_reviews_due_soon` counts reviews a day from it,
    for the alert. So the queue has an SLA and an "oldest open review" panel. Flowers with a near
    delivery date are sorted first.
-8. Webhooks (`payment_intent.*`, `charge.dispute.created`, `charge.refunded`) are verified, stored
+8. Webhooks (`payment_intent.*`, `charge.dispute.*`, `refund.created`) are verified, stored
    by Stripe event ID (idempotent), and processed by the worker. A dispute makes a paid order
    `disputed`: it **voids the unspent balance** of the gift cards it bought (ADR-0024) and cancels
    shipments that haven't left. The dispute's status decides, not the event's name: a bank's
    inquiry (`warning_...`) changes nothing until it becomes a real dispute. Winning a dispute undoes
-   nothing by itself. `charge.refunded` isn't handled yet.
+   nothing by itself. **Refunds** (ADR-0030), made in Stripe's Dashboard for now: each
+   `refund.created` is stored once in `refunds`, by Stripe's refund ID. Once they add up to what
+   was taken, the order is `refunded` and undone like a dispute (gift cards voided, boxes that
+   haven't left canceled); before that it is only `partially_refunded` (goodwill: late flowers,
+   a chipped lamp). A dispute after a full refund, or a refund of money never taken, is a
+   conflict for a person.
    `POST /webhooks/stripe` (outside `/api`) checks the signature with a 5-minute replay window,
    stores the event in `webhook_events` (a repeat is a no-op) and answers 200 at once;
    `store-worker` applies it (`FOR UPDATE SKIP LOCKED`, one event per transaction, backoff
@@ -233,7 +238,8 @@ pending_payment ─► requires_action ─► paid
        ├────► declined (blocked, or card declined)
        └────► canceled (replaced by a new checkout, or not paid by `pay_by`; also from
                         requires_action, ADR-0017)
-paid ─► partially_refunded | refunded | disputed
+paid ─► partially_refunded ─► refunded | disputed
+paid ─► refunded | disputed          (refunded: never disputed after, that's for a person)
 ```
 **Abandoned orders** (`abandoned.py`): nothing tells us that a customer left, so checkout gives every
 order a deadline, `pay_by` (an hour, `STORE_UNPAID_ORDER_TIMEOUT_MINUTES`). After it the worker
@@ -346,6 +352,7 @@ dates all use it too.
 | `gift_card_ledger` | id, gift_card_id, order_id, kind (`issue`/`reserve`/`release`/`spend`/`void`), amount_cents (signed), at | Balance = sum of the entries. Append-only, enforced by a trigger. A paid order releases its hold and spends the same amount in one transaction |
 | `gift_card_lookups` | id, event_time, source (`balance`/`checkout`), gift_card_id (null: wrong code), user_id, device_id, ip | Every balance check, and wrong codes at checkout. What was typed isn't stored; 429s not recorded |
 | `payments` | id, order_id (unique), provider, provider_payment_id, status, amount_cents, currency, card_brand, card_country, card_funding, card_fingerprint_hash, decline_code, created_at, captured_at | No card numbers, ever. One per order: a declined order is never retried, the customer checks out again (ADR-0011). Fingerprint stored as a keyed hash. `decline_code` is never shown to the customer |
+| `refunds` | id, payment_id, provider_refund_id (unique), amount_cents, reason (Stripe's: `requested_by_customer`/`duplicate`/`fraudulent`), created_at | One per refund at Stripe, from `refund.created` (ADR-0030). Their sum against the payment decides `partially_refunded` or `refunded` |
 | `risk_decisions` | order_id, decision, score, rules_fired, reasons, model_version, latency_ms, fallback_used | What PayGuard returned |
 | `reviews` | order_id, opened_at, decide_by, decision (`approve`/`reject`, null while open), decided_by (null: the store, at the deadline), decided_at | One per order held for review. `decide_by` is the worker's queue (ADR-0029). The note is in `audit_log`. `assigned_to` comes with the admin pages |
 | `promo_codes` | code, percent_off, max_uses, used, valid_from, valid_to | |

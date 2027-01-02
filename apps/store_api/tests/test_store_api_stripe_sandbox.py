@@ -265,3 +265,41 @@ def test_canceling_a_hold_releases_it_and_it_cant_be_captured() -> None:
         )
 
     assert asyncio.run(run()) == ("canceled", "canceled")
+
+
+def test_a_refund_event_names_its_payment_amount_and_reason() -> None:
+    """What `payment_events` reads from `refund.created`: one event per refund, with the refund's
+    own amount (not the charge's running total) and the PaymentIntent it gives back."""
+
+    async def run() -> tuple[str, list[dict[str, Any]]]:
+        provider = _provider()
+        payment_id = await _new_payment(provider)
+        await provider.confirm(
+            provider_payment_id=payment_id, confirmation_token=await _token("pm_card_visa")
+        )
+        client = stripe.StripeClient(_key(), http_client=stripe.HTTPXClient())
+        await client.v1.refunds.create_async(
+            params={"payment_intent": payment_id, "amount": 1000, "reason": "duplicate"}
+        )
+        await client.v1.refunds.create_async(params={"payment_intent": payment_id})  # the rest
+        for _ in range(30):
+            events = await client.v1.events.list_async(
+                params={"type": "refund.created", "limit": 20}
+            )
+            refunds = [
+                event.to_dict()["data"]["object"]
+                for event in events.data
+                if event.to_dict()["data"]["object"]["payment_intent"] == payment_id
+            ]
+            if len(refunds) == 2:
+                return payment_id, sorted(refunds, key=lambda refund: refund["amount"])
+            await asyncio.sleep(1)
+        raise AssertionError("no refund events after 30 seconds")
+
+    payment_id, refunds = asyncio.run(run())
+    assert [(r["amount"], r["currency"], r["reason"]) for r in refunds] == [
+        (1000, "usd", "duplicate"),
+        (3500, "usd", None),
+    ]
+    assert {r["payment_intent"] for r in refunds} == {payment_id}
+    assert all(r["id"].startswith("re_") for r in refunds)

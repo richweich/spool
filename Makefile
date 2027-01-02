@@ -33,8 +33,9 @@ stripe-check: .env ## StripeProvider against the real Stripe sandbox (STORE_STRI
 	uv run --locked --all-packages --env-file .env pytest -m stripe_sandbox apps/store_api/tests
 
 DISPUTES := charge.dispute.created,charge.dispute.updated,charge.dispute.funds_withdrawn
+REFUNDS := refund.created
 stripe-listen: ## Forward Stripe sandbox events to the local store-api (leave it running)
-	stripe listen --events payment_intent.succeeded,payment_intent.amount_capturable_updated,payment_intent.payment_failed,$(DISPUTES) \
+	stripe listen --events payment_intent.succeeded,payment_intent.amount_capturable_updated,payment_intent.payment_failed,$(DISPUTES),$(REFUNDS) \
 		--forward-to localhost:$${STORE_API_PORT:-8000}/webhooks/stripe
 
 # End-to-end tests (ADR-0014): the store with fake payments, so no Stripe keys and the same

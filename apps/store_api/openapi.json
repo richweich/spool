@@ -3201,6 +3201,13 @@
           },
           "status": {
             "type": "string",
+            "enum": [
+              "pending",
+              "scheduled",
+              "issued",
+              "canceled",
+              "voided"
+            ],
             "title": "Status"
           },
           "initial_cents": {
@@ -3238,7 +3245,7 @@
           "code_last4"
         ],
         "title": "GiftCardOut",
-        "description": "A gift card as its buyer sees it: never the code, which only the recipient gets."
+        "description": "A gift card as its buyer sees it: never the code, which only the recipient gets.\n\n`voided`: issued, then what was left taken back (an admin, a dispute, a full refund). The\ntable keeps such a card `issued` with a `voided_at`; the buyer sees the one word."
       },
       "GiftCardWindowOut": {
         "properties": {

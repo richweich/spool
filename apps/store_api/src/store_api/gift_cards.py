@@ -113,7 +113,7 @@ async def void(
     db: AsyncSession,
     gift_card_id: uuid.UUID,
     now: datetime,
-    reason: Literal["admin", "dispute"],
+    reason: Literal["admin", "dispute", "refund"],
 ) -> tuple[GiftCard, int] | None:
     """Take back what is left of a card, and how much that was. One that wasn't sent yet is
     canceled, and the worker drops its email. None if there is no such card. Doesn't commit.
@@ -145,8 +145,11 @@ async def void(
     return card, balance
 
 
-async def void_bought(db: AsyncSession, order_id: uuid.UUID, now: datetime) -> None:
-    """The order's payment is disputed: void every card it bought (ADR-0024). Doesn't commit.
+async def void_bought(
+    db: AsyncSession, order_id: uuid.UUID, now: datetime, reason: Literal["dispute", "refund"]
+) -> None:
+    """The order's money went back, in a dispute or a full refund: void every card it bought
+    (ADR-0024, ADR-0030). Doesn't commit.
 
     This is the one place that locks several cards. Someone who replaces an order paid with one
     of them by an order paid with another, at this very moment, can deadlock with it. Postgres
@@ -154,7 +157,7 @@ async def void_bought(db: AsyncSession, order_id: uuid.UUID, now: datetime) -> N
     cards = select(GiftCard.id).where(GiftCard.order_id == order_id).order_by(GiftCard.id)
     for card_id in (await db.scalars(cards)).all():
         with contextlib.suppress(NothingToVoid):  # spent, or voided by an admin already
-            await void(db, card_id, now, "dispute")
+            await void(db, card_id, now, reason)
 
 
 class CantResend(Exception):
